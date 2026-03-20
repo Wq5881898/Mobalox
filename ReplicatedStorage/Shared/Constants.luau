@@ -4,30 +4,28 @@ print("Constants module loaded")
 Constants.Remotes = {
 	FolderName = "Remotes",
 	RequestCastAbility = "RequestCastAbility",
+	RequestBasicAttack = "RequestBasicAttack",
+	RequestSetTarget = "RequestSetTarget",
+	RequestUpgradeAbility = "RequestUpgradeAbility",
+	RequestRecall = "RequestRecall",
+	RequestSetHeroArchetype = "RequestSetHeroArchetype",
 	PlayAbilityFx = "PlayAbilityFx",
+	MatchEvent = "MatchEvent",
 }
 
 Constants.AbilityKeys = {
 	Q = "Q",
+	E = "E",
+	R = "R",
 }
 
-Constants.AbilityRules = {
-	Q = {
-		CooldownTime = 1.5,
-		Damage = 35,
-	},
-}
-
-Constants.AbilityVisuals = {
-	Q = {
-		PartName = "QSkillFx",
-		Size = Vector3.new(4, 4, 4),
-		Color = Color3.fromRGB(255, 170, 0),
-		StartOffset = 6,
-		StepDistance = 2,
-		StepCount = 30,
-		StepTime = 0.03,
-	},
+Constants.AbilityTypes = {
+	TargetedSingle = "targeted_single",
+	ProjectilePierceAoe = "projectile_pierce_aoe",
+	GroundTargetDelayedAoeStun = "ground_target_delayed_aoe_stun",
+	Dash = "dash",
+	AoeStun = "aoe_stun",
+	SelfBuffUltimate = "self_buff_ultimate",
 }
 
 Constants.DummyTarget = {
@@ -38,34 +36,254 @@ Constants.DummyTarget = {
 	DeadColor = Color3.fromRGB(60, 60, 60),
 }
 
-Constants.Minions = {
+Constants.Heroes = {
+	DefaultArchetype = "Mage",
+	MaxHealth = 1000,
+	RespawnDelay = 4,
+	SpawnFolderName = "Spawns",
+	SpawnPartName = "RedSpawn",
+	HealthBarOffset = Vector3.new(0, 4.5, 0),
+	HealthBarSize = Vector2.new(110, 14),
+	AliveWalkSpeed = 16,
+	BasicAttackRange = 12,
+	BasicAttackDamage = 20,
+	BasicAttackCooldown = 1.0,
+	StartingLevel = 1,
+	StartingExperience = 0,
+	ExperienceToNextLevel = 100,
+	MaxHealthPerLevel = 120,
+	BasicAttackDamagePerLevel = 4,
+	AbilityDamagePerLevel = 6,
+	ExperienceShareRange = 60,
+	MinionKillExperience = 30,
+	EnemyHeroKillExperience = 150,
+	SkillPointsPerLevel = 1,
+	HealthRegenPerSecond = 6,
+	HealthRegenDelay = 4,
+	RecallDuration = 3,
+	AssistWindow = 10,
+	HeroSelectionDuration = 10,
+	SpawnHealRadius = 12,
+}
+
+Constants.HeroArchetypeOrder = { "Mage", "OrcWarrior" }
+
+Constants.HeroArchetypes = {
+	Mage = {
+		DisplayName = "Mage",
+		MaxHealth = 1000,
+		BasicAttackRange = 12,
+		BasicAttackDamage = 20,
+		WalkSpeed = 16,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.TargetedSingle,
+				CooldownTime = 1.5,
+				Damage = 35,
+				CastRange = 70,
+				DamagePerLevel = 10,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 170, 0),
+				Visual = {
+					PartName = "QSkillFx",
+					Size = Vector3.new(4, 4, 4),
+					Color = Color3.fromRGB(255, 170, 0),
+					StartOffset = 6,
+					StepDistance = 2,
+					StepCount = 30,
+					StepTime = 0.03,
+				},
+			},
+			E = {
+				Type = Constants.AbilityTypes.ProjectilePierceAoe,
+				CooldownTime = 4.0,
+				Damage = 28,
+				HitRadius = 6,
+				DamagePerLevel = 8,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(80, 220, 255),
+				Visual = {
+					PartName = "ESkillFx",
+					Size = Vector3.new(5, 5, 5),
+					Color = Color3.fromRGB(80, 220, 255),
+					StartOffset = 6,
+					StepDistance = 2.5,
+					StepCount = 34,
+					StepTime = 0.03,
+				},
+			},
+			R = {
+				Type = Constants.AbilityTypes.GroundTargetDelayedAoeStun,
+				CooldownTime = 10,
+				Damage = 90,
+				DamagePerLevel = 18,
+				Radius = 16,
+				CastRange = 60,
+				StunDuration = 1.0,
+				DelayTime = 1.0,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(160, 110, 255),
+				IndicatorColor = Color3.fromRGB(160, 110, 255),
+				ImpactColor = Color3.fromRGB(255, 220, 140),
+			},
+		},
+	},
+	OrcWarrior = {
+		DisplayName = "Orc Warrior",
+		MaxHealth = 1350,
+		BasicAttackRange = 10,
+		BasicAttackDamage = 26,
+		WalkSpeed = 15,
+		UltimateScaleMultiplier = 1.5,
+		UltimateAttackSplashRadius = 10,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.Dash,
+				CooldownTime = 15,
+				DashDistance = 16,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 150, 90),
+			},
+			E = {
+				Type = Constants.AbilityTypes.AoeStun,
+				CooldownTime = 10,
+				Damage = 40,
+				DamagePerLevel = 10,
+				Radius = 14,
+				StunDuration = 1.5,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 210, 90),
+			},
+			R = {
+				Type = Constants.AbilityTypes.SelfBuffUltimate,
+				CooldownTime = 60,
+				Duration = 20,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(255, 90, 90),
+			},
+		},
+	},
+}
+
+Constants.AbilityRules = Constants.HeroArchetypes.Mage.Abilities
+
+Constants.AbilityVisuals = {
+	Q = Constants.HeroArchetypes.Mage.Abilities.Q.Visual,
+	E = Constants.HeroArchetypes.Mage.Abilities.E.Visual,
+}
+
+Constants.EnemyHero = {
+	Name = "EnemyHero",
+	FolderName = "Heroes",
 	SpawnFolderName = "Spawns",
 	SpawnPartName = "BlueSpawn",
+	MaxHealth = 500,
+	RespawnDelay = 5,
+	Size = Vector3.new(4, 6, 4),
+	Color = Color3.fromRGB(90, 170, 255),
+	HitColor = Color3.fromRGB(255, 210, 120),
+	DeadColor = Color3.fromRGB(60, 60, 60),
+	MoveSpeed = 10,
+	AttackRange = 10,
+	AttackDamage = 25,
+	AttackCooldown = 1.0,
+	AbilityRange = 22,
+	AbilityDamage = 45,
+	AbilityCooldown = 3.5,
+	AbilityFlashColor = Color3.fromRGB(255, 120, 120),
+	AbilityBeamColor = Color3.fromRGB(120, 200, 255),
+	AbilityBeamThickness = 0.9,
+	AbilityBeamDuration = 0.12,
+	HealthBarOffset = Vector3.new(0, 5.5, 0),
+	HealthBarSize = Vector2.new(110, 14),
+	StartingLevel = 1,
+	StartingExperience = 0,
+	ExperienceToNextLevel = 100,
+	MaxHealthPerLevel = 90,
+	AttackDamagePerLevel = 3,
+	AbilityDamagePerLevel = 5,
+	ExperienceShareRange = 60,
+	MinionKillExperience = 30,
+	HeroKillExperience = 150,
+	SpawnHealRadius = 12,
+	AI = {
+		StepTime = 0.1,
+		EngageRange = 28,
+		DisengageRange = 42,
+		RetreatHealthRatio = 0.3,
+		RetreatRecoverHealthRatio = 0.65,
+		DefendObjectiveRange = 40,
+		FollowWaveRange = 26,
+		ObjectiveArriveRange = 10,
+		RecallDuration = 2.5,
+		RecallSafeDistance = 80,
+		RecallMaxMoveDistance = 28,
+	},
+}
+
+Constants.Bases = {
+	FolderName = "Towers",
+	RedBaseName = "RedBase",
+	BlueBaseName = "BlueBase",
+	MaxHealth = 1500,
+	AttackRange = 38,
+	AttackDamage = 60,
+	AttackInterval = 1.1,
+	BeamColor = Color3.fromRGB(255, 245, 180),
+	BeamThickness = 1.6,
+	BeamDuration = 0.14,
+	AttackFlashColor = Color3.fromRGB(255, 235, 160),
+	AliveColor = Color3.fromRGB(180, 180, 180),
+	HitColor = Color3.fromRGB(255, 210, 120),
+	DeadColor = Color3.fromRGB(50, 50, 50),
+	HealthBarOffset = Vector3.new(0, 9, 0),
+	HealthBarSize = Vector2.new(120, 16),
+	PlaceholderSize = Vector3.new(12, 12, 12),
+}
+
+Constants.Minions = {
+	SpawnFolderName = "Spawns",
+	BlueSpawnPartName = "BlueSpawn",
+	RedSpawnPartName = "RedSpawn",
 	MinionFolderName = "Minions",
-	TargetTowerNames = { "RedTower", "RedTower2" },
+	TargetTowerNames = { "RedTower1", "RedTower2", "RedTower3" },
 	MaxActive = 4,
-	SpawnInterval = 2,
+	SpawnInterval = 10,
 	SpawnCount = 4,
+	SpawnColumns = 2,
+	SpawnColumnSpacing = 3.5,
+	SpawnRowSpacing = 3,
 	SpawnSpacing = 4,
 	SeparationRadius = 4,
 	SeparationStrength = 1.2,
+	ObstacleCheckDistance = 5,
+	AvoidanceStrength = 1.5,
 	Name = "BlueMinion",
 	Size = Vector3.new(3, 3, 3),
 	Color = Color3.fromRGB(80, 170, 255),
 	MaxHealth = 120,
 	MoveSpeed = 8,
+	AggroRange = 16,
 	AttackRange = 6,
 	AttackDamage = 10,
 	AttackInterval = 1,
 	AliveColor = Color3.fromRGB(80, 170, 255),
 	HitColor = Color3.fromRGB(255, 220, 120),
 	DeadColor = Color3.fromRGB(40, 40, 40),
+	RedName = "RedMinion",
+	RedColor = Color3.fromRGB(255, 110, 110),
+	RedAliveColor = Color3.fromRGB(255, 110, 110),
+	RedHitColor = Color3.fromRGB(255, 210, 120),
+	RedDeadColor = Color3.fromRGB(50, 50, 50),
+	RedTargetTowerNames = { "BlueTower1", "BlueTower2", "BlueTower3" },
 }
 
 Constants.Towers = {
 	TowerFolderName = "Towers",
-	RedTowerNames = { "RedTower", "RedTower2" },
+	RedTowerNames = { "RedTower1", "RedTower2", "RedTower3" },
+	BlueTowerNames = { "BlueTower1", "BlueTower2", "BlueTower3" },
 	TargetMinionName = "BlueMinion",
+	BlueTargetMinionName = "RedMinion",
 	AttackRange = 30,
 	AttackDamage = 35,
 	AttackInterval = 1.0,
@@ -73,10 +291,31 @@ Constants.Towers = {
 	BeamColor = Color3.fromRGB(255, 80, 80),
 	BeamThickness = 0.8,
 	BeamDuration = 0.12,
-	MaxHealth = 300,
+	MaxHealth = 600,
 	AliveColor = Color3.fromRGB(170, 60, 60),
 	HitColor = Color3.fromRGB(255, 180, 120),
 	DeadColor = Color3.fromRGB(50, 50, 50),
+	BaseMinionAggro = 100,
+	BaseHeroAggro = 0,
+	HeroAttackTowerAggro = 20,
+	HeroAttackHeroUnderTowerAggro = 120,
+}
+
+Constants.Targeting = {
+	HighlightOutlineColor = Color3.fromRGB(255, 230, 120),
+	HighlightFillColor = Color3.fromRGB(255, 230, 120),
+	HighlightFillTransparency = 0.85,
+	HighlightOutlineTransparency = 0,
+	GroundIndicatorThickness = 0.25,
+	GroundIndicatorTransparency = 0.45,
+	GroundIndicatorYOffset = 0.15,
+}
+
+Constants.Vision = {
+	EnabledByDefault = true,
+	UpdateInterval = 0.2,
+	Radius = 100,
+	BrushFolderName = "Brush",
 }
 
 return Constants

@@ -7,6 +7,8 @@ local CombatService = {}
 
 local started = false
 local playerAbilityCooldowns = {}
+local playerBasicAttackTimes = {}
+local playerLockedTargets = {}
 local respawningTargets = {}
 local gameFolder = ServerScriptService:FindFirstChild("Game")
 	or ServerScriptService:FindFirstChild("game")
@@ -15,6 +17,26 @@ local minionServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("MinionService.legacy")
 )
 local MinionService = minionServiceModule and require(minionServiceModule) or nil
+local towerServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("TowerService")
+	or gameFolder:FindFirstChild("TowerService.legacy")
+)
+local TowerService = towerServiceModule and require(towerServiceModule) or nil
+local heroServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("HeroService")
+	or gameFolder:FindFirstChild("HeroService.legacy")
+)
+local HeroService = heroServiceModule and require(heroServiceModule) or nil
+local enemyHeroServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("EnemyHeroService")
+	or gameFolder:FindFirstChild("EnemyHeroService.legacy")
+)
+local EnemyHeroService = enemyHeroServiceModule and require(enemyHeroServiceModule) or nil
+local baseServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("BaseService")
+	or gameFolder:FindFirstChild("BaseService.legacy")
+)
+local BaseService = baseServiceModule and require(baseServiceModule) or nil
 
 local function getOrCreateRemotesFolder(folderName)
 	local remotes = ReplicatedStorage:FindFirstChild(folderName)
@@ -63,7 +85,7 @@ local function getDummyTargetConfig(Constants)
 end
 
 local function getRemainingCooldown(Constants, player, abilityKey)
-	local abilityRules = Constants.AbilityRules[abilityKey]
+	local abilityRules = HeroService and HeroService.GetAbilityRules(Constants, player, abilityKey) or Constants.AbilityRules[abilityKey]
 	if not abilityRules then
 		return 0
 	end
@@ -88,14 +110,35 @@ local function getRemainingCooldown(Constants, player, abilityKey)
 	return 0
 end
 
-local function startCooldown(player, abilityKey)
+local function startCooldown(Constants, player, abilityKey, abilityRules)
 	local playerCooldowns = playerAbilityCooldowns[player.UserId]
 	if not playerCooldowns then
 		playerCooldowns = {}
 		playerAbilityCooldowns[player.UserId] = playerCooldowns
 	end
 
-	playerCooldowns[abilityKey] = os.clock()
+	local now = os.clock()
+	playerCooldowns[abilityKey] = now
+	player:SetAttribute("CooldownEnd_" .. abilityKey, Workspace:GetServerTimeNow() + (abilityRules.CooldownTime or 0))
+end
+
+local function getRemainingBasicAttackCooldown(Constants, player)
+	local lastAttackTime = playerBasicAttackTimes[player.UserId]
+	if not lastAttackTime then
+		return 0
+	end
+
+	local elapsed = os.clock() - lastAttackTime
+	local remaining = Constants.Heroes.BasicAttackCooldown - elapsed
+	if remaining > 0 then
+		return remaining
+	end
+
+	return 0
+end
+
+local function startBasicAttackCooldown(player)
+	playerBasicAttackTimes[player.UserId] = os.clock()
 end
 
 local function initializeDummyTarget(Constants, dummyTarget)
@@ -161,6 +204,383 @@ local function applyDamageToDummyTarget(Constants, dummyTarget, damage)
 	respawnDummyTarget(Constants, dummyTarget)
 end
 
+local function isConfiguredTowerName(Constants, towerName)
+	for _, configuredName in Constants.Towers.BlueTowerNames or {} do
+		if configuredName == towerName then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function isConfiguredBaseName(Constants, baseName)
+	return baseName == Constants.Bases.BlueBaseName
+end
+
+local function isValidLockedTarget(Constants, target)
+	if not target or not target.Parent or not target:IsA("BasePart") then
+		return false
+	end
+
+	if target.Name == Constants.Minions.Name then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	if target.Name == Constants.EnemyHero.Name and target:GetAttribute("IsEnemyHero") == true then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	if target:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, target.Name) then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	if target:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, target.Name) then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	return false
+end
+
+local function getLockedTargetInRange(Constants, player, rootPart)
+	local lockedTarget = playerLockedTargets[player.UserId]
+	if not isValidLockedTarget(Constants, lockedTarget) then
+		playerLockedTargets[player.UserId] = nil
+		return nil
+	end
+
+	local distance = (rootPart.Position - lockedTarget.Position).Magnitude
+	if distance > HeroService.GetBasicAttackRange(Constants, player) then
+		return nil
+	end
+
+	return lockedTarget
+end
+
+local function getLockedTargetForAbility(Constants, player)
+	local lockedTarget = playerLockedTargets[player.UserId]
+	if not isValidLockedTarget(Constants, lockedTarget) then
+		playerLockedTargets[player.UserId] = nil
+		return nil
+	end
+
+	return lockedTarget
+end
+
+local function getTargetHitRadius(Constants, target)
+	if not target or not target:IsA("BasePart") then
+		return 0
+	end
+
+	if target:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, target.Name) then
+		return math.max(6, math.max(target.Size.X, target.Size.Z) * 0.75)
+	end
+
+	if target:GetAttribute("IsEnemyHero") == true then
+		return 6
+	end
+
+	if target:GetAttribute("IsBase") == true then
+		return math.max(7, math.max(target.Size.X, target.Size.Z) * 0.75)
+	end
+
+	return 5
+end
+
+local function isTargetNearSkillPosition(Constants, target, skillPosition, hitRadiusOverride)
+	if not isValidLockedTarget(Constants, target) then
+		return false
+	end
+
+	local hitRadius = hitRadiusOverride or getTargetHitRadius(Constants, target)
+	local distance = (skillPosition - target.Position).Magnitude
+	return distance <= hitRadius
+end
+
+local function isLockedTargetOnAbilityPath(Constants, rootPart, startPosition, direction, target)
+	if not isValidLockedTarget(Constants, target) then
+		return false
+	end
+
+	local toTarget = target.Position - startPosition
+	local forwardDistance = toTarget:Dot(direction)
+	if forwardDistance < 0 then
+		return false
+	end
+
+	local maxDistance = Constants.AbilityVisuals[Constants.AbilityKeys.Q].StepDistance
+		* Constants.AbilityVisuals[Constants.AbilityKeys.Q].StepCount
+	if forwardDistance > maxDistance then
+		return false
+	end
+
+	local closestPoint = startPosition + direction * forwardDistance
+	local lateralDistance = (target.Position - closestPoint).Magnitude
+	return lateralDistance <= getTargetHitRadius(Constants, target)
+end
+
+local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, damage)
+	local sourcePlayer = HeroService and HeroService.GetPlayerFromRootPart(playerRootPart) or nil
+
+	if (target.Name == Constants.Minions.Name or target.Name == Constants.Minions.RedName) and MinionService then
+		print(("%s skill hit: %s"):format(abilityKey, target.Name))
+		MinionService.ApplyDamage(Constants, target, damage, sourcePlayer)
+	elseif EnemyHeroService and target:GetAttribute("IsEnemyHero") == true then
+		print(("%s skill hit: EnemyHero"):format(abilityKey))
+		EnemyHeroService.ApplyDamageFromPlayer(Constants, target, damage, sourcePlayer)
+		TowerService.NotifyHeroAttackedEnemyHero(Constants, playerRootPart)
+		if BaseService then
+			BaseService.NotifyHeroAttackedEnemyHero(Constants, playerRootPart)
+		end
+	elseif TowerService and target:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, target.Name) then
+		print(("%s skill hit: %s"):format(abilityKey, target.Name))
+		TowerService.ApplyDamage(Constants, target, damage)
+		TowerService.NotifyHeroAttackedTower(Constants, target, playerRootPart)
+	elseif BaseService and target:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, target.Name) then
+		print(("%s skill hit: %s"):format(abilityKey, target.Name))
+		BaseService.ApplyDamage(Constants, target, damage)
+		BaseService.NotifyHeroAttackedBase(Constants, target, playerRootPart)
+	else
+		print(("%s skill hit: DummyTarget"):format(abilityKey))
+		applyDamageToDummyTarget(Constants, target, damage)
+	end
+end
+
+local function getLockedTargetInCastRange(Constants, player, rootPart, castRange)
+	local lockedTarget = getLockedTargetForAbility(Constants, player)
+	if not lockedTarget then
+		return nil
+	end
+
+	local distance = (rootPart.Position - lockedTarget.Position).Magnitude
+	if distance > castRange then
+		return nil
+	end
+
+	return lockedTarget
+end
+
+local function getAbilityRules(Constants, player, abilityKey)
+	return HeroService and HeroService.GetAbilityRules(Constants, player, abilityKey) or Constants.AbilityRules[abilityKey]
+end
+
+local function getAbilityVisual(Constants, player, abilityKey)
+	local heroConfig = HeroService and HeroService.GetHeroConfig(Constants, player)
+	local abilityRules = heroConfig and heroConfig.Abilities and heroConfig.Abilities[abilityKey]
+	return abilityRules and abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+end
+
+local function isPlayerStunned(player)
+	return (player:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow()
+end
+
+local function handleTargetedSingleAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
+	local visualConfig = getAbilityVisual(Constants, player, abilityKey)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	local target = getLockedTargetInCastRange(Constants, player, rootPart, abilityRules.CastRange or 70)
+	if not target then
+		warn(("Ability request rejected: %s requires a locked target in range"):format(abilityKey))
+		return
+	end
+
+	local startPosition = rootPart.Position
+	local toTarget = target.Position - startPosition
+	local direction = toTarget.Magnitude > 0 and toTarget.Unit or rootPart.CFrame.LookVector
+	local scaledDamage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage)
+
+	startCooldown(Constants, player, abilityKey, abilityRules)
+	if visualConfig then
+		playAbilityFx:FireAllClients(abilityKey, startPosition, direction)
+	end
+	applyAbilityHit(Constants, rootPart, abilityKey, target, scaledDamage)
+end
+
+local function handleProjectilePierceAoeAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
+	local minionsFolder = Workspace:WaitForChild("Minions")
+	local visualConfig = getAbilityVisual(Constants, player, abilityKey)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	local direction = rootPart.CFrame.LookVector
+	local startPosition = (rootPart.CFrame * CFrame.new(0, 0, -visualConfig.StartOffset)).Position
+	local skillPosition = startPosition
+	local hitTargets = {}
+	local scaledDamage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage)
+
+	startCooldown(Constants, player, abilityKey, abilityRules)
+	if visualConfig then
+		playAbilityFx:FireAllClients(abilityKey, startPosition, direction)
+	end
+
+	for _ = 1, visualConfig.StepCount do
+		skillPosition = skillPosition + direction * visualConfig.StepDistance
+		for _, candidate in minionsFolder:GetChildren() do
+			if candidate:IsA("BasePart") and not hitTargets[candidate] then
+				local candidateHealth = candidate:GetAttribute("Health") or 0
+				local isDummyTarget = candidate.Name == "DummyTarget"
+				local isMinionTarget = candidate.Name == Constants.Minions.Name
+				if candidateHealth > 0 and (isDummyTarget or isMinionTarget) then
+					if isTargetNearSkillPosition(Constants, candidate, skillPosition, abilityRules.HitRadius) then
+						hitTargets[candidate] = true
+						applyAbilityHit(Constants, rootPart, abilityKey, candidate, scaledDamage)
+					end
+				end
+			end
+		end
+
+		local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+		if enemyHeroFolder then
+			local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
+			if enemyHero and not hitTargets[enemyHero] then
+				local health = enemyHero:GetAttribute("Health") or 0
+				if health > 0 and isTargetNearSkillPosition(Constants, enemyHero, skillPosition, abilityRules.HitRadius) then
+					hitTargets[enemyHero] = true
+					applyAbilityHit(Constants, rootPart, abilityKey, enemyHero, scaledDamage)
+				end
+			end
+		end
+
+		local towerFolder = Workspace:FindFirstChild(Constants.Towers.TowerFolderName)
+			or Workspace:FindFirstChild("Tower")
+			or Workspace:FindFirstChild("Towers")
+		if towerFolder then
+			for _, towerName in Constants.Towers.BlueTowerNames or {} do
+				local tower = towerFolder:FindFirstChild(towerName)
+				if tower and not hitTargets[tower] then
+					local towerHealth = tower:GetAttribute("Health") or 0
+					if towerHealth > 0 and isTargetNearSkillPosition(Constants, tower, skillPosition, abilityRules.HitRadius) then
+						hitTargets[tower] = true
+						applyAbilityHit(Constants, rootPart, abilityKey, tower, scaledDamage)
+					end
+				end
+			end
+		end
+
+		local basesFolder = Workspace:FindFirstChild(Constants.Bases.FolderName)
+		if basesFolder then
+			local blueBase = basesFolder:FindFirstChild(Constants.Bases.BlueBaseName)
+			if blueBase and not hitTargets[blueBase] then
+				local baseHealth = blueBase:GetAttribute("Health") or 0
+				if baseHealth > 0 and isTargetNearSkillPosition(Constants, blueBase, skillPosition, abilityRules.HitRadius) then
+					hitTargets[blueBase] = true
+					applyAbilityHit(Constants, rootPart, abilityKey, blueBase, scaledDamage)
+				end
+			end
+		end
+
+		task.wait(visualConfig.StepTime)
+	end
+end
+
+local function handleDashAbility(Constants, _playAbilityFx, player, rootPart, abilityKey)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	local dashDirection = Vector3.new(rootPart.CFrame.LookVector.X, 0, rootPart.CFrame.LookVector.Z)
+	if dashDirection.Magnitude <= 0 then
+		return
+	end
+
+	dashDirection = dashDirection.Unit
+	rootPart.CFrame = rootPart.CFrame + dashDirection * (abilityRules.DashDistance or 16)
+	startCooldown(Constants, player, abilityKey, abilityRules)
+end
+
+local function handleAoeStunAbility(Constants, _playAbilityFx, player, rootPart, abilityKey)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	local damage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage or 0)
+	local radius = abilityRules.Radius or 12
+	local hitTargets = {}
+
+	local minionsFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
+	if minionsFolder then
+		for _, candidate in minionsFolder:GetChildren() do
+			if candidate:IsA("BasePart")
+				and candidate.Name == Constants.Minions.Name
+				and not hitTargets[candidate]
+				and (candidate:GetAttribute("Health") or 0) > 0
+			then
+				local distance = (candidate.Position - rootPart.Position).Magnitude
+				if distance <= radius then
+					hitTargets[candidate] = true
+					applyAbilityHit(Constants, rootPart, abilityKey, candidate, damage)
+				end
+			end
+		end
+	end
+
+	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if enemyHeroFolder then
+		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
+		if enemyHero and enemyHero:IsA("BasePart") and (enemyHero:GetAttribute("Health") or 0) > 0 then
+			if (enemyHero.Position - rootPart.Position).Magnitude <= radius then
+				applyAbilityHit(Constants, rootPart, abilityKey, enemyHero, damage)
+				if EnemyHeroService then
+					EnemyHeroService.ApplyStun(Constants, enemyHero, abilityRules.StunDuration or 1.5)
+				end
+			end
+		end
+	end
+
+	startCooldown(Constants, player, abilityKey, abilityRules)
+end
+
+local function handleSelfBuffUltimate(Constants, _playAbilityFx, player, _rootPart, abilityKey)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	if not HeroService.ActivateUltimate(Constants, player, abilityRules.Duration or 20) then
+		return
+	end
+
+	startCooldown(Constants, player, abilityKey, abilityRules)
+end
+
+local function handleGroundTargetDelayedAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey, targetPosition)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	if typeof(targetPosition) ~= "Vector3" then
+		warn(("Ability request rejected: %s requires ground target position"):format(abilityKey))
+		return
+	end
+
+	local planarDistance = (Vector2.new(rootPart.Position.X, rootPart.Position.Z)
+		- Vector2.new(targetPosition.X, targetPosition.Z)).Magnitude
+	if planarDistance > (abilityRules.CastRange or 70) then
+		warn(("Ability request rejected: %s target out of range"):format(abilityKey))
+		return
+	end
+
+	local damage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage or 0)
+	local radius = abilityRules.Radius or 14
+	local delayTime = abilityRules.DelayTime or 1
+
+	startCooldown(Constants, player, abilityKey, abilityRules)
+	playAbilityFx:FireAllClients(abilityKey, targetPosition)
+
+	task.delay(delayTime, function()
+		local minionsFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
+		if minionsFolder then
+			for _, candidate in minionsFolder:GetChildren() do
+				if candidate:IsA("BasePart")
+					and candidate.Name == Constants.Minions.Name
+					and (candidate:GetAttribute("Health") or 0) > 0
+					and (candidate.Position - targetPosition).Magnitude <= radius
+				then
+					applyAbilityHit(Constants, rootPart, abilityKey, candidate, damage)
+				end
+			end
+		end
+
+		local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+		if enemyHeroFolder then
+			local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
+			if enemyHero and enemyHero:IsA("BasePart")
+				and (enemyHero:GetAttribute("Health") or 0) > 0
+				and (enemyHero.Position - targetPosition).Magnitude <= radius
+			then
+				applyAbilityHit(Constants, rootPart, abilityKey, enemyHero, damage)
+				if EnemyHeroService then
+					EnemyHeroService.ApplyStun(Constants, enemyHero, abilityRules.StunDuration or 1.0)
+				end
+			end
+		end
+	end)
+end
+
 local function findHitTarget(Constants, minionFolder, skillPosition)
 	local bestTarget = nil
 	local bestDistance = math.huge
@@ -181,46 +601,177 @@ local function findHitTarget(Constants, minionFolder, skillPosition)
 		end
 	end
 
+	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if enemyHeroFolder then
+		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
+		if enemyHero and enemyHero:IsA("BasePart") then
+			local health = enemyHero:GetAttribute("Health") or 0
+			if health > 0 then
+				local distance = (skillPosition - enemyHero.Position).Magnitude
+				if distance <= 6 and distance < bestDistance then
+					bestDistance = distance
+					bestTarget = enemyHero
+				end
+			end
+		end
+	end
+
+	local towerFolder = Workspace:FindFirstChild(Constants.Towers.TowerFolderName)
+		or Workspace:FindFirstChild("Tower")
+		or Workspace:FindFirstChild("Towers")
+
+	if towerFolder then
+		for _, towerName in Constants.Towers.BlueTowerNames or {} do
+			local tower = towerFolder:FindFirstChild(towerName)
+			if tower and tower:IsA("BasePart") then
+				local towerHealth = tower:GetAttribute("Health") or 0
+				if towerHealth > 0 then
+					local hitRadius = math.max(6, math.max(tower.Size.X, tower.Size.Z) * 0.75)
+					local distance = (skillPosition - tower.Position).Magnitude
+					if distance <= hitRadius and distance < bestDistance then
+						bestDistance = distance
+						bestTarget = tower
+					end
+				end
+			end
+		end
+	end
+
+	local basesFolder = Workspace:FindFirstChild(Constants.Bases.FolderName)
+	if basesFolder then
+		local blueBase = basesFolder:FindFirstChild(Constants.Bases.BlueBaseName)
+		if blueBase and blueBase:IsA("BasePart") then
+			local health = blueBase:GetAttribute("Health") or 0
+			if health > 0 then
+				local hitRadius = math.max(7, math.max(blueBase.Size.X, blueBase.Size.Z) * 0.75)
+				local distance = (skillPosition - blueBase.Position).Magnitude
+				if distance <= hitRadius and distance < bestDistance then
+					bestDistance = distance
+					bestTarget = blueBase
+				end
+			end
+		end
+	end
+
 	return bestTarget
 end
 
-local function handleQAbility(Constants, playAbilityFx, player, rootPart)
-	local minionsFolder = Workspace:WaitForChild("Minions")
+local function handleAbilityCast(Constants, playAbilityFx, player, rootPart, abilityKey, targetPosition)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	if not abilityRules then
+		warn(("Ability request rejected: missing rules for %s"):format(abilityKey))
+		return
+	end
 
-	local visualConfig = Constants.AbilityVisuals[Constants.AbilityKeys.Q]
-	local abilityRules = Constants.AbilityRules[Constants.AbilityKeys.Q]
-	local direction = rootPart.CFrame.LookVector
-	local startPosition = (rootPart.CFrame * CFrame.new(0, 0, -visualConfig.StartOffset)).Position
-	local skillPosition = startPosition
-	local hasHit = false
+	local abilityType = abilityRules.Type or Constants.AbilityTypes.TargetedSingle
 
-	startCooldown(player, Constants.AbilityKeys.Q)
-	playAbilityFx:FireAllClients(Constants.AbilityKeys.Q, startPosition, direction)
+	if abilityType == Constants.AbilityTypes.TargetedSingle then
+		handleTargetedSingleAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
+		return
+	end
 
-	for _ = 1, visualConfig.StepCount do
-		if hasHit then
-			break
+	if abilityType == Constants.AbilityTypes.ProjectilePierceAoe then
+		handleProjectilePierceAoeAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
+		return
+	end
+
+	if abilityType == Constants.AbilityTypes.Dash then
+		handleDashAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
+		return
+	end
+
+	if abilityType == Constants.AbilityTypes.AoeStun then
+		handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
+		return
+	end
+
+	if abilityType == Constants.AbilityTypes.SelfBuffUltimate then
+		handleSelfBuffUltimate(Constants, playAbilityFx, player, rootPart, abilityKey)
+		return
+	end
+
+	if abilityType == Constants.AbilityTypes.GroundTargetDelayedAoeStun then
+		handleGroundTargetDelayedAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey, targetPosition)
+		return
+	end
+
+	warn(("Ability request rejected: unsupported ability type for %s"):format(abilityKey))
+end
+
+local function handleBasicAttack(Constants, player, rootPart)
+	if not HeroService then
+		return
+	end
+
+	local target = getLockedTargetInRange(Constants, player, rootPart)
+		or HeroService.GetBasicAttackTarget(Constants, rootPart)
+	if not target then
+		return
+	end
+
+	local basicAttackDamage = HeroService.GetBasicAttackDamage(Constants, player)
+	local splashRadius = HeroService.IsBasicAttackSplashActive(player)
+		and HeroService.GetBasicAttackSplashRadius(Constants, player)
+		or 0
+	local hitTargets = {}
+
+	local function applyToTarget(targetToHit)
+		if not targetToHit or hitTargets[targetToHit] then
+			return
 		end
+		hitTargets[targetToHit] = true
 
-		skillPosition = skillPosition + direction * visualConfig.StepDistance
-		local target = findHitTarget(Constants, minionsFolder, skillPosition)
-
-		if not target then
-			task.wait(visualConfig.StepTime)
-			continue
+		if (targetToHit.Name == Constants.Minions.Name or targetToHit.Name == Constants.Minions.RedName) and MinionService then
+			print(("Basic attack hit: %s"):format(targetToHit.Name))
+			MinionService.ApplyDamage(Constants, targetToHit, basicAttackDamage, player)
+		elseif EnemyHeroService and targetToHit:GetAttribute("IsEnemyHero") == true then
+			print("Basic attack hit: EnemyHero")
+			EnemyHeroService.ApplyDamageFromPlayer(Constants, targetToHit, basicAttackDamage, player)
+			TowerService.NotifyHeroAttackedEnemyHero(Constants, rootPart)
+			if BaseService then
+				BaseService.NotifyHeroAttackedEnemyHero(Constants, rootPart)
+			end
+		elseif TowerService and targetToHit:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, targetToHit.Name) then
+			print(("Basic attack hit: %s"):format(targetToHit.Name))
+			TowerService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+			TowerService.NotifyHeroAttackedTower(Constants, targetToHit, rootPart)
+		elseif BaseService and targetToHit:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, targetToHit.Name) then
+			print(("Basic attack hit: %s"):format(targetToHit.Name))
+			BaseService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+			BaseService.NotifyHeroAttackedBase(Constants, targetToHit, rootPart)
 		end
+	end
 
-		hasHit = true
+	startBasicAttackCooldown(player)
+	applyToTarget(target)
 
-		if target.Name == Constants.Minions.Name and MinionService then
-			print("Q skill hit: BlueMinion")
-			MinionService.ApplyDamage(Constants, target, abilityRules.Damage)
-		else
-			print("Q skill hit: DummyTarget")
-			applyDamageToDummyTarget(Constants, target, abilityRules.Damage)
+	if splashRadius <= 0 then
+		return
+	end
+
+	local center = target.Position
+	local minionsFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
+	if minionsFolder then
+		for _, candidate in minionsFolder:GetChildren() do
+			if candidate:IsA("BasePart")
+				and candidate.Name == Constants.Minions.Name
+				and (candidate:GetAttribute("Health") or 0) > 0
+				and (candidate.Position - center).Magnitude <= splashRadius
+			then
+				applyToTarget(candidate)
+			end
 		end
+	end
 
-		break
+	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if enemyHeroFolder then
+		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
+		if enemyHero and enemyHero:IsA("BasePart")
+			and (enemyHero:GetAttribute("Health") or 0) > 0
+			and (enemyHero.Position - center).Magnitude <= splashRadius
+		then
+			applyToTarget(enemyHero)
+		end
 	end
 end
 
@@ -233,13 +784,20 @@ function CombatService.Start(Constants)
 
 	local remotes = getOrCreateRemotesFolder(Constants.Remotes.FolderName)
 	local requestCastAbility = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestCastAbility)
+	local requestBasicAttack = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestBasicAttack)
+	local requestSetTarget = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestSetTarget)
+	local requestUpgradeAbility = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestUpgradeAbility)
+	local requestRecall = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestRecall)
+	local requestSetHeroArchetype = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestSetHeroArchetype)
 	local playAbilityFx = getOrCreateRemoteEvent(remotes, Constants.Remotes.PlayAbilityFx)
 
 	Players.PlayerRemoving:Connect(function(player)
 		playerAbilityCooldowns[player.UserId] = nil
+		playerBasicAttackTimes[player.UserId] = nil
+		playerLockedTargets[player.UserId] = nil
 	end)
 
-	requestCastAbility.OnServerEvent:Connect(function(player, abilityKey)
+	requestCastAbility.OnServerEvent:Connect(function(player, abilityKey, targetPosition)
 		print("Server received ability request from:", player.Name, "ability:", abilityKey)
 
 		local character = player.Character
@@ -259,6 +817,21 @@ function CombatService.Start(Constants)
 			return
 		end
 
+		if HeroService and not HeroService.IsAbilityUnlocked(Constants, player, abilityKey) then
+			warn(("Ability request rejected: %s is not unlocked for %s"):format(abilityKey, player.Name))
+			return
+		end
+
+		if HeroService and HeroService.GetAbilityLevel(Constants, player, abilityKey) <= 0 then
+			warn(("Ability request rejected: %s has not been learned by %s"):format(abilityKey, player.Name))
+			return
+		end
+
+		if isPlayerStunned(player) then
+			warn("Ability request rejected: player is stunned", player.Name)
+			return
+		end
+
 		local remainingCooldown = getRemainingCooldown(Constants, player, abilityKey)
 		if remainingCooldown > 0 then
 			warn(
@@ -268,9 +841,75 @@ function CombatService.Start(Constants)
 			return
 		end
 
-		if abilityKey == Constants.AbilityKeys.Q then
-			handleQAbility(Constants, playAbilityFx, player, rootPart)
+		handleAbilityCast(Constants, playAbilityFx, player, rootPart, abilityKey, targetPosition)
+	end)
+
+	requestBasicAttack.OnServerEvent:Connect(function(player)
+		local character = player.Character
+		if not character then
+			return
 		end
+
+		local rootPart = character:FindFirstChild("HumanoidRootPart")
+		if not rootPart then
+			return
+		end
+
+		if isPlayerStunned(player) then
+			return
+		end
+
+		local remainingCooldown = getRemainingBasicAttackCooldown(Constants, player)
+		if remainingCooldown > 0 then
+			return
+		end
+
+		handleBasicAttack(Constants, player, rootPart)
+	end)
+
+	requestSetTarget.OnServerEvent:Connect(function(player, target)
+		if typeof(target) ~= "Instance" then
+			playerLockedTargets[player.UserId] = nil
+			return
+		end
+
+		if isValidLockedTarget(Constants, target) then
+			playerLockedTargets[player.UserId] = target
+		else
+			playerLockedTargets[player.UserId] = nil
+		end
+	end)
+
+	requestUpgradeAbility.OnServerEvent:Connect(function(player, abilityKey)
+		if not HeroService then
+			return
+		end
+
+		if isPlayerStunned(player) then
+			return
+		end
+
+		HeroService.TryUpgradeAbility(Constants, player, abilityKey)
+	end)
+
+	requestRecall.OnServerEvent:Connect(function(player)
+		if not HeroService then
+			return
+		end
+
+		if isPlayerStunned(player) then
+			return
+		end
+
+		HeroService.StartRecall(Constants, player)
+	end)
+
+	requestSetHeroArchetype.OnServerEvent:Connect(function(player, archetypeName)
+		if not HeroService or type(archetypeName) ~= "string" then
+			return
+		end
+
+		HeroService.SetHeroArchetype(Constants, player, archetypeName)
 	end)
 end
 

@@ -63,7 +63,35 @@ if not towerServiceModule or not towerServiceModule:IsA("ModuleScript") then
 end
 
 local TowerService = require(towerServiceModule)
+local heroServiceModule = gameFolder:FindFirstChild("HeroService")
+	or gameFolder:FindFirstChild("HeroService.legacy")
 
+if not heroServiceModule or not heroServiceModule:IsA("ModuleScript") then
+	error("Missing HeroService ModuleScript under ServerScriptService.Game.")
+end
+
+local HeroService = require(heroServiceModule)
+local enemyHeroServiceModule = gameFolder:FindFirstChild("EnemyHeroService")
+	or gameFolder:FindFirstChild("EnemyHeroService.legacy")
+
+if not enemyHeroServiceModule or not enemyHeroServiceModule:IsA("ModuleScript") then
+	error("Missing EnemyHeroService ModuleScript under ServerScriptService.Game.")
+end
+
+local EnemyHeroService = require(enemyHeroServiceModule)
+EnemyHeroService.BindDependencies(HeroService, TowerService)
+local baseServiceModule = gameFolder:FindFirstChild("BaseService")
+	or gameFolder:FindFirstChild("BaseService.legacy")
+
+if not baseServiceModule or not baseServiceModule:IsA("ModuleScript") then
+	error("Missing BaseService ModuleScript under ServerScriptService.Game.")
+end
+
+local BaseService = require(baseServiceModule)
+
+HeroService.Start(Constants)
+BaseService.Start(Constants, MinionService, HeroService, EnemyHeroService)
+TowerService.Start(Constants, MinionService, HeroService, EnemyHeroService)
+EnemyHeroService.Start(Constants, HeroService, TowerService)
 CombatService.Start(Constants)
 MinionService.Start(Constants)
-TowerService.Start(Constants, MinionService)

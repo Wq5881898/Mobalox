@@ -240,6 +240,8 @@ Result:
 
 ### Slice 8: Hero Expansion and Early Match Structure
 
+Status: in progress
+
 Goal:
 
 - start bridging prototype into MVP direction
@@ -254,6 +256,36 @@ Acceptance:
 
 - project is no longer just a mechanic demo
 - it starts resembling a minimal MOBA round
+
+Current implementation:
+
+- added `HeroService` to initialize hero max health and respawn handling
+- added world-space hero health bars
+- added forced respawn placement at `RedSpawn`
+- `BlueTower` / `BlueTower2` can now attack heroes while red towers continue defending against blue minions
+- tower aggro is now table-driven instead of fixed nearest-target logic
+- added a minimal cylinder-based `EnemyHero` prototype for hero-vs-hero testing
+- added minimal target locking so clicks can highlight a target and basic attacks can prioritize it
+- added a minimal ranged ability for `EnemyHero` so PvP testing is no longer limited to basic attacks only
+- `Q` now behaves as a directed skill when a valid target is locked, while unlocked casts still preserve free directional release
+- ability handling is now split by skill type so targeted single-target casts and free-direction projectile casts can evolve separately
+- added a second hero skill on `E` as a free-direction piercing AoE projectile to validate the new ability type split
+- added a minimal auto-level progression loop so hero max health, basic attack damage, and skill damage now scale upward through play
+- added a lightweight HUD for hero level, XP, skill points, skill levels, respawn countdown, and match-end messaging
+- added ability upgrades for `Q` and `E`
+- minion waves now clash with each other before resuming push objectives
+- bases now exist as final lane objectives and can end the match when destroyed
+- enemy hero AI now runs on a small state machine with `Push`, `Fight`, `Retreat`, and `Defend` states instead of a single chase loop
+- player hero now has a minimal recall action on `B`, returning to `RedSpawn` and fully healing after a short channel unless interrupted by damage
+- client-side vision filtering now hides enemy units outside allied hero / minion / structure vision, with a HUD toggle for debugging
+- brush zones under `Workspace.Brush` now override normal vision so enemy units inside brush only show when an allied source is inside the same brush
+- after match end, client combat input is now frozen and the HUD shows a clearer `Victory` / `Defeat` result panel
+- the HUD and end panel now also surface player `K / D / A`, with kills and assists tracked against enemy hero deaths
+- hero logic is now split by archetype, with `Mage` and `OrcWarrior` both supported through shared services
+- hero archetype selection is now limited to an opening `10s` pre-match window instead of a permanent runtime toggle
+- `OrcWarrior` now has `Q` dash, `E` stomp AoE damage plus stun, and `R` size-and-cleave ultimate
+- `Mage` now also has an `R` ground-target delayed AoE ultimate, using a shared targeting-state flow instead of instant cast
+- the client HUD now includes bottom-right clickable `Q / E / R` skill buttons with live cooldown display for keyboard and touch use
 
 ## 5. Recommended Immediate Order
 

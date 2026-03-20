@@ -13,6 +13,21 @@ local towerServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("TowerService.legacy")
 )
 local TowerService = towerServiceModule and require(towerServiceModule) or nil
+local heroServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("HeroService")
+	or gameFolder:FindFirstChild("HeroService.legacy")
+)
+local HeroService = heroServiceModule and require(heroServiceModule) or nil
+local enemyHeroServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("EnemyHeroService")
+	or gameFolder:FindFirstChild("EnemyHeroService.legacy")
+)
+local EnemyHeroService = enemyHeroServiceModule and require(enemyHeroServiceModule) or nil
+local baseServiceModule = gameFolder and (
+	gameFolder:FindFirstChild("BaseService")
+	or gameFolder:FindFirstChild("BaseService.legacy")
+)
+local BaseService = baseServiceModule and require(baseServiceModule) or nil
 
 local function getDummyTargetConfig(Constants)
 	return Constants.DummyTarget or {
@@ -107,16 +122,17 @@ local function getTowerFolder(Constants)
 		or Workspace:FindFirstChild("Towers")
 end
 
-local function getNextAliveTower(Constants, towerFolder)
+local function getNextAliveTower(Constants, towerFolder, preferredNames)
 	if not towerFolder then
 		return nil
 	end
 
-	local preferredNames = Constants.Minions.TargetTowerNames
+	local targetNames = preferredNames
+		or Constants.Minions.TargetTowerNames
 		or Constants.Towers.RedTowerNames
 		or { Constants.Minions.TargetName, Constants.Towers.RedTowerName, "RedTower" }
 
-	for _, towerName in preferredNames do
+	for _, towerName in targetNames do
 		local tower = towerName and towerFolder:FindFirstChild(towerName)
 		if tower and tower:IsA("BasePart") then
 			local towerHealth = tower:GetAttribute("Health") or Constants.Towers.MaxHealth
@@ -124,6 +140,65 @@ local function getNextAliveTower(Constants, towerFolder)
 				return tower
 			end
 		end
+	end
+
+	return nil
+end
+
+local function getClosestEnemyMinion(Constants, minion, enemyMinionName)
+	local bestTarget = nil
+	local bestDistance = math.huge
+
+	for otherMinion in activeMinions do
+		if otherMinion ~= minion and otherMinion.Parent and otherMinion.Name == enemyMinionName then
+			local otherHealth = otherMinion:GetAttribute("Health") or 0
+			if otherHealth > 0 then
+				local offset = otherMinion.Position - minion.Position
+				local planarOffset = Vector3.new(offset.X, 0, offset.Z)
+				local distance = planarOffset.Magnitude
+				if distance <= Constants.Minions.AggroRange and distance < bestDistance then
+					bestDistance = distance
+					bestTarget = otherMinion
+				end
+			end
+		end
+	end
+
+	return bestTarget
+end
+
+local function getClosestEnemyHeroTarget(Constants, minion, minionInfo)
+	if minionInfo.TeamName == "Blue" then
+		if not HeroService then
+			return nil
+		end
+
+		local bestTarget = nil
+		local bestDistance = math.huge
+		for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants.Minions.AggroRange, minion.Position) do
+			if heroInfo.rootPart and heroInfo.distance < bestDistance then
+				bestDistance = heroInfo.distance
+				bestTarget = heroInfo.rootPart
+			end
+		end
+		return bestTarget
+	end
+
+	if minionInfo.TeamName == "Red" and EnemyHeroService then
+		return EnemyHeroService.GetClosestEnemyHero(Constants, minion.Position, Constants.Minions.AggroRange)
+	end
+
+	return nil
+end
+
+local function getNextObjective(Constants, towerFolder, minionInfo)
+	local nextTower = getNextAliveTower(Constants, towerFolder, minionInfo.TargetTowerNames)
+	if nextTower then
+		return nextTower
+	end
+
+	if BaseService then
+		return BaseService.GetEnemyBase(Constants, minionInfo.TeamName)
 	end
 
 	return nil
@@ -156,9 +231,92 @@ local function getSeparationVector(Constants, minion)
 	return separationVector
 end
 
-local function applyDamageToMinion(Constants, minion, damage)
+local function buildObstacleRaycastParams(minion, targetTower)
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+
+	local filterList = { minion }
+	if targetTower then
+		table.insert(filterList, targetTower)
+	end
+
+	for otherMinion in activeMinions do
+		if otherMinion.Parent then
+			table.insert(filterList, otherMinion)
+		end
+	end
+
+	raycastParams.FilterDescendantsInstances = filterList
+	return raycastParams
+end
+
+local function getAvoidanceDirection(Constants, minion, desiredDirection, targetTower)
 	local config = Constants.Minions
-	local currentHealth = minion:GetAttribute("Health") or config.MaxHealth
+	if desiredDirection.Magnitude <= 0 then
+		return desiredDirection
+	end
+
+	local planarDirection = Vector3.new(desiredDirection.X, 0, desiredDirection.Z)
+	if planarDirection.Magnitude <= 0 then
+		return desiredDirection
+	end
+
+	planarDirection = planarDirection.Unit
+	local checkDistance = config.ObstacleCheckDistance or 5
+	local origin = minion.Position + Vector3.new(0, config.Size.Y * 0.25, 0)
+	local raycastParams = buildObstacleRaycastParams(minion, targetTower)
+	local forwardHit = Workspace:Raycast(origin, planarDirection * checkDistance, raycastParams)
+	if not forwardHit then
+		return planarDirection
+	end
+
+	local rightVector = Vector3.new(-planarDirection.Z, 0, planarDirection.X)
+	local avoidanceStrength = config.AvoidanceStrength or 1
+	local rightDirection = (planarDirection + rightVector * avoidanceStrength).Unit
+	local leftDirection = (planarDirection - rightVector * avoidanceStrength).Unit
+
+	local rightHit = Workspace:Raycast(origin, rightDirection * checkDistance, raycastParams)
+	if not rightHit then
+		return rightDirection
+	end
+
+	local leftHit = Workspace:Raycast(origin, leftDirection * checkDistance, raycastParams)
+	if not leftHit then
+		return leftDirection
+	end
+
+	if rightHit.Distance > leftHit.Distance then
+		return rightDirection
+	end
+
+	return leftDirection
+end
+
+local function getMinionVisualConfig(Constants, minion)
+	local config = Constants.Minions
+	if minion.Name == config.RedName then
+		return {
+			Name = config.RedName,
+			AliveColor = config.RedAliveColor,
+			HitColor = config.RedHitColor,
+			DeadColor = config.RedDeadColor,
+			MaxHealth = config.MaxHealth,
+		}
+	end
+
+	return {
+		Name = config.Name,
+		AliveColor = config.AliveColor,
+		HitColor = config.HitColor,
+		DeadColor = config.DeadColor,
+		MaxHealth = config.MaxHealth,
+	}
+end
+
+local function applyDamageToMinion(Constants, minion, damage, _sourcePlayer)
+	local config = Constants.Minions
+	local visualConfig = getMinionVisualConfig(Constants, minion)
+	local currentHealth = minion:GetAttribute("Health") or visualConfig.MaxHealth
 	if currentHealth <= 0 then
 		return false
 	end
@@ -167,46 +325,52 @@ local function applyDamageToMinion(Constants, minion, damage)
 	minion:SetAttribute("Health", newHealth)
 
 	if newHealth > 0 then
-		minion.Color = config.HitColor
+		minion.Color = visualConfig.HitColor
 		print(("%s took %d damage. Health: %d/%d")
-			:format(minion.Name, damage, newHealth, minion:GetAttribute("MaxHealth") or config.MaxHealth))
+			:format(minion.Name, damage, newHealth, minion:GetAttribute("MaxHealth") or visualConfig.MaxHealth))
 		task.delay(0.3, function()
 			if minion.Parent and (minion:GetAttribute("Health") or 0) > 0 then
-				minion.Color = config.AliveColor
+				minion.Color = visualConfig.AliveColor
 			end
 		end)
 		return true
 	end
 
-	minion.Color = config.DeadColor
+	minion.Color = visualConfig.DeadColor
 	minion.Transparency = 0.3
 	print(minion.Name .. " died")
+	if HeroService and minion.Name == Constants.Minions.Name then
+		HeroService.AwardExperienceToNearbyHeroes(Constants, minion.Position, Constants.Heroes.MinionKillExperience)
+	end
+	if EnemyHeroService and minion.Name == Constants.Minions.RedName then
+		EnemyHeroService.AwardExperienceNearPosition(Constants, minion.Position, Constants.EnemyHero.MinionKillExperience)
+	end
 	task.delay(0.1, function()
 		cleanupMinion(minion)
 	end)
 	return true
 end
 
-local function countActiveMinions()
-	local count = 0
-	for minion in activeMinions do
-		if minion.Parent then
-			count += 1
-		end
-	end
-	return count
-end
-
-local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex)
+local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minionInfo)
 	local config = Constants.Minions
+	local spawnColumns = math.max(config.SpawnColumns or 1, 1)
+	local columnSpacing = config.SpawnColumnSpacing or config.SpawnSpacing or 4
+	local rowSpacing = config.SpawnRowSpacing or config.SpawnSpacing or 4
+	local zeroBasedIndex = spawnIndex - 1
+	local columnIndex = zeroBasedIndex % spawnColumns
+	local rowIndex = math.floor(zeroBasedIndex / spawnColumns)
+	local lateralOffset = (columnIndex - ((spawnColumns - 1) * 0.5)) * columnSpacing
+	local backwardOffset = rowIndex * rowSpacing
 
 	local minion = Instance.new("Part")
-	minion.Name = config.Name
+	minion.Name = minionInfo.Name
 	minion.Size = config.Size
-	minion.Color = config.AliveColor
+	minion.Color = minionInfo.AliveColor
 	minion.Anchored = true
 	minion.CanCollide = true
-	local spawnOffset = Vector3.new((spawnIndex - 1) * config.SpawnSpacing, (config.Size.Y * 0.5) + 0.5, 0)
+	local spawnOffset = (spawnPart.CFrame.RightVector * lateralOffset)
+		- (spawnPart.CFrame.LookVector * backwardOffset)
+		+ Vector3.new(0, (config.Size.Y * 0.5) + 0.5, 0)
 	minion.Position = spawnPart.Position + spawnOffset
 	minion.Parent = minionFolder
 
@@ -214,14 +378,18 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex)
 	minion:SetAttribute("Health", config.MaxHealth)
 
 	activeMinions[minion] = true
-	print("Blue minion spawned")
+	print(minion.Name .. " spawned")
 
 	task.spawn(function()
 		local lastAttackTime = 0
 		local towerFolder = getTowerFolder(Constants)
-		local targetTower = getNextAliveTower(Constants, towerFolder)
+		local targetTower = getNextObjective(Constants, towerFolder, minionInfo)
 
 		while minion.Parent do
+			if BaseService and BaseService.IsMatchEnded() then
+				break
+			end
+
 			if (minion:GetAttribute("Health") or 0) <= 0 then
 				break
 			end
@@ -230,13 +398,21 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex)
 				towerFolder = getTowerFolder(Constants)
 			end
 
-			if not targetTower or not targetTower.Parent then
-				targetTower = getNextAliveTower(Constants, towerFolder)
+			local enemyMinion = getClosestEnemyMinion(Constants, minion, minionInfo.EnemyMinionName)
+			local enemyHeroTarget = getClosestEnemyHeroTarget(Constants, minion, minionInfo)
+			if enemyMinion then
+				targetTower = enemyMinion
+			elseif enemyHeroTarget then
+				targetTower = enemyHeroTarget
+			elseif targetTower and targetTower.Name == minionInfo.EnemyMinionName then
+				targetTower = getNextObjective(Constants, towerFolder, minionInfo)
+			elseif not targetTower or not targetTower.Parent then
+				targetTower = getNextObjective(Constants, towerFolder, minionInfo)
 			end
 
 			local targetHealth = targetTower and (targetTower:GetAttribute("Health") or Constants.Towers.MaxHealth) or 0
 			if targetHealth <= 0 then
-				targetTower = getNextAliveTower(Constants, towerFolder)
+				targetTower = getNextObjective(Constants, towerFolder, minionInfo)
 			end
 
 			if not targetTower or not targetTower.Parent then
@@ -257,20 +433,32 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex)
 				else
 					moveDirection = forwardDirection
 				end
+				moveDirection = getAvoidanceDirection(Constants, minion, moveDirection, targetTower)
 				local step = math.min(config.MoveSpeed * 0.1, math.max(distance - config.AttackRange, 0))
 				minion.Position += Vector3.new(moveDirection.X, 0, moveDirection.Z) * step
 			else
 				local now = os.clock()
 				if now - lastAttackTime >= config.AttackInterval then
 					lastAttackTime = now
-					minion.Color = config.HitColor
+					minion.Color = minionInfo.HitColor
 					print(("%s attacked %s"):format(minion.Name, targetTower.Name))
-					if TowerService then
+					if targetTower.Name == minionInfo.EnemyMinionName then
+						applyDamageToMinion(Constants, targetTower, config.AttackDamage)
+					elseif targetTower:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
+						EnemyHeroService.ApplyDamage(Constants, targetTower, config.AttackDamage)
+					elseif targetTower.Name == "HumanoidRootPart" and HeroService then
+						local targetHumanoid = targetTower.Parent and targetTower.Parent:FindFirstChildOfClass("Humanoid")
+						if targetHumanoid then
+							HeroService.ApplyDamage(Constants, targetHumanoid, config.AttackDamage)
+						end
+					elseif targetTower:GetAttribute("IsBase") == true and BaseService then
+						BaseService.ApplyDamage(Constants, targetTower, config.AttackDamage)
+					elseif TowerService then
 						TowerService.ApplyDamage(Constants, targetTower, config.AttackDamage)
 					end
 					task.delay(0.15, function()
 						if minion.Parent then
-							minion.Color = config.AliveColor
+							minion.Color = minionInfo.AliveColor
 						end
 					end)
 				end
@@ -292,16 +480,31 @@ function MinionService.Start(Constants)
 
 	local config = Constants.Minions
 	local spawnFolder = Workspace:WaitForChild(config.SpawnFolderName)
-	local spawnPart = spawnFolder:WaitForChild(config.SpawnPartName)
+	local blueSpawnPart = spawnFolder:WaitForChild(config.BlueSpawnPartName)
+	local redSpawnPart = spawnFolder:WaitForChild(config.RedSpawnPartName)
 	local minionFolder = Workspace:WaitForChild(config.MinionFolderName)
+	local blueMinionInfo = {
+		Name = config.Name,
+		AliveColor = config.AliveColor,
+		HitColor = config.HitColor,
+		EnemyMinionName = config.RedName,
+		TeamName = "Blue",
+		TargetTowerNames = config.TargetTowerNames,
+	}
+	local redMinionInfo = {
+		Name = config.RedName,
+		AliveColor = config.RedAliveColor,
+		HitColor = config.RedHitColor,
+		EnemyMinionName = config.Name,
+		TeamName = "Red",
+		TargetTowerNames = config.RedTargetTowerNames,
+	}
 
 	task.spawn(function()
 		while true do
-			if countActiveMinions() < config.MaxActive then
-				local spawnCount = math.min(config.SpawnCount or 1, config.MaxActive - countActiveMinions())
-				for index = 1, spawnCount do
-					spawnMinion(Constants, spawnPart, minionFolder, index)
-				end
+			for index = 1, (config.SpawnCount or 1) do
+				spawnMinion(Constants, blueSpawnPart, minionFolder, index, blueMinionInfo)
+				spawnMinion(Constants, redSpawnPart, minionFolder, index, redMinionInfo)
 			end
 
 			task.wait(config.SpawnInterval)
@@ -309,8 +512,8 @@ function MinionService.Start(Constants)
 	end)
 end
 
-function MinionService.ApplyDamage(Constants, minion, damage)
-	return applyDamageToMinion(Constants, minion, damage)
+function MinionService.ApplyDamage(Constants, minion, damage, sourcePlayer)
+	return applyDamageToMinion(Constants, minion, damage, sourcePlayer)
 end
 
 return MinionService
