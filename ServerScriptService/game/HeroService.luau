@@ -108,6 +108,22 @@ local function getScaledAbilityDamage(Constants, baseDamage, level)
 	return baseDamage + math.max(level - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
 end
 
+local function getResolvedBasicAttackRange(Constants, player)
+	local heroConfig = getHeroConfig(Constants, player)
+	if not heroConfig then
+		return Constants.Heroes.BasicAttackRange
+	end
+
+	if heroConfig.AttackStyle == Constants.AttackStyles.Ranged then
+		local qRules = heroConfig.Abilities and heroConfig.Abilities[Constants.AbilityKeys.Q]
+		if qRules and qRules.CastRange then
+			return qRules.CastRange
+		end
+	end
+
+	return heroConfig.BasicAttackRange or Constants.Heroes.BasicAttackRange
+end
+
 local function initializeProgressionAttributes(Constants, player)
 	if player:GetAttribute("HeroArchetype") == nil then
 		player:SetAttribute("HeroArchetype", Constants.Heroes.DefaultArchetype)
@@ -194,6 +210,39 @@ local function getCharacterParts(character)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local rootPart = character:FindFirstChild("HumanoidRootPart")
 	return humanoid, rootPart
+end
+
+local function getPlanarDistance(a, b)
+	local planarA = Vector2.new(a.X, a.Z)
+	local planarB = Vector2.new(b.X, b.Z)
+	return (planarA - planarB).Magnitude
+end
+
+local function isWithinSpawnHealZone(position, spawnPart, extraRadius)
+	if not position or not spawnPart then
+		return false
+	end
+
+	local planarDistance = getPlanarDistance(position, spawnPart.Position)
+	if planarDistance <= extraRadius then
+		return true
+	end
+
+	local localPoint = spawnPart.CFrame:PointToObjectSpace(position)
+	local halfX = (spawnPart.Size.X * 0.5) + extraRadius
+	local halfZ = (spawnPart.Size.Z * 0.5) + extraRadius
+	return math.abs(localPoint.X) <= halfX and math.abs(localPoint.Z) <= halfZ
+end
+
+local function disableJump(humanoid)
+	if not humanoid then
+		return
+	end
+
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = 0
+	humanoid.JumpHeight = 0
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
 end
 
 local function applyCharacterScale(character, scaleMultiplier)
@@ -317,8 +366,7 @@ local function startRegenLoop(Constants, humanoid, rootPart)
 			local player = Players:GetPlayerFromCharacter(rootPart.Parent)
 			local spawnPart = getSpawnPart(Constants)
 			if player and spawnPart then
-				local distanceToSpawn = getPlanarDistance(rootPart.Position, spawnPart.Position)
-				if distanceToSpawn <= (Constants.Heroes.SpawnHealRadius or 12) and humanoid.Health < humanoid.MaxHealth then
+				if isWithinSpawnHealZone(rootPart.Position, spawnPart, Constants.Heroes.SpawnHealRadius or 12) then
 					humanoid.Health = humanoid.MaxHealth
 					updateHeroHealthBar(Constants, humanoid, rootPart)
 				end
@@ -348,12 +396,6 @@ local function moveCharacterToSpawn(Constants, character)
 	end
 
 	rootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
-end
-
-local function getPlanarDistance(a, b)
-	local planarA = Vector2.new(a.X, a.Z)
-	local planarB = Vector2.new(b.X, b.Z)
-	return (planarA - planarB).Magnitude
 end
 
 local function onHeroDied(Constants, player)
@@ -421,6 +463,7 @@ local function setupCharacter(Constants, player, character)
 	humanoid.MaxHealth = scaledMaxHealth
 	humanoid.Health = scaledMaxHealth
 	humanoid.WalkSpeed = heroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
+	disableJump(humanoid)
 	player:SetAttribute("RespawnCountdown", 0)
 	player:SetAttribute("RecallCountdown", 0)
 	player:SetAttribute("IsRecalling", false)
@@ -830,40 +873,63 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 	end
 
 	local ownerPlayer = Players:GetPlayerFromCharacter(rootPart.Parent)
-	local heroConfig = getHeroConfig(Constants, ownerPlayer)
-	local bestTarget = nil
-	local bestDistance = math.huge
-	local range = heroConfig.BasicAttackRange or Constants.Heroes.BasicAttackRange
+	local range = getResolvedBasicAttackRange(Constants, ownerPlayer)
+	local bestHeroTarget = nil
+	local bestHeroDistance = math.huge
+	local bestStructureTarget = nil
+	local bestStructureDistance = math.huge
+
+	local function considerHeroTarget(candidate)
+		if not candidate or not candidate:IsA("BasePart") then
+			return
+		end
+
+		local health = candidate:GetAttribute("Health") or 0
+		if health <= 0 then
+			return
+		end
+
+		local distance = getPlanarDistance(rootPart.Position, candidate.Position)
+		if distance <= range and distance < bestHeroDistance then
+			bestHeroDistance = distance
+			bestHeroTarget = candidate
+		end
+	end
+
+	local function considerStructureTarget(candidate)
+		if not candidate or not candidate:IsA("BasePart") then
+			return
+		end
+
+		local health = candidate:GetAttribute("Health") or 0
+		if health <= 0 then
+			return
+		end
+
+		local distance = getPlanarDistance(rootPart.Position, candidate.Position)
+		if distance <= range and distance < bestStructureDistance then
+			bestStructureDistance = distance
+			bestStructureTarget = candidate
+		end
+	end
 
 	local minionFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
+	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if enemyHeroFolder then
+		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
+		considerHeroTarget(enemyHero)
+	end
+
 	if minionFolder then
 		for _, candidate in minionFolder:GetChildren() do
 			if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.Name then
-				local health = candidate:GetAttribute("Health") or 0
-				if health > 0 then
-					local distance = getPlanarDistance(rootPart.Position, candidate.Position)
-					if distance <= range and distance < bestDistance then
-						bestDistance = distance
-						bestTarget = candidate
-					end
-				end
+				considerStructureTarget(candidate)
 			end
 		end
 	end
 
-	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
-	if enemyHeroFolder then
-		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
-		if enemyHero and enemyHero:IsA("BasePart") then
-			local health = enemyHero:GetAttribute("Health") or 0
-			if health > 0 then
-				local distance = getPlanarDistance(rootPart.Position, enemyHero.Position)
-				if distance <= range and distance < bestDistance then
-					bestDistance = distance
-					bestTarget = enemyHero
-				end
-			end
-		end
+	if bestHeroTarget then
+		return bestHeroTarget
 	end
 
 	local towerFolder = Workspace:FindFirstChild(Constants.Towers.TowerFolderName)
@@ -872,40 +938,21 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 	if towerFolder then
 		for _, towerName in Constants.Towers.BlueTowerNames or {} do
 			local tower = towerFolder:FindFirstChild(towerName)
-			if tower and tower:IsA("BasePart") then
-				local health = tower:GetAttribute("Health") or 0
-				if health > 0 then
-					local distance = getPlanarDistance(rootPart.Position, tower.Position)
-					if distance <= range and distance < bestDistance then
-						bestDistance = distance
-						bestTarget = tower
-					end
-				end
-			end
+			considerStructureTarget(tower)
 		end
 	end
 
 	local basesFolder = Workspace:FindFirstChild(Constants.Bases.FolderName)
 	if basesFolder then
 		local blueBase = basesFolder:FindFirstChild(Constants.Bases.BlueBaseName)
-		if blueBase and blueBase:IsA("BasePart") then
-			local health = blueBase:GetAttribute("Health") or 0
-			if health > 0 then
-				local distance = getPlanarDistance(rootPart.Position, blueBase.Position)
-				if distance <= range and distance < bestDistance then
-					bestDistance = distance
-					bestTarget = blueBase
-				end
-			end
-		end
+		considerStructureTarget(blueBase)
 	end
 
-	return bestTarget
+	return bestStructureTarget
 end
 
 function HeroService.GetBasicAttackRange(Constants, player)
-	local heroConfig = getHeroConfig(Constants, player)
-	return heroConfig.BasicAttackRange or Constants.Heroes.BasicAttackRange
+	return getResolvedBasicAttackRange(Constants, player)
 end
 
 function HeroService.IsBasicAttackSplashActive(player)
@@ -927,10 +974,20 @@ function HeroService.ActivateUltimate(Constants, player, duration)
 		return false
 	end
 
+	local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+
 	local token = tostring(os.clock())
 	ultimateTokensByPlayer[player] = token
 	player:SetAttribute("OrcUltimateActive", true)
 	player:SetAttribute("UltimateEndTime", Workspace:GetServerTimeNow() + duration)
+	local bonusHealth = heroConfig.UltimateBonusHealth or 0
+	if bonusHealth > 0 then
+		humanoid.MaxHealth += bonusHealth
+		humanoid.Health = math.min(humanoid.Health + bonusHealth, humanoid.MaxHealth)
+	end
 	applyCharacterScale(player.Character, heroConfig.UltimateScaleMultiplier or 2)
 
 	task.delay(duration, function()
@@ -946,6 +1003,11 @@ function HeroService.ActivateUltimate(Constants, player, duration)
 		player:SetAttribute("OrcUltimateActive", false)
 		player:SetAttribute("UltimateEndTime", 0)
 		if player.Character then
+			local currentHumanoid = player.Character:FindFirstChildOfClass("Humanoid")
+			if currentHumanoid and bonusHealth > 0 then
+				currentHumanoid.MaxHealth = math.max(currentHumanoid.MaxHealth - bonusHealth, 1)
+				currentHumanoid.Health = math.min(currentHumanoid.Health, currentHumanoid.MaxHealth)
+			end
 			applyCharacterScale(player.Character, 1)
 		end
 	end)

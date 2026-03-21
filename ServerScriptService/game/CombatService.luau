@@ -64,6 +64,21 @@ local function getOrCreateRemoteEvent(remotes, remoteName)
 	return remote
 end
 
+local function playBasicAttackFx(Constants, playCombatFx, rootPart, target, attackStyle)
+	if not playCombatFx or not rootPart or not target then
+		return
+	end
+
+	local direction = target.Position - rootPart.Position
+	if direction.Magnitude <= 0 then
+		direction = rootPart.CFrame.LookVector
+	end
+
+	direction = direction.Unit
+	local startPosition = rootPart.Position + direction * (Constants.CombatFx.BasicAttack.StartOffset or 2.5)
+	playCombatFx:FireAllClients("BasicAttack", startPosition, target.Position, attackStyle or Constants.AttackStyles.Melee)
+end
+
 local function isSupportedAbilityKey(Constants, abilityKey)
 	for _, supportedKey in Constants.AbilityKeys do
 		if supportedKey == abilityKey then
@@ -297,7 +312,7 @@ local function isTargetNearSkillPosition(Constants, target, skillPosition, hitRa
 	return distance <= hitRadius
 end
 
-local function isLockedTargetOnAbilityPath(Constants, rootPart, startPosition, direction, target)
+local function isLockedTargetOnAbilityPath(Constants, abilityKey, startPosition, direction, target)
 	if not isValidLockedTarget(Constants, target) then
 		return false
 	end
@@ -308,8 +323,12 @@ local function isLockedTargetOnAbilityPath(Constants, rootPart, startPosition, d
 		return false
 	end
 
-	local maxDistance = Constants.AbilityVisuals[Constants.AbilityKeys.Q].StepDistance
-		* Constants.AbilityVisuals[Constants.AbilityKeys.Q].StepCount
+	local abilityVisual = Constants.AbilityVisuals and Constants.AbilityVisuals[abilityKey]
+	if not abilityVisual or not abilityVisual.StepDistance or not abilityVisual.StepCount then
+		return false
+	end
+
+	local maxDistance = abilityVisual.StepDistance * abilityVisual.StepCount
 	if forwardDistance > maxDistance then
 		return false
 	end
@@ -482,11 +501,13 @@ local function handleDashAbility(Constants, _playAbilityFx, player, rootPart, ab
 	startCooldown(Constants, player, abilityKey, abilityRules)
 end
 
-local function handleAoeStunAbility(Constants, _playAbilityFx, player, rootPart, abilityKey)
+local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
 	local abilityRules = getAbilityRules(Constants, player, abilityKey)
 	local damage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage or 0)
 	local radius = abilityRules.Radius or 12
 	local hitTargets = {}
+
+	playAbilityFx:FireAllClients(abilityKey, rootPart.Position)
 
 	local minionsFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
 	if minionsFolder then
@@ -698,7 +719,7 @@ local function handleAbilityCast(Constants, playAbilityFx, player, rootPart, abi
 	warn(("Ability request rejected: unsupported ability type for %s"):format(abilityKey))
 end
 
-local function handleBasicAttack(Constants, player, rootPart)
+local function handleBasicAttack(Constants, playCombatFx, player, rootPart)
 	if not HeroService then
 		return
 	end
@@ -743,6 +764,9 @@ local function handleBasicAttack(Constants, player, rootPart)
 	end
 
 	startBasicAttackCooldown(player)
+	local heroConfig = HeroService.GetHeroConfig(Constants, player)
+	local attackStyle = heroConfig and heroConfig.AttackStyle or Constants.AttackStyles.Melee
+	playBasicAttackFx(Constants, playCombatFx, rootPart, target, attackStyle)
 	applyToTarget(target)
 
 	if splashRadius <= 0 then
@@ -790,6 +814,7 @@ function CombatService.Start(Constants)
 	local requestRecall = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestRecall)
 	local requestSetHeroArchetype = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestSetHeroArchetype)
 	local playAbilityFx = getOrCreateRemoteEvent(remotes, Constants.Remotes.PlayAbilityFx)
+	local playCombatFx = getOrCreateRemoteEvent(remotes, Constants.Remotes.PlayCombatFx)
 
 	Players.PlayerRemoving:Connect(function(player)
 		playerAbilityCooldowns[player.UserId] = nil
@@ -864,7 +889,7 @@ function CombatService.Start(Constants)
 			return
 		end
 
-		handleBasicAttack(Constants, player, rootPart)
+		handleBasicAttack(Constants, playCombatFx, player, rootPart)
 	end)
 
 	requestSetTarget.OnServerEvent:Connect(function(player, target)

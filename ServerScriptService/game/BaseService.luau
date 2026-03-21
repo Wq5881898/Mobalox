@@ -312,7 +312,9 @@ local function tryAttackTarget(Constants, basePart, target, MinionService, HeroS
 		if humanoid then
 			HeroService.ApplyDamage(Constants, humanoid, Constants.Bases.AttackDamage)
 		end
-	elseif MinionService then
+	elseif MinionService
+		and (target.Name == Constants.Minions.Name or target.Name == Constants.Minions.RedName)
+	then
 		MinionService.ApplyDamage(Constants, target, Constants.Bases.AttackDamage)
 	end
 

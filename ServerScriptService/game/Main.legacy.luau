@@ -79,7 +79,7 @@ if not enemyHeroServiceModule or not enemyHeroServiceModule:IsA("ModuleScript") 
 end
 
 local EnemyHeroService = require(enemyHeroServiceModule)
-EnemyHeroService.BindDependencies(HeroService, TowerService)
+EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService)
 local baseServiceModule = gameFolder:FindFirstChild("BaseService")
 	or gameFolder:FindFirstChild("BaseService.legacy")
 

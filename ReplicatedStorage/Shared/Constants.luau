@@ -10,6 +10,7 @@ Constants.Remotes = {
 	RequestRecall = "RequestRecall",
 	RequestSetHeroArchetype = "RequestSetHeroArchetype",
 	PlayAbilityFx = "PlayAbilityFx",
+	PlayCombatFx = "PlayCombatFx",
 	MatchEvent = "MatchEvent",
 }
 
@@ -26,6 +27,11 @@ Constants.AbilityTypes = {
 	Dash = "dash",
 	AoeStun = "aoe_stun",
 	SelfBuffUltimate = "self_buff_ultimate",
+}
+
+Constants.AttackStyles = {
+	Melee = "melee",
+	Ranged = "ranged",
 }
 
 Constants.DummyTarget = {
@@ -70,8 +76,9 @@ Constants.HeroArchetypeOrder = { "Mage", "OrcWarrior" }
 
 Constants.HeroArchetypes = {
 	Mage = {
-		DisplayName = "Mage",
-		MaxHealth = 1000,
+		DisplayName = "Hum Mage",
+		AttackStyle = Constants.AttackStyles.Ranged,
+		MaxHealth = 400,
 		BasicAttackRange = 12,
 		BasicAttackDamage = 20,
 		WalkSpeed = 16,
@@ -80,7 +87,7 @@ Constants.HeroArchetypes = {
 				Type = Constants.AbilityTypes.TargetedSingle,
 				CooldownTime = 1.5,
 				Damage = 35,
-				CastRange = 70,
+				CastRange = 28,
 				DamagePerLevel = 10,
 				MaxLevel = 5,
 				ButtonColor = Color3.fromRGB(255, 170, 0),
@@ -108,17 +115,17 @@ Constants.HeroArchetypes = {
 					Color = Color3.fromRGB(80, 220, 255),
 					StartOffset = 6,
 					StepDistance = 2.5,
-					StepCount = 34,
+					StepCount = 16,
 					StepTime = 0.03,
 				},
 			},
 			R = {
 				Type = Constants.AbilityTypes.GroundTargetDelayedAoeStun,
 				CooldownTime = 10,
-				Damage = 90,
-				DamagePerLevel = 18,
+				Damage = 60,
+				DamagePerLevel = 10,
 				Radius = 16,
-				CastRange = 60,
+				CastRange = 40,
 				StunDuration = 1.0,
 				DelayTime = 1.0,
 				MaxLevel = 3,
@@ -130,12 +137,14 @@ Constants.HeroArchetypes = {
 	},
 	OrcWarrior = {
 		DisplayName = "Orc Warrior",
-		MaxHealth = 1350,
-		BasicAttackRange = 10,
+		AttackStyle = Constants.AttackStyles.Melee,
+		MaxHealth = 650,
+		BasicAttackRange = 14,
 		BasicAttackDamage = 26,
 		WalkSpeed = 15,
 		UltimateScaleMultiplier = 1.5,
 		UltimateAttackSplashRadius = 10,
+		UltimateBonusHealth = 100,
 		Abilities = {
 			Q = {
 				Type = Constants.AbilityTypes.Dash,
@@ -157,7 +166,7 @@ Constants.HeroArchetypes = {
 			R = {
 				Type = Constants.AbilityTypes.SelfBuffUltimate,
 				CooldownTime = 60,
-				Duration = 20,
+				Duration = 15,
 				MaxLevel = 3,
 				ButtonColor = Color3.fromRGB(255, 90, 90),
 			},
@@ -177,6 +186,8 @@ Constants.EnemyHero = {
 	FolderName = "Heroes",
 	SpawnFolderName = "Spawns",
 	SpawnPartName = "BlueSpawn",
+	ArchetypeName = "Mage",
+	PrimaryAbilityKey = "Q",
 	MaxHealth = 500,
 	RespawnDelay = 5,
 	Size = Vector3.new(4, 6, 4),
@@ -227,7 +238,7 @@ Constants.Bases = {
 	BlueBaseName = "BlueBase",
 	MaxHealth = 1500,
 	AttackRange = 38,
-	AttackDamage = 60,
+	AttackDamage = 120,
 	AttackInterval = 1.1,
 	BeamColor = Color3.fromRGB(255, 245, 180),
 	BeamThickness = 1.6,
@@ -248,11 +259,12 @@ Constants.Minions = {
 	MinionFolderName = "Minions",
 	TargetTowerNames = { "RedTower1", "RedTower2", "RedTower3" },
 	MaxActive = 4,
-	SpawnInterval = 10,
+	SpawnInterval = 20,
 	SpawnCount = 4,
+	WaveComposition = { "Melee", "Melee", "Ranged", "Ranged" },
 	SpawnColumns = 2,
 	SpawnColumnSpacing = 3.5,
-	SpawnRowSpacing = 3,
+	SpawnRowSpacing = 7,
 	SpawnSpacing = 4,
 	SeparationRadius = 4,
 	SeparationStrength = 1.2,
@@ -261,12 +273,36 @@ Constants.Minions = {
 	Name = "BlueMinion",
 	Size = Vector3.new(3, 3, 3),
 	Color = Color3.fromRGB(80, 170, 255),
-	MaxHealth = 120,
+	MaxHealth = 240,
 	MoveSpeed = 8,
 	AggroRange = 16,
 	AttackRange = 6,
-	AttackDamage = 10,
+	AttackDamage = 50,
 	AttackInterval = 1,
+	Classes = {
+		Melee = {
+			AttackRange = 6,
+			AttackDamage = 50,
+			AttackInterval = 1,
+			CanCollide = true,
+			MaxHealth = 240,
+		},
+		Ranged = {
+			AttackRange = 18,
+			AttackDamage = 32,
+			AttackInterval = 1.15,
+			CanCollide = false,
+			MaxHealth = 170,
+			BlueColor = Color3.fromRGB(150, 210, 255),
+			RedColor = Color3.fromRGB(255, 170, 170),
+			BeamThickness = 0.35,
+			BeamDuration = 0.08,
+			BlueBeamColor = Color3.fromRGB(120, 220, 255),
+			RedBeamColor = Color3.fromRGB(255, 150, 150),
+		},
+	},
+	HealthBarOffset = Vector3.new(0, 2.8, 0),
+	HealthBarSize = Vector2.new(28, 4),
 	AliveColor = Color3.fromRGB(80, 170, 255),
 	HitColor = Color3.fromRGB(255, 220, 120),
 	DeadColor = Color3.fromRGB(40, 40, 40),
@@ -285,7 +321,7 @@ Constants.Towers = {
 	TargetMinionName = "BlueMinion",
 	BlueTargetMinionName = "RedMinion",
 	AttackRange = 30,
-	AttackDamage = 35,
+	AttackDamage = 100,
 	AttackInterval = 1.0,
 	AttackFlashColor = Color3.fromRGB(255, 120, 120),
 	BeamColor = Color3.fromRGB(255, 80, 80),
@@ -311,10 +347,31 @@ Constants.Targeting = {
 	GroundIndicatorYOffset = 0.15,
 }
 
+Constants.CombatFx = {
+	BasicAttack = {
+		BeamColor = Color3.fromRGB(255, 245, 180),
+		BeamThickness = 0.35,
+		BeamDuration = 0.1,
+		ImpactColor = Color3.fromRGB(255, 225, 140),
+		ImpactSize = 1.8,
+		ImpactDuration = 0.12,
+		StartOffset = 2.5,
+		ProjectileSize = Vector3.new(1.2, 1.2, 1.2),
+		ProjectileSpeed = 80,
+		MeleeColor = Color3.fromRGB(255, 255, 255),
+		MeleeBeamThickness = 0.25,
+		MeleeDuration = 0.22,
+		MeleeHeightOffset = 2,
+		MeleeSlashLength = 5,
+		MeleeSlashSpreadDegrees = 18,
+		MeleeSlashHeight = 4.2,
+	},
+}
+
 Constants.Vision = {
 	EnabledByDefault = true,
 	UpdateInterval = 0.2,
-	Radius = 100,
+	Radius = 50,
 	BrushFolderName = "Brush",
 }
 

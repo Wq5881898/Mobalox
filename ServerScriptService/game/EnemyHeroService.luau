@@ -1,4 +1,5 @@
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local ServerScriptService = game:GetService("ServerScriptService")
 
@@ -10,6 +11,7 @@ local respawning = false
 local healthGui = nil
 local heroServiceRef = nil
 local towerServiceRef = nil
+local minionServiceRef = nil
 local enemyHeroLevel = nil
 local enemyHeroExperience = nil
 local enemyHeroExperienceToNextLevel = nil
@@ -23,6 +25,26 @@ local baseServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("BaseService.legacy")
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
+
+local getEnemyHeroConfig
+local getEnemyHeroCombatAbilityKeys
+local getAbilityCastRangeForKey
+
+local function getMinionService()
+	if minionServiceRef then
+		return minionServiceRef
+	end
+
+	local minionServiceModule = gameFolder and (
+		gameFolder:FindFirstChild("MinionService")
+		or gameFolder:FindFirstChild("MinionService.legacy")
+	)
+	if minionServiceModule and minionServiceModule:IsA("ModuleScript") then
+		minionServiceRef = require(minionServiceModule)
+	end
+
+	return minionServiceRef
+end
 
 local function getPlanarDistance(a, b)
 	local planarA = Vector2.new(a.X, a.Z)
@@ -41,29 +63,53 @@ local function getPlanarDirection(fromPosition, toPosition)
 	return planarOffset.Unit, distance
 end
 
-local function playAbilityBeam(Constants, startPosition, endPosition)
-	local midpoint = (startPosition + endPosition) * 0.5
-	local length = (endPosition - startPosition).Magnitude
+local function isWithinSpawnHealZone(position, spawnPart, extraRadius)
+	if not position or not spawnPart then
+		return false
+	end
 
-	local beamPart = Instance.new("Part")
-	beamPart.Name = "EnemyHeroAbilityBeam"
-	beamPart.Anchored = true
-	beamPart.CanCollide = false
-	beamPart.CanTouch = false
-	beamPart.CanQuery = false
-	beamPart.Material = Enum.Material.Neon
-	beamPart.Color = Constants.EnemyHero.AbilityBeamColor
-	beamPart.Size = Vector3.new(
-		Constants.EnemyHero.AbilityBeamThickness,
-		Constants.EnemyHero.AbilityBeamThickness,
-		length
-	)
-	beamPart.CFrame = CFrame.lookAt(midpoint, endPosition)
-	beamPart.Parent = Workspace
+	local planarDistance = getPlanarDistance(position, spawnPart.Position)
+	if planarDistance <= extraRadius then
+		return true
+	end
 
-	task.delay(Constants.EnemyHero.AbilityBeamDuration, function()
-		if beamPart.Parent then
-			beamPart:Destroy()
+	local localPoint = spawnPart.CFrame:PointToObjectSpace(position)
+	local halfX = (spawnPart.Size.X * 0.5) + extraRadius
+	local halfZ = (spawnPart.Size.Z * 0.5) + extraRadius
+	return math.abs(localPoint.X) <= halfX and math.abs(localPoint.Z) <= halfZ
+end
+
+local function playAbilityProjectile(Constants, abilityRules, abilityKey, startPosition, direction)
+	local visualConfig = (abilityRules and abilityRules.Visual) or Constants.AbilityVisuals[abilityKey]
+	if not visualConfig or direction.Magnitude <= 0 then
+		return
+	end
+
+	local projectile = Instance.new("Part")
+	projectile.Name = "EnemyHeroAbilityProjectile"
+	projectile.Size = visualConfig.Size
+	projectile.Color = visualConfig.Color
+	projectile.Material = Enum.Material.Neon
+	projectile.Anchored = true
+	projectile.CanCollide = false
+	projectile.CanTouch = false
+	projectile.CanQuery = false
+	projectile.CFrame = CFrame.new(startPosition, startPosition + direction)
+	projectile.Parent = Workspace
+
+	task.spawn(function()
+		for _ = 1, visualConfig.StepCount do
+			if not projectile.Parent then
+				return
+			end
+
+			projectile.Position += direction * visualConfig.StepDistance
+			projectile.CFrame = CFrame.new(projectile.Position, projectile.Position + direction)
+			task.wait(visualConfig.StepTime)
+		end
+
+		if projectile.Parent then
+			projectile:Destroy()
 		end
 	end)
 end
@@ -78,6 +124,33 @@ local function getHeroesFolder(Constants)
 	folder.Name = Constants.EnemyHero.FolderName
 	folder.Parent = Workspace
 	return folder
+end
+
+local function getCombatFxRemote(Constants)
+	local remotes = ReplicatedStorage:FindFirstChild(Constants.Remotes.FolderName)
+	if not remotes then
+		return nil
+	end
+
+	return remotes:FindFirstChild(Constants.Remotes.PlayCombatFx)
+end
+
+local function playBasicAttackFx(Constants, heroPart, targetRootPart)
+	local playCombatFx = getCombatFxRemote(Constants)
+	if not playCombatFx or not heroPart or not targetRootPart then
+		return
+	end
+
+	local direction = targetRootPart.Position - heroPart.Position
+	if direction.Magnitude <= 0 then
+		direction = heroPart.CFrame.LookVector
+	end
+
+	direction = direction.Unit
+	local startPosition = heroPart.Position + direction * (Constants.CombatFx.BasicAttack.StartOffset or 2.5)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	local attackStyle = heroConfig and heroConfig.AttackStyle or Constants.AttackStyles.Melee
+	playCombatFx:FireAllClients("BasicAttack", startPosition, targetRootPart.Position, attackStyle)
 end
 
 local function getSpawnPart(Constants)
@@ -104,23 +177,213 @@ local function removeHealthBar()
 	healthGui = nil
 end
 
+local function getEnemyHeroArchetypeName(Constants)
+	local archetypeName = Constants.EnemyHero.ArchetypeName
+	if archetypeName and Constants.HeroArchetypes[archetypeName] then
+		return archetypeName
+	end
+
+	return Constants.Heroes.DefaultArchetype
+end
+
+function getEnemyHeroConfig(Constants)
+	return Constants.HeroArchetypes[getEnemyHeroArchetypeName(Constants)]
+		or Constants.HeroArchetypes[Constants.Heroes.DefaultArchetype]
+end
+
+local function getEnemyHeroPrimaryAbilityKey(Constants)
+	local configuredKey = Constants.EnemyHero.PrimaryAbilityKey
+	local archetypeName = getEnemyHeroArchetypeName(Constants)
+
+	if configuredKey and archetypeName ~= "OrcWarrior" then
+		return configuredKey
+	end
+
+	if archetypeName == "OrcWarrior" then
+		return Constants.AbilityKeys.E
+	end
+
+	return Constants.AbilityKeys.Q
+end
+
+local function getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	return heroConfig and heroConfig.Abilities and heroConfig.Abilities[abilityKey] or nil
+end
+
+local function getEnemyHeroAbilityRules(Constants)
+	local abilityKey = getEnemyHeroPrimaryAbilityKey(Constants)
+	return getEnemyHeroAbilityRulesByKey(Constants, abilityKey), abilityKey
+end
+
 local function getCurrentLevel(Constants)
 	return enemyHeroLevel or Constants.EnemyHero.StartingLevel
 end
 
 local function getScaledMaxHealth(Constants)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	if heroConfig and heroConfig.MaxHealth then
+		return heroConfig.MaxHealth
+			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.MaxHealthPerLevel
+	end
+
 	return Constants.EnemyHero.MaxHealth
 		+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.EnemyHero.MaxHealthPerLevel
 end
 
 local function getScaledAttackDamage(Constants)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	if heroConfig and heroConfig.BasicAttackDamage then
+		return heroConfig.BasicAttackDamage
+			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.BasicAttackDamagePerLevel
+	end
+
 	return Constants.EnemyHero.AttackDamage
 		+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.EnemyHero.AttackDamagePerLevel
 end
 
 local function getScaledAbilityDamage(Constants)
+	local abilityRules = getEnemyHeroAbilityRules(Constants)
+	if abilityRules and abilityRules.Damage then
+		return abilityRules.Damage
+			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
+	end
+
 	return Constants.EnemyHero.AbilityDamage
 		+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.EnemyHero.AbilityDamagePerLevel
+end
+
+local function getScaledAbilityDamageForRules(Constants, abilityRules)
+	if abilityRules and abilityRules.Damage then
+		return abilityRules.Damage
+			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
+	end
+
+	return getScaledAbilityDamage(Constants)
+end
+
+local function getAttackRange(Constants)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	if heroConfig and heroConfig.AttackStyle == Constants.AttackStyles.Ranged then
+		local qRules = heroConfig.Abilities and heroConfig.Abilities[Constants.AbilityKeys.Q]
+		if qRules and qRules.CastRange then
+			return qRules.CastRange
+		end
+	end
+
+	return (heroConfig and heroConfig.BasicAttackRange) or Constants.EnemyHero.AttackRange
+end
+
+local function getAttackHoldRange(Constants)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	local attackRange = getAttackRange(Constants)
+	if heroConfig and heroConfig.AttackStyle == Constants.AttackStyles.Ranged then
+		return math.max(attackRange * 0.65, 12)
+	end
+
+	return attackRange
+end
+
+local function getAttackCooldown(Constants)
+	return Constants.EnemyHero.AttackCooldown or Constants.Heroes.BasicAttackCooldown
+end
+
+local function getMaxCombatRange(Constants)
+	local maxRange = getAttackRange(Constants)
+	for _, abilityKey in getEnemyHeroCombatAbilityKeys(Constants) do
+		local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+		if abilityRange > maxRange then
+			maxRange = abilityRange
+		end
+	end
+	return maxRange
+end
+
+local function getAbilityCastRange(Constants)
+	local abilityRules, abilityKey = getEnemyHeroAbilityRules(Constants)
+	if not abilityRules then
+		return Constants.EnemyHero.AbilityRange
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle then
+		return abilityRules.CastRange or Constants.EnemyHero.AbilityRange
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.AoeStun then
+		return abilityRules.Radius or Constants.EnemyHero.AbilityRange
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.Dash then
+		return abilityRules.DashDistance or Constants.EnemyHero.AbilityRange
+	end
+
+	if abilityKey == Constants.AbilityKeys.R then
+		return abilityRules.CastRange or Constants.EnemyHero.AbilityRange
+	end
+
+	return Constants.EnemyHero.AbilityRange
+end
+
+function getAbilityCastRangeForKey(Constants, abilityKey)
+	local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+	if not abilityRules then
+		return Constants.EnemyHero.AbilityRange
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle then
+		return abilityRules.CastRange or Constants.EnemyHero.AbilityRange
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe then
+		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+		if visual then
+			return (visual.StepDistance * visual.StepCount)
+		end
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.AoeStun then
+		return abilityRules.Radius or Constants.EnemyHero.AbilityRange
+	end
+
+	return Constants.EnemyHero.AbilityRange
+end
+
+local function getAbilityCooldown(Constants)
+	local abilityRules = getEnemyHeroAbilityRules(Constants)
+	if abilityRules and abilityRules.CooldownTime then
+		return abilityRules.CooldownTime
+	end
+
+	return Constants.EnemyHero.AbilityCooldown
+end
+
+local function getAbilityCooldownForKey(Constants, abilityKey)
+	local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+	if abilityRules and abilityRules.CooldownTime then
+		return abilityRules.CooldownTime
+	end
+
+	return Constants.EnemyHero.AbilityCooldown
+end
+
+function getEnemyHeroCombatAbilityKeys(Constants)
+	local keys = {}
+	for _, abilityKey in Constants.AbilityKeys do
+		if abilityKey ~= Constants.AbilityKeys.R then
+			local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+			if abilityRules then
+				local abilityType = abilityRules.Type
+				if abilityType == Constants.AbilityTypes.TargetedSingle
+					or abilityType == Constants.AbilityTypes.ProjectilePierceAoe
+					or abilityType == Constants.AbilityTypes.AoeStun
+				then
+					table.insert(keys, abilityKey)
+				end
+			end
+		end
+	end
+
+	return keys
 end
 
 local function initializeProgression(Constants)
@@ -191,7 +454,9 @@ local function updateHealthBar(Constants, heroPart)
 	local background = gui:FindFirstChild("Background")
 	local fill = background and background:FindFirstChild("Fill")
 	if levelLabel then
-		levelLabel.Text = ("Lv.%d"):format(getCurrentLevel(Constants))
+		local heroConfig = getEnemyHeroConfig(Constants)
+		local displayName = heroConfig and heroConfig.DisplayName or "EnemyHero"
+		levelLabel.Text = ("%s Lv.%d"):format(displayName, getCurrentLevel(Constants))
 	end
 	if fill then
 		fill.Size = UDim2.fromScale(ratio, 1)
@@ -294,6 +559,31 @@ local function getClosestLivingBlueMinion(Constants, position, range)
 
 	for _, candidate in minionFolder:GetChildren() do
 		if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.Name then
+			local health = candidate:GetAttribute("Health") or 0
+			if health > 0 then
+				local distance = getPlanarDistance(candidate.Position, position)
+				if distance <= range and distance < bestDistance then
+					bestDistance = distance
+					bestMinion = candidate
+				end
+			end
+		end
+	end
+
+	return bestMinion
+end
+
+local function getClosestLivingRedMinion(Constants, position, range)
+	local minionFolder = getMinionFolder(Constants)
+	if not minionFolder then
+		return nil
+	end
+
+	local bestMinion = nil
+	local bestDistance = math.huge
+
+	for _, candidate in minionFolder:GetChildren() do
+		if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.RedName then
 			local health = candidate:GetAttribute("Health") or 0
 			if health > 0 then
 				local distance = getPlanarDistance(candidate.Position, position)
@@ -463,16 +753,42 @@ local function moveToward(Constants, heroPart, targetPosition)
 	return distance
 end
 
-local function tryUseAbility(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart)
+local function tryUseAbility(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart, abilityKey)
+	local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+	if not abilityRules then
+		return false
+	end
+
 	local direction, distance = getPlanarDirection(heroPart.Position, targetRootPart.Position)
-	if distance > Constants.EnemyHero.AbilityRange then
+	local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+	if distance > abilityRange then
 		return false
 	end
 
 	heroPart.Color = Constants.EnemyHero.AbilityFlashColor
-	playAbilityBeam(Constants, heroPart.Position, targetRootPart.Position)
-	local willKill = targetHumanoid.Health <= getScaledAbilityDamage(Constants)
-	HeroService.ApplyDamage(Constants, targetHumanoid, getScaledAbilityDamage(Constants))
+	local damage = getScaledAbilityDamageForRules(Constants, abilityRules)
+	local willKill = targetHumanoid.Health <= damage
+
+	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle then
+		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
+		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+	elseif abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe then
+		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
+		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+	elseif abilityRules.Type == Constants.AbilityTypes.AoeStun then
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+		local targetPlayer = Players:GetPlayerFromCharacter(targetHumanoid.Parent)
+		if targetPlayer then
+			HeroService.ApplyStun(Constants, targetPlayer, abilityRules.StunDuration or 1.5)
+		end
+	else
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+	end
+
 	if willKill then
 		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience)
 	end
@@ -482,7 +798,7 @@ local function tryUseAbility(Constants, HeroService, TowerService, heroPart, tar
 	if BaseService then
 		BaseService.NotifyEnemyHeroAttackedHero(Constants, heroPart)
 	end
-	print("EnemyHero cast ability on player")
+	print(("EnemyHero used %s on player"):format(abilityKey))
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
 			heroPart.Color = Constants.EnemyHero.Color
@@ -493,11 +809,12 @@ end
 
 local function tryUseBasicAttack(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart)
 	local _, distance = getPlanarDirection(heroPart.Position, targetRootPart.Position)
-	if distance > Constants.EnemyHero.AttackRange then
+	if distance > getAttackRange(Constants) then
 		return false
 	end
 
 	heroPart.Color = Constants.EnemyHero.HitColor
+	playBasicAttackFx(Constants, heroPart, targetRootPart)
 	local willKill = targetHumanoid.Health <= getScaledAttackDamage(Constants)
 	HeroService.ApplyDamage(Constants, targetHumanoid, getScaledAttackDamage(Constants))
 	if willKill then
@@ -515,6 +832,117 @@ local function tryUseBasicAttack(Constants, HeroService, TowerService, heroPart,
 		end
 	end)
 	return true
+end
+
+local function tryUseBasicAttackAgainstMinion(Constants, heroPart, targetMinion)
+	local _, distance = getPlanarDirection(heroPart.Position, targetMinion.Position)
+	if distance > getAttackRange(Constants) then
+		return false
+	end
+
+	heroPart.Color = Constants.EnemyHero.HitColor
+	playBasicAttackFx(Constants, heroPart, targetMinion)
+	local minionService = getMinionService()
+	if minionService then
+		minionService.ApplyDamage(Constants, targetMinion, getScaledAttackDamage(Constants))
+	end
+	task.delay(0.15, function()
+		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
+			heroPart.Color = Constants.EnemyHero.Color
+		end
+	end)
+	return true
+end
+
+local function tryUseAbilityAgainstMinion(Constants, heroPart, targetMinion, abilityKey)
+	local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+	local minionService = getMinionService()
+	if not abilityRules or not minionService then
+		return false
+	end
+
+	local direction, distance = getPlanarDirection(heroPart.Position, targetMinion.Position)
+	local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+	if distance > abilityRange then
+		return false
+	end
+
+	heroPart.Color = Constants.EnemyHero.AbilityFlashColor
+	local damage = getScaledAbilityDamageForRules(Constants, abilityRules)
+
+	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle then
+		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
+		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
+		minionService.ApplyDamage(Constants, targetMinion, damage)
+	elseif abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe then
+		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
+		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
+		minionService.ApplyDamage(Constants, targetMinion, damage)
+	elseif abilityRules.Type == Constants.AbilityTypes.AoeStun then
+		if distance <= (abilityRules.Radius or 12) then
+			minionService.ApplyDamage(Constants, targetMinion, damage)
+		end
+	else
+		minionService.ApplyDamage(Constants, targetMinion, damage)
+	end
+
+	print(("EnemyHero used %s on minion %s"):format(abilityKey, targetMinion.Name))
+
+	task.delay(0.15, function()
+		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
+			heroPart.Color = Constants.EnemyHero.Color
+		end
+	end)
+	return true
+end
+
+local function executePushCombatBehavior(Constants, heroPart, targetMinion, lastAttackTime, lastAbilityTimes)
+	if not targetMinion or not targetMinion.Parent or (targetMinion:GetAttribute("Health") or 0) <= 0 then
+		return lastAttackTime, lastAbilityTimes, false
+	end
+
+	local now = os.clock()
+	local _, distance = getPlanarDirection(heroPart.Position, targetMinion.Position)
+	local planarTarget = Vector3.new(targetMinion.Position.X, heroPart.Position.Y, targetMinion.Position.Z)
+	if (planarTarget - heroPart.Position).Magnitude > 0.05 then
+		heroPart.CFrame = CFrame.lookAt(heroPart.Position, planarTarget) * CFrame.Angles(0, 0, math.rad(90))
+	end
+
+	local hasReadyAbility = false
+
+	for _, abilityKey in getEnemyHeroCombatAbilityKeys(Constants) do
+		local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+		local abilityCooldown = getAbilityCooldownForKey(Constants, abilityKey)
+		local lastAbilityTime = lastAbilityTimes[abilityKey] or 0
+		if now - lastAbilityTime >= abilityCooldown then
+			hasReadyAbility = true
+			if distance <= abilityRange and tryUseAbilityAgainstMinion(Constants, heroPart, targetMinion, abilityKey) then
+				lastAbilityTimes[abilityKey] = now
+				return lastAttackTime, lastAbilityTimes, true
+			end
+		end
+	end
+
+	if hasReadyAbility then
+		moveToward(Constants, heroPart, targetMinion.Position)
+		return lastAttackTime, lastAbilityTimes, true
+	end
+
+	if distance <= getAttackRange(Constants) and now - lastAttackTime >= getAttackCooldown(Constants) then
+		if tryUseBasicAttackAgainstMinion(Constants, heroPart, targetMinion) then
+			return now, lastAbilityTimes, true
+		end
+	end
+
+	local holdRange = getAttackHoldRange(Constants)
+	local pushHoldRange = math.max(10, holdRange * 0.7)
+	if distance > pushHoldRange then
+		moveToward(Constants, heroPart, targetMinion.Position)
+	end
+
+	return lastAttackTime, lastAbilityTimes, true
 end
 
 local function determineState(Constants)
@@ -549,31 +977,41 @@ local function determineState(Constants)
 	return "Push", nil, nil
 end
 
-local function executeFightBehavior(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart, lastAttackTime, lastAbilityTime)
+local function executeFightBehavior(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart, lastAttackTime, lastAbilityTimes)
 	if not targetHumanoid or not targetRootPart then
-		return lastAttackTime, lastAbilityTime
+		return lastAttackTime, lastAbilityTimes
 	end
 
 	local now = os.clock()
 	local _, distance = getPlanarDirection(heroPart.Position, targetRootPart.Position)
+	local planarTarget = Vector3.new(targetRootPart.Position.X, heroPart.Position.Y, targetRootPart.Position.Z)
+	if (planarTarget - heroPart.Position).Magnitude > 0.05 then
+		heroPart.CFrame = CFrame.lookAt(heroPart.Position, planarTarget) * CFrame.Angles(0, 0, math.rad(90))
+	end
 
-	if distance <= Constants.EnemyHero.AbilityRange and now - lastAbilityTime >= Constants.EnemyHero.AbilityCooldown then
-		if tryUseAbility(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart) then
-			return lastAttackTime, now
+	for _, abilityKey in getEnemyHeroCombatAbilityKeys(Constants) do
+		local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+		local abilityCooldown = getAbilityCooldownForKey(Constants, abilityKey)
+		local lastAbilityTime = lastAbilityTimes[abilityKey] or 0
+		if distance <= abilityRange and now - lastAbilityTime >= abilityCooldown then
+			if tryUseAbility(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart, abilityKey) then
+				lastAbilityTimes[abilityKey] = now
+				return lastAttackTime, lastAbilityTimes
+			end
 		end
 	end
 
-	if distance <= Constants.EnemyHero.AttackRange and now - lastAttackTime >= Constants.EnemyHero.AttackCooldown then
+	if distance <= getAttackRange(Constants) and now - lastAttackTime >= getAttackCooldown(Constants) then
 		if tryUseBasicAttack(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart) then
-			return now, lastAbilityTime
+			return now, lastAbilityTimes
 		end
 	end
 
-	-- Once the target is inside basic attack range, hold position instead of body-pushing.
-	if distance > Constants.EnemyHero.AttackRange then
+	-- Ranged heroes should still creep closer before fully committing to stand-still attacks.
+	if distance > getAttackHoldRange(Constants) then
 		moveToward(Constants, heroPart, targetRootPart.Position)
 	end
-	return lastAttackTime, lastAbilityTime
+	return lastAttackTime, lastAbilityTimes
 end
 
 local function executeRetreatBehavior(Constants, heroPart)
@@ -626,11 +1064,35 @@ local function executeRetreatBehavior(Constants, heroPart)
 	end)
 end
 
-local function executePushBehavior(Constants, heroPart)
+local function executePushBehavior(Constants, heroPart, lastAttackTime, lastAbilityTimes)
+	local now = os.clock()
+	for _, abilityKey in getEnemyHeroCombatAbilityKeys(Constants) do
+		local abilityCooldown = getAbilityCooldownForKey(Constants, abilityKey)
+		local lastAbilityTime = lastAbilityTimes[abilityKey] or 0
+		if now - lastAbilityTime >= abilityCooldown then
+			local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+			local inRangeMinion = getClosestLivingRedMinion(Constants, heroPart.Position, abilityRange)
+			if inRangeMinion and tryUseAbilityAgainstMinion(Constants, heroPart, inRangeMinion, abilityKey) then
+				lastAbilityTimes[abilityKey] = now
+				return lastAttackTime, lastAbilityTimes
+			end
+		end
+	end
+
+	local pushSearchRange = Constants.EnemyHero.AI.FollowWaveRange + getMaxCombatRange(Constants)
+	local redMinion = getClosestLivingRedMinion(
+		Constants,
+		heroPart.Position,
+		pushSearchRange
+	)
+	if redMinion then
+		return executePushCombatBehavior(Constants, heroPart, redMinion, lastAttackTime, lastAbilityTimes)
+	end
+
 	local followMinion = getClosestLivingBlueMinion(Constants, heroPart.Position, Constants.EnemyHero.AI.FollowWaveRange)
 	if followMinion then
 		moveToward(Constants, heroPart, followMinion.Position)
-		return
+		return lastAttackTime, lastAbilityTimes
 	end
 
 	local objective = getRedPushObjective(Constants)
@@ -640,6 +1102,8 @@ local function executePushBehavior(Constants, heroPart)
 			moveToward(Constants, heroPart, objective.Position)
 		end
 	end
+
+	return lastAttackTime, lastAbilityTimes
 end
 
 local function tryHealAtBlueSpawn(Constants, heroPart)
@@ -649,18 +1113,16 @@ local function tryHealAtBlueSpawn(Constants, heroPart)
 	end
 
 	local distanceToSpawn = getPlanarDistance(heroPart.Position, spawnPart.Position)
-	if distanceToSpawn > (Constants.EnemyHero.SpawnHealRadius or 12) then
+	if not isWithinSpawnHealZone(heroPart.Position, spawnPart, Constants.EnemyHero.SpawnHealRadius or 12) then
 		return
 	end
 
 	local maxHealth = getScaledMaxHealth(Constants)
 	heroPart:SetAttribute("MaxHealth", maxHealth)
-	if (heroPart:GetAttribute("Health") or 0) < maxHealth then
-		heroPart:SetAttribute("Health", maxHealth)
-		heroPart.Color = Constants.EnemyHero.Color
-		heroPart.Transparency = 0
-		updateHealthBar(Constants, heroPart)
-	end
+	heroPart:SetAttribute("Health", maxHealth)
+	heroPart.Color = Constants.EnemyHero.Color
+	heroPart.Transparency = 0
+	updateHealthBar(Constants, heroPart)
 end
 
 local function scheduleRespawn(Constants, HeroService, TowerService)
@@ -685,7 +1147,7 @@ end
 local function runBehaviorLoop(Constants, HeroService, TowerService, heroPart)
 	task.spawn(function()
 		local lastAttackTime = 0
-		local lastAbilityTime = 0
+		local lastAbilityTimes = {}
 
 		while heroPart.Parent do
 			if BaseService and BaseService.IsMatchEnded() then
@@ -714,7 +1176,7 @@ local function runBehaviorLoop(Constants, HeroService, TowerService, heroPart)
 
 			if nextState == "Fight" or nextState == "Defend" then
 				cancelRecall()
-				lastAttackTime, lastAbilityTime = executeFightBehavior(
+				lastAttackTime, lastAbilityTimes = executeFightBehavior(
 					Constants,
 					HeroService,
 					TowerService,
@@ -722,13 +1184,13 @@ local function runBehaviorLoop(Constants, HeroService, TowerService, heroPart)
 					targetHumanoid,
 					targetRootPart,
 					lastAttackTime,
-					lastAbilityTime
+					lastAbilityTimes
 				)
 			elseif nextState == "Retreat" then
 				executeRetreatBehavior(Constants, heroPart)
 			else
 				cancelRecall()
-				executePushBehavior(Constants, heroPart)
+				lastAttackTime, lastAbilityTimes = executePushBehavior(Constants, heroPart, lastAttackTime, lastAbilityTimes)
 			end
 
 			task.wait(Constants.EnemyHero.AI.StepTime)
@@ -858,9 +1320,10 @@ function EnemyHeroService.ApplyStun(_Constants, heroPart, duration)
 	return true
 end
 
-function EnemyHeroService.BindDependencies(HeroService, TowerService)
+function EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService)
 	heroServiceRef = HeroService
 	towerServiceRef = TowerService
+	minionServiceRef = MinionService
 end
 
 function EnemyHeroService.AwardExperienceNearPosition(Constants, position, amount)

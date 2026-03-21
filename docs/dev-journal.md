@@ -209,6 +209,60 @@ Next step:
 - add a proper cooldown rule
 - later introduce client-side cast VFX with server-side hit authority
 
+### Hotfix - Basic Attack Readability
+
+Date:
+
+- 2026-03-20
+
+Goal:
+
+- make normal attacks readable without introducing a full animation pipeline
+
+What was implemented:
+
+- added a dedicated `PlayCombatFx` remote for non-skill combat feedback
+- player and enemy hero basic attacks now broadcast a short attack tracer
+- target point now gets a small hit flash on basic attack
+
+How it works:
+
+- server validates the basic attack and applies damage as before
+- server also sends one lightweight combat FX event with attack start and hit position
+- client renders a very short neon beam plus impact orb
+
+What was verified:
+
+- normal attacks are now visible even without custom character animations
+- the FX path is separate from skill FX, so future attack polish can evolve independently
+
+Lessons learned:
+
+- a small, dedicated combat feedback layer is enough for prototype readability
+- attack readability did not require changing damage or target selection rules
+
+### Hotfix - Hero Basic Attack Style
+
+Date:
+
+- 2026-03-20
+
+Goal:
+
+- separate hero archetypes into melee vs ranged for normal attacks
+
+What was implemented:
+
+- added `AttackStyle` to hero archetypes
+- ranged heroes now use `Q.CastRange` as their normal attack range
+- melee heroes keep their short basic attack range
+- enemy AI heroes now follow the same archetype attack-style rule
+
+Current result:
+
+- `Hum Mage` is ranged
+- `Orc Warrior` is melee
+
 ### Hotfix - Client-side Ability FX
 
 Date:
@@ -1591,3 +1645,168 @@ Lessons learned:
 
 - the prototype now benefits from a real hero-archetype layer instead of continuing to special-case everything in one hero definition
 - mirroring cooldown state to player attributes makes keyboard and touch controls share the same authoritative timing without extra client prediction
+
+### Hotfix - Spawn Heal Zone Regression
+
+Date:
+
+- 2026-03-20
+
+Goal:
+
+- fix the case where walking back onto `RedSpawn` did not restore the player to full health even though `recall` still did
+
+What went wrong:
+
+- the player-side spawn heal logic in `HeroService` was changed from a simple center-distance check to a helper called `isWithinSpawnHealZone`
+- during that refactor, `isWithinSpawnHealZone()` was placed before `getPlanarDistance()`
+- `EnemyHeroService` did not have the same ordering issue, so blue-side spawn healing kept working while red-side walk-in healing became unreliable
+- this created the misleading symptom that `recall` was fine and blue spawn was fine, but red spawn healing was not
+
+How it was fixed:
+
+- moved `getPlanarDistance()` above `isWithinSpawnHealZone()` in `HeroService`
+- kept the spawn heal check on both sides as a planar-area check, not only a radius-from-center check
+- made the heal behavior stricter so being inside the spawn heal zone continuously forces health back to max instead of only healing when a narrower condition passes once
+
+What should be verified:
+
+- walking into `RedSpawn` should immediately restore the player to full health
+- walking into `BlueSpawn` should still immediately restore the enemy hero to full health
+- both center and edge positions on the spawn pad should behave the same way
+
+Lessons learned:
+
+- if red-side and blue-side behavior diverge, compare helper function order and shared utility usage before retuning gameplay numbers
+- spawn healing should be written as an explicit zone rule, not an implicit "close enough to center" rule, because level geometry and player expectation are area-based
+## Wave Spawn Formation Note
+
+- 现象：
+  - 想要实现“先刷两个近战，延迟后再刷两个远程”，但体感上一直像四个兵同时刷出。
+  - 即使延迟逻辑生效，两个同波次小兵也可能不是并排，而是前后错开。
+
+- 根因：
+  - 问题分成两层，不能混着改：
+  - 第一层是波次调度：是否真的把近战波和远程波拆成两个独立调用。
+  - 第二层是出生点朝向：同一波两个兵的“展开轴”如果取错，会看起来不是并排。
+
+- 这次收口方式：
+  - 刷兵改成两段式：
+    - 先刷两个近战
+    - `1s` 后再刷两个远程
+  - 同波次两个兵的并排展开轴改为按 `spawnPart.CFrame.LookVector` 处理。
+
+- 经验：
+- 兵线排布问题不要同时改“队形算法、刷兵顺序、朝向轴、延迟时间”。
+- 先确认延迟是否真的生效，再单独修展开轴。
+- 如果红方对、蓝方不对，优先怀疑是 `Spawn` 朝向和偏移轴不匹配，而不是刷兵数量或兵种逻辑错误。
+
+## Combat / Base Targeting Hotfix
+
+- 审阅收口后修了两条真实值得收紧的问题。
+
+- `BaseService`
+  - 现象：
+    - 基地攻击目标分支里，前面排除了敌方英雄和玩家英雄后，剩下的对象会直接走 `MinionService.ApplyDamage(...)`。
+  - 风险：
+    - 这会把“任何其他 BasePart”都当成小兵处理，分支过宽。
+  - 修法：
+    - 基地现在只会在 `target.Name` 明确是小兵名时，才调用 `MinionService.ApplyDamage(...)`。
+
+- `CombatService`
+  - 现象：
+    - `isLockedTargetOnAbilityPath()` 原先写死使用 `Q` 的 `AbilityVisuals` 参数来算技能路径长度。
+  - 风险：
+    - 当前未必立刻报错，但对多技能系统不通用，而且依赖硬编码 `Q`。
+  - 修法：
+    - 现在改成按传入的 `abilityKey` 读取对应的 `AbilityVisuals[abilityKey]`。
+    - 如果该技能没有 `StepDistance / StepCount` 配置，就直接返回 `false`，不再假设 `Q` 一定存在。
+
+## EnemyHero Minion Skill Hotfix
+
+- 现象：
+  - 敌方 AI 英雄能正常对玩家放技能。
+  - 但在推线时不会对红方小兵放技能，日志里也没有 `EnemyHero used Q/E on minion ...`。
+
+- 容易误判的方向：
+  - 一开始很像是“技能距离不够”“推线状态没进”“技能优先级被普攻抢掉”。
+  - 这些都可能影响体感，但不是这次的真正根因。
+
+- 真正根因：
+  - `EnemyHeroService` 里对小兵普攻/技能的逻辑，一直在直接使用 `MinionService`。
+  - 但模块内部实际上没有持有 `MinionService` 的引用。
+  - 结果就是：
+    - 普攻对兵分支不稳定
+    - `tryUseAbilityAgainstMinion()` 一开始就因为没有 `MinionService` 直接返回 `false`
+    - 所以 AI 看起来像“永远不会对小兵放技能”
+
+- 修法：
+  - 不在 `EnemyHeroService` 顶层直接 `require(MinionService)`，避免循环依赖。
+  - 改成通过 `BindDependencies()` 注入：
+    - `HeroService`
+    - `TowerService`
+    - `MinionService`
+  - 模块内部统一改用 `minionServiceRef`
+    - 对小兵普攻
+    - 对小兵技能伤害
+
+- 经验：
+  - 当 AI “对一类目标能打、对另一类目标完全不生效”时，先查是不是目标服务引用没接上。
+  - 不要只盯行为状态机和技能冷却，服务依赖未注入也会表现成“AI 决策错了”。
+
+## Appendix - Clean Restatement Of Recent Notes
+
+### Wave Spawn Formation Note (Clean Copy)
+
+- 现象：
+  - 想做成“先刷两个近战，延迟后再刷两个远程”，但体感上常常像四个兵同时刷出。
+  - 即使延迟逻辑生效，同一波两个兵也可能不是并排，而是前后错开。
+
+- 根因：
+  - 这是两层问题，不能混着改。
+  - 第一层是波次调度：是否真的把近战波和远程波拆成两个独立调用。
+  - 第二层是出生点朝向：同一波两个兵的展开轴如果取错，会看起来不是并排。
+
+- 收口方式：
+  - 刷兵改成两段式：先刷两个近战，`1s` 后再刷两个远程。
+  - 同波次两个兵的并排展开轴改成按 `spawnPart.CFrame.LookVector` 处理。
+
+- 经验：
+  - 兵线排布问题不要同时改“队形算法、刷兵顺序、朝向轴、延迟时间”。
+  - 先确认延迟是否真的生效，再单独修展开轴。
+  - 如果红方对、蓝方不对，优先怀疑是 `Spawn` 朝向和偏移轴不匹配，而不是刷兵数量或兵种逻辑错误。
+
+### Combat / Base Targeting Hotfix (Clean Copy)
+
+- `BaseService`
+  - 风险：
+    - 基地攻击在排除敌方英雄和玩家英雄后，原先会把剩余对象默认当成小兵处理。
+  - 修法：
+    - 现在只有当 `target.Name` 明确是小兵名时，才调用 `MinionService.ApplyDamage(...)`。
+
+- `CombatService`
+  - 风险：
+    - `isLockedTargetOnAbilityPath()` 原先硬编码用 `Q` 的 `AbilityVisuals` 参数计算路径长度。
+  - 修法：
+    - 现在改成按传入的 `abilityKey` 读取 `AbilityVisuals[abilityKey]`。
+    - 如果该技能没有 `StepDistance / StepCount` 配置，就直接返回 `false`。
+
+### EnemyHero Minion Skill Hotfix (Clean Copy)
+
+- 现象：
+  - 敌方 AI 英雄能对玩家放技能，但不会对红方小兵放技能。
+
+- 真正根因：
+  - `EnemyHeroService` 里对小兵普攻/技能的逻辑一直直接使用 `MinionService`。
+  - 但模块内部没有真正持有 `MinionService` 引用。
+  - 结果就是：
+    - 普攻对兵分支不稳定
+    - `tryUseAbilityAgainstMinion()` 会因为没有 `MinionService` 直接返回 `false`
+
+- 修法：
+  - 不在 `EnemyHeroService` 顶层直接 `require(MinionService)`，避免循环依赖。
+  - 改成通过 `BindDependencies()` 注入 `MinionService`。
+  - 同时保留运行时懒加载兜底。
+
+- 经验：
+  - 当 AI “对一类目标能打、对另一类目标完全不生效”时，先查是不是目标服务引用没接上。

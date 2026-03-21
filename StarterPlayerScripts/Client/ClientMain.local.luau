@@ -1,8 +1,10 @@
 print("Client Main started")
 
 local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local sharedFolder = ReplicatedStorage:WaitForChild("Shared")
@@ -35,6 +37,7 @@ local constantsModule = resolveConstantsModule()
 local Constants = require(constantsModule)
 local localPlayer = Players.LocalPlayer
 local mouse = localPlayer:GetMouse()
+local playerGui = localPlayer:WaitForChild("PlayerGui")
 
 local remotes = ReplicatedStorage:WaitForChild(Constants.Remotes.FolderName)
 local requestCastAbility = remotes:WaitForChild(Constants.Remotes.RequestCastAbility)
@@ -44,6 +47,7 @@ local requestUpgradeAbility = remotes:WaitForChild(Constants.Remotes.RequestUpgr
 local requestRecall = remotes:WaitForChild(Constants.Remotes.RequestRecall)
 local requestSetHeroArchetype = remotes:WaitForChild(Constants.Remotes.RequestSetHeroArchetype)
 local playAbilityFx = remotes:WaitForChild(Constants.Remotes.PlayAbilityFx)
+local playCombatFx = remotes:WaitForChild(Constants.Remotes.PlayCombatFx)
 local matchEvent = remotes:WaitForChild(Constants.Remotes.MatchEvent)
 local currentTargetHighlight = nil
 local currentTargetInstance = nil
@@ -55,17 +59,107 @@ local groundTargetIndicator = nil
 local activeSkillTouchInput = nil
 local isTouchGroundTargeting = false
 local suppressSkillButtonClickUntil = 0
+local lastMoveDirection = Vector3.zero
+local lastMoveDirectionTime = 0
 
-local playerGui = localPlayer:WaitForChild("PlayerGui")
+local function getLocalHumanoid()
+	local character = localPlayer.Character
+	return character and character:FindFirstChildOfClass("Humanoid") or nil
+end
+
+local function recordCurrentMoveDirection()
+	local humanoid = getLocalHumanoid()
+	if not humanoid then
+		return
+	end
+
+	local moveDirection = humanoid.MoveDirection
+	if moveDirection.Magnitude > 0.05 then
+		lastMoveDirection = Vector3.new(moveDirection.X, 0, moveDirection.Z).Unit
+		lastMoveDirectionTime = os.clock()
+	end
+end
+
+local function preserveMovementIfRecent()
+	local humanoid = getLocalHumanoid()
+	if not humanoid then
+		return
+	end
+
+	if os.clock() - lastMoveDirectionTime > 0.25 then
+		return
+	end
+
+	if lastMoveDirection.Magnitude <= 0.05 then
+		return
+	end
+
+	task.defer(function()
+		local currentHumanoid = getLocalHumanoid()
+		if currentHumanoid and currentHumanoid.Health > 0 then
+			currentHumanoid:Move(lastMoveDirection, false)
+		end
+	end)
+end
+
+local function configureMobileJumpUi()
+	pcall(function()
+		StarterGui:SetCore("JumpButtonEnabled", true)
+	end)
+
+	local touchGui = playerGui:FindFirstChild("TouchGui")
+	if not touchGui then
+		return
+	end
+
+	for _, descendant in touchGui:GetDescendants() do
+		local loweredName = string.lower(descendant.Name)
+		if descendant:IsA("GuiObject") and string.find(loweredName, "jump", 1, true) then
+			descendant.Visible = true
+			local uiScale = descendant:FindFirstChildOfClass("UIScale")
+			if not uiScale then
+				uiScale = Instance.new("UIScale")
+				uiScale.Parent = descendant
+			end
+			uiScale.Scale = 0.1
+
+			if loweredName == "jumpbutton" then
+				descendant.AnchorPoint = Vector2.new(1, 1)
+				descendant.Position = UDim2.new(1, -8, 1, -8)
+			end
+
+			if descendant:IsA("GuiButton") then
+				descendant.Active = false
+				descendant.AutoButtonColor = false
+			end
+		end
+	end
+end
+
 local hudGui = Instance.new("ScreenGui")
 hudGui.Name = "CombatHud"
 hudGui.ResetOnSpawn = false
+hudGui.IgnoreGuiInset = true
 hudGui.Parent = playerGui
+
+local infoToggleButton = Instance.new("TextButton")
+infoToggleButton.Name = "InfoToggleButton"
+infoToggleButton.Size = UDim2.fromOffset(76, 30)
+infoToggleButton.Position = UDim2.new(0.5, -122, 0, 0)
+infoToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+infoToggleButton.BackgroundTransparency = 0.2
+infoToggleButton.BorderSizePixel = 0
+infoToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+infoToggleButton.TextScaled = false
+infoToggleButton.TextSize = 15
+infoToggleButton.Font = Enum.Font.GothamBold
+infoToggleButton.Text = "Info"
+infoToggleButton.Parent = hudGui
 
 local statsLabel = Instance.new("TextLabel")
 statsLabel.Name = "StatsLabel"
 statsLabel.Size = UDim2.fromOffset(320, 170)
-statsLabel.Position = UDim2.fromOffset(16, 16)
+statsLabel.Position = UDim2.fromOffset(16, 58)
 statsLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statsLabel.BackgroundTransparency = 0.25
 statsLabel.BorderSizePixel = 0
@@ -79,10 +173,19 @@ statsLabel.Font = Enum.Font.GothamBold
 statsLabel.Text = ""
 statsLabel.Parent = hudGui
 
+local infoExpanded = false
+
+local function refreshInfoPanelVisibility()
+	statsLabel.Visible = infoExpanded
+	infoToggleButton.Text = infoExpanded and "Close" or "Info"
+end
+
+refreshInfoPanelVisibility()
+
 local heroSelectFrame = Instance.new("Frame")
 heroSelectFrame.Name = "HeroSelectFrame"
 heroSelectFrame.Size = UDim2.fromOffset(360, 96)
-heroSelectFrame.Position = UDim2.new(0.5, -180, 0, 16)
+heroSelectFrame.Position = UDim2.new(0.5, -180, 0, 42)
 heroSelectFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 heroSelectFrame.BackgroundTransparency = 0.15
 heroSelectFrame.BorderSizePixel = 0
@@ -159,18 +262,96 @@ matchLabel.Text = ""
 matchLabel.Visible = false
 matchLabel.Parent = hudGui
 
+local matchTimerLabel = Instance.new("TextLabel")
+matchTimerLabel.Name = "MatchTimerLabel"
+matchTimerLabel.Size = UDim2.fromOffset(76, 30)
+matchTimerLabel.Position = UDim2.new(0.5, -38, 0, 0)
+matchTimerLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+matchTimerLabel.BackgroundTransparency = 0.2
+matchTimerLabel.BorderSizePixel = 0
+matchTimerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+matchTimerLabel.TextStrokeTransparency = 0.6
+matchTimerLabel.TextScaled = false
+matchTimerLabel.TextSize = 15
+matchTimerLabel.Font = Enum.Font.GothamBold
+matchTimerLabel.Text = "00:00"
+matchTimerLabel.Parent = hudGui
+
 local visionToggleButton = Instance.new("TextButton")
 visionToggleButton.Name = "VisionToggleButton"
-visionToggleButton.Size = UDim2.fromOffset(190, 42)
-visionToggleButton.Position = UDim2.new(1, -206, 0, 16)
+visionToggleButton.Size = UDim2.fromOffset(76, 30)
+visionToggleButton.Position = UDim2.new(0.5, 46, 0, 0)
 visionToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 visionToggleButton.BackgroundTransparency = 0.2
 visionToggleButton.BorderSizePixel = 0
 visionToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 visionToggleButton.TextStrokeTransparency = 0.6
-visionToggleButton.TextScaled = true
+visionToggleButton.TextScaled = false
+visionToggleButton.TextSize = 15
 visionToggleButton.Font = Enum.Font.GothamBold
 visionToggleButton.Parent = hudGui
+
+local recallButton = Instance.new("TextButton")
+recallButton.Name = "RecallButton"
+recallButton.Size = UDim2.fromOffset(82, 82)
+recallButton.AnchorPoint = Vector2.new(1, 1)
+recallButton.Position = UDim2.new(1, -204, 1, -112)
+recallButton.BackgroundColor3 = Color3.fromRGB(80, 120, 180)
+recallButton.BorderSizePixel = 0
+recallButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+recallButton.Text = "B"
+recallButton.TextScaled = true
+recallButton.Font = Enum.Font.GothamBlack
+recallButton.Parent = hudGui
+
+local recallCorner = Instance.new("UICorner")
+recallCorner.CornerRadius = UDim.new(1, 0)
+recallCorner.Parent = recallButton
+
+local basicAttackButton = Instance.new("TextButton")
+basicAttackButton.Name = "BasicAttackButton"
+basicAttackButton.Size = UDim2.fromOffset(82, 82)
+basicAttackButton.AnchorPoint = Vector2.new(1, 1)
+basicAttackButton.Position = UDim2.new(1, -16, 1, -112)
+basicAttackButton.BackgroundColor3 = Color3.fromRGB(170, 70, 70)
+basicAttackButton.BorderSizePixel = 0
+basicAttackButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+basicAttackButton.Text = "A"
+basicAttackButton.TextScaled = true
+basicAttackButton.Font = Enum.Font.GothamBlack
+basicAttackButton.Parent = hudGui
+
+local basicAttackCorner = Instance.new("UICorner")
+basicAttackCorner.CornerRadius = UDim.new(1, 0)
+basicAttackCorner.Parent = basicAttackButton
+
+local cycleTargetButton = Instance.new("TextButton")
+cycleTargetButton.Name = "CycleTargetButton"
+cycleTargetButton.Size = UDim2.fromOffset(82, 82)
+cycleTargetButton.AnchorPoint = Vector2.new(1, 1)
+cycleTargetButton.Position = UDim2.new(1, -110, 1, -112)
+cycleTargetButton.BackgroundColor3 = Color3.fromRGB(70, 70, 150)
+cycleTargetButton.BorderSizePixel = 0
+cycleTargetButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+cycleTargetButton.Text = "T"
+cycleTargetButton.TextScaled = true
+cycleTargetButton.Font = Enum.Font.GothamBlack
+cycleTargetButton.Parent = hudGui
+
+local cycleTargetCorner = Instance.new("UICorner")
+cycleTargetCorner.CornerRadius = UDim.new(1, 0)
+cycleTargetCorner.Parent = cycleTargetButton
+
+task.spawn(function()
+	while hudGui.Parent do
+		configureMobileJumpUi()
+		task.wait(0.5)
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	recordCurrentMoveDirection()
+end)
 
 local function refreshVisionButton()
 	if visionEnabled then
@@ -210,6 +391,15 @@ local function isAbilityUnlockedLocally(abilityKey)
 	end
 
 	return (localPlayer:GetAttribute("HeroLevel") or 1) >= 5
+end
+
+local function getAbilityCooldownRemaining(abilityKey)
+	local cooldownEnd = localPlayer:GetAttribute("CooldownEnd_" .. abilityKey) or 0
+	return math.max(cooldownEnd - Workspace:GetServerTimeNow(), 0)
+end
+
+local function isAbilityReadyLocally(abilityKey)
+	return getAbilityCooldownRemaining(abilityKey) <= 0
 end
 
 local function isHeroSelectionOpen()
@@ -298,6 +488,37 @@ local function setTargetHighlight(target)
 
 	currentTargetInstance = target
 	currentTargetHighlight = highlight
+end
+
+local function getLockableTargetFromScreen(screenPosition)
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		return nil
+	end
+
+	local ray = camera:ViewportPointToRay(screenPosition.X, screenPosition.Y)
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+	local filterList = {}
+	if localPlayer.Character then
+		table.insert(filterList, localPlayer.Character)
+	end
+	if groundTargetIndicator then
+		table.insert(filterList, groundTargetIndicator)
+	end
+	raycastParams.FilterDescendantsInstances = filterList
+
+	local result = Workspace:Raycast(ray.Origin, ray.Direction * 1000, raycastParams)
+	if not result then
+		return nil
+	end
+
+	local target = result.Instance
+	if isLockableTarget(target) then
+		return target
+	end
+
+	return nil
 end
 
 local function clearGroundTargetIndicator()
@@ -451,11 +672,16 @@ local function confirmGroundTargeting()
 	end
 
 	requestCastAbility:FireServer(activeGroundTargetAbilityKey, targetPosition)
+	preserveMovementIfRecent()
 	cancelGroundTargeting()
 end
 
 local function beginGroundTargeting(abilityKey, isTouchMode)
 	if matchEnded then
+		return
+	end
+
+	if not isAbilityReadyLocally(abilityKey) then
 		return
 	end
 
@@ -504,6 +730,34 @@ end
 local function playGroundImpactFx(abilityKey, targetPosition)
 	local abilityRules = getCurrentAbilityRules(abilityKey) or Constants.HeroArchetypes.Mage.Abilities[abilityKey]
 	if not abilityRules then
+		return
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.AoeStun then
+		local impactPart = Instance.new("Part")
+		impactPart.Name = abilityKey .. "AoeStunFx"
+		impactPart.Shape = Enum.PartType.Cylinder
+		impactPart.Size = Vector3.new(
+			Constants.Targeting.GroundIndicatorThickness * 1.8,
+			(abilityRules.Radius or 12) * 2,
+			(abilityRules.Radius or 12) * 2
+		)
+		impactPart.Material = Enum.Material.Neon
+		impactPart.Color = abilityRules.ButtonColor or Color3.fromRGB(255, 210, 90)
+		impactPart.Transparency = 0.15
+		impactPart.Anchored = true
+		impactPart.CanCollide = false
+		impactPart.CanTouch = false
+		impactPart.CanQuery = false
+		impactPart.CFrame = CFrame.new(targetPosition + Vector3.new(0, Constants.Targeting.GroundIndicatorYOffset, 0))
+			* CFrame.Angles(0, 0, math.rad(90))
+		impactPart.Parent = Workspace
+
+		task.delay(0.25, function()
+			if impactPart.Parent then
+				impactPart:Destroy()
+			end
+		end)
 		return
 	end
 
@@ -572,6 +826,105 @@ local function playGroundImpactFx(abilityKey, targetPosition)
 				impactPart:Destroy()
 			end
 		end)
+	end)
+end
+
+local function playBasicAttackFx(startPosition, targetPosition, attackStyle)
+	local combatFxConfig = Constants.CombatFx.BasicAttack
+	if typeof(startPosition) ~= "Vector3" or typeof(targetPosition) ~= "Vector3" then
+		return
+	end
+
+	local direction = targetPosition - startPosition
+	local distance = direction.Magnitude
+	if distance <= 0.05 then
+		return
+	end
+
+	if attackStyle == Constants.AttackStyles.Ranged then
+		local projectile = Instance.new("Part")
+		projectile.Name = "BasicAttackProjectileFx"
+		projectile.Shape = Enum.PartType.Ball
+		projectile.Anchored = true
+		projectile.CanCollide = false
+		projectile.CanTouch = false
+		projectile.CanQuery = false
+		projectile.Material = Enum.Material.Neon
+		projectile.Color = combatFxConfig.BeamColor
+		projectile.Size = combatFxConfig.ProjectileSize
+		projectile.Position = startPosition
+		projectile.Parent = Workspace
+
+		task.spawn(function()
+			local traveled = 0
+			local directionUnit = direction.Unit
+			local stepTime = 0.02
+			local stepDistance = combatFxConfig.ProjectileSpeed * stepTime
+			while projectile.Parent and traveled < distance do
+				local moveDistance = math.min(stepDistance, distance - traveled)
+				projectile.Position += directionUnit * moveDistance
+				traveled += moveDistance
+				task.wait(stepTime)
+			end
+
+			if projectile.Parent then
+				projectile:Destroy()
+			end
+		end)
+	else
+		local heightOffset = combatFxConfig.MeleeHeightOffset or 2
+		local meleeStart = startPosition + Vector3.new(0, heightOffset, 0)
+		local planarDirection = Vector3.new(direction.X, 0, direction.Z)
+		if planarDirection.Magnitude <= 0.05 then
+			planarDirection = Vector3.zAxis * -1
+		else
+			planarDirection = planarDirection.Unit
+		end
+
+		local slashLength = math.min(distance, combatFxConfig.MeleeSlashLength or 5)
+		local slashEnd = meleeStart + planarDirection * slashLength
+
+		local meleeSlash = Instance.new("Part")
+		meleeSlash.Name = "BasicAttackMeleeFx"
+		meleeSlash.Anchored = true
+		meleeSlash.CanCollide = false
+		meleeSlash.CanTouch = false
+		meleeSlash.CanQuery = false
+		meleeSlash.Material = Enum.Material.Neon
+		meleeSlash.Color = combatFxConfig.MeleeColor
+		meleeSlash.Transparency = 0.08
+		meleeSlash.Size = Vector3.new(
+			combatFxConfig.MeleeBeamThickness,
+			combatFxConfig.MeleeSlashHeight or 4.2,
+			slashLength
+		)
+		meleeSlash.CFrame = CFrame.lookAt(meleeStart, slashEnd) * CFrame.new(0, 0, -slashLength * 0.5)
+		meleeSlash.Parent = Workspace
+
+		task.delay(combatFxConfig.MeleeDuration, function()
+			if meleeSlash.Parent then
+				meleeSlash:Destroy()
+			end
+		end)
+	end
+
+	local impact = Instance.new("Part")
+	impact.Name = "BasicAttackImpactFx"
+	impact.Shape = Enum.PartType.Ball
+	impact.Anchored = true
+	impact.CanCollide = false
+	impact.CanTouch = false
+	impact.CanQuery = false
+	impact.Material = Enum.Material.Neon
+	impact.Color = combatFxConfig.ImpactColor
+	impact.Size = Vector3.new(combatFxConfig.ImpactSize, combatFxConfig.ImpactSize, combatFxConfig.ImpactSize)
+	impact.Position = targetPosition
+	impact.Parent = Workspace
+
+	task.delay(combatFxConfig.ImpactDuration, function()
+		if impact.Parent then
+			impact:Destroy()
+		end
 	end)
 end
 
@@ -706,6 +1059,134 @@ local function getEnemyVisionTargets()
 	return targets
 end
 
+local function isTargetCurrentlyVisible(target)
+	return target
+		and target.Parent
+		and not hiddenVisionTargets[target]
+		and target.LocalTransparencyModifier < 1
+end
+
+local function isTargetAliveForSelection(target)
+	if not target or not target.Parent or not target:IsA("BasePart") then
+		return false
+	end
+
+	if target.Name == Constants.EnemyHero.Name and target:GetAttribute("IsEnemyHero") == true then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	if target.Name == Constants.Minions.Name then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	if target:GetAttribute("IsTower") == true or target:GetAttribute("IsBase") == true then
+		return (target:GetAttribute("Health") or 0) > 0
+	end
+
+	return false
+end
+
+local function getPrioritizedVisibleTargets(includeMinions)
+	local character = localPlayer.Character
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if not rootPart then
+		return {}
+	end
+
+	local heroTargets = {}
+	local towerTargets = {}
+	local minionTargets = {}
+
+	for _, target in getEnemyVisionTargets() do
+		if isLockableTarget(target) and isTargetCurrentlyVisible(target) and isTargetAliveForSelection(target) then
+			local distance = getPlanarDistance(rootPart.Position, target.Position)
+			if target.Name == Constants.EnemyHero.Name and target:GetAttribute("IsEnemyHero") == true then
+				table.insert(heroTargets, { target = target, distance = distance })
+			elseif target:GetAttribute("IsTower") == true then
+				table.insert(towerTargets, { target = target, distance = distance })
+			elseif includeMinions and target.Name == Constants.Minions.Name then
+				table.insert(minionTargets, { target = target, distance = distance })
+			end
+		end
+	end
+
+	table.sort(heroTargets, function(a, b)
+		return a.distance < b.distance
+	end)
+	table.sort(towerTargets, function(a, b)
+		return a.distance < b.distance
+	end)
+	table.sort(minionTargets, function(a, b)
+		return a.distance < b.distance
+	end)
+
+	local orderedTargets = {}
+	for _, entry in heroTargets do
+		table.insert(orderedTargets, entry.target)
+	end
+	for _, entry in towerTargets do
+		table.insert(orderedTargets, entry.target)
+	end
+	for _, entry in minionTargets do
+		table.insert(orderedTargets, entry.target)
+	end
+
+	return orderedTargets
+end
+
+local function getAutoLockTargetFromVisibleEnemies()
+	local orderedTargets = getPrioritizedVisibleTargets(true)
+	return orderedTargets[1]
+end
+
+local function cycleVisiblePriorityTarget()
+	if matchEnded or activeGroundTargetAbilityKey then
+		return
+	end
+
+	local orderedTargets = getPrioritizedVisibleTargets(false)
+	if #orderedTargets == 0 then
+		clearTargetHighlight()
+		requestSetTarget:FireServer(false)
+		return
+	end
+
+	local nextIndex = 1
+	for index, target in orderedTargets do
+		if target == currentTargetInstance then
+			nextIndex = (index % #orderedTargets) + 1
+			break
+		end
+	end
+
+	local nextTarget = orderedTargets[nextIndex]
+	setTargetHighlight(nextTarget)
+	requestSetTarget:FireServer(nextTarget)
+end
+
+local function triggerAutoBasicAttack()
+	if matchEnded or activeGroundTargetAbilityKey then
+		return
+	end
+
+	if currentTargetInstance and not isTargetAliveForSelection(currentTargetInstance) then
+		clearTargetHighlight()
+		requestSetTarget:FireServer(false)
+	end
+
+	local autoTarget = getAutoLockTargetFromVisibleEnemies()
+	if autoTarget then
+		setTargetHighlight(autoTarget)
+		requestSetTarget:FireServer(autoTarget)
+	else
+		clearTargetHighlight()
+		requestSetTarget:FireServer(false)
+	end
+
+	requestBasicAttack:FireServer()
+	preserveMovementIfRecent()
+end
+
 local function setTargetVisibleForVision(target, isVisible)
 	if not target or not target:IsA("BasePart") then
 		return
@@ -780,6 +1261,12 @@ playAbilityFx.OnClientEvent:Connect(function(abilityKey, startPosition, directio
 		playProjectileFx(abilityKey, startPosition, direction)
 	elseif typeof(startPosition) == "Vector3" then
 		playGroundImpactFx(abilityKey, startPosition)
+	end
+end)
+
+playCombatFx.OnClientEvent:Connect(function(effectType, startPosition, targetPosition, attackStyle)
+	if effectType == "BasicAttack" then
+		playBasicAttackFx(startPosition, targetPosition, attackStyle)
 	end
 end)
 
@@ -870,6 +1357,20 @@ local function refreshSkillButtons()
 	end
 end
 
+local function refreshMatchTimer()
+	local selectionEndTime = localPlayer:GetAttribute("HeroSelectionEndsAt") or 0
+	local now = Workspace:GetServerTimeNow()
+	if selectionEndTime <= 0 or now < selectionEndTime then
+		matchTimerLabel.Text = "00:00"
+		return
+	end
+
+	local elapsed = math.max(math.floor(now - selectionEndTime), 0)
+	local minutes = math.floor(elapsed / 60)
+	local seconds = elapsed % 60
+	matchTimerLabel.Text = string.format("%02d:%02d", minutes, seconds)
+end
+
 for _, attributeName in {
 	"HeroArchetype",
 	"HeroSelectionEndsAt",
@@ -899,6 +1400,8 @@ end
 refreshHud()
 refreshSkillButtons()
 refreshHeroSelectionUi()
+refreshInfoPanelVisibility()
+refreshMatchTimer()
 
 visionToggleButton.MouseButton1Click:Connect(function()
 	if matchEnded then
@@ -907,6 +1410,26 @@ visionToggleButton.MouseButton1Click:Connect(function()
 	visionEnabled = not visionEnabled
 	refreshVisionButton()
 	refreshVisionState()
+end)
+
+basicAttackButton.MouseButton1Click:Connect(function()
+	triggerAutoBasicAttack()
+end)
+
+cycleTargetButton.MouseButton1Click:Connect(function()
+	cycleVisiblePriorityTarget()
+end)
+
+recallButton.MouseButton1Click:Connect(function()
+	if matchEnded or activeGroundTargetAbilityKey then
+		return
+	end
+	requestRecall:FireServer()
+end)
+
+infoToggleButton.MouseButton1Click:Connect(function()
+	infoExpanded = not infoExpanded
+	refreshInfoPanelVisibility()
 end)
 
 for archetypeName, button in heroSelectButtons do
@@ -928,6 +1451,9 @@ for abilityKey, button in skillButtons do
 			return
 		end
 		if shouldUseGroundTargeting(abilityKey) then
+			if not isAbilityReadyLocally(abilityKey) then
+				return
+			end
 			if activeGroundTargetAbilityKey == abilityKey then
 				cancelGroundTargeting()
 			else
@@ -936,6 +1462,7 @@ for abilityKey, button in skillButtons do
 			return
 		end
 		requestCastAbility:FireServer(abilityKey)
+		preserveMovementIfRecent()
 	end)
 
 	button.InputBegan:Connect(function(inputObject)
@@ -944,29 +1471,11 @@ for abilityKey, button in skillButtons do
 		end
 
 		if inputObject.UserInputType == Enum.UserInputType.Touch then
+			if not isAbilityReadyLocally(abilityKey) then
+				return
+			end
 			activeSkillTouchInput = inputObject
 			beginGroundTargeting(abilityKey, true)
-		end
-	end)
-
-	button.InputEnded:Connect(function(inputObject)
-		if inputObject.UserInputType ~= Enum.UserInputType.Touch then
-			return
-		end
-
-		if activeGroundTargetAbilityKey ~= abilityKey then
-			activeSkillTouchInput = nil
-			return
-		end
-
-		local buttonCenter = button.AbsolutePosition + (button.AbsoluteSize * 0.5)
-		local distanceToCenter = (Vector2.new(inputObject.Position.X, inputObject.Position.Y) - buttonCenter).Magnitude
-		suppressSkillButtonClickUntil = os.clock() + 0.2
-		activeSkillTouchInput = nil
-		if distanceToCenter <= 18 then
-			cancelGroundTargeting()
-		else
-			confirmGroundTargeting()
 		end
 	end)
 end
@@ -1007,6 +1516,7 @@ task.spawn(function()
 		refreshVisionState()
 		refreshSkillButtons()
 		refreshHeroSelectionUi()
+		refreshMatchTimer()
 		if activeGroundTargetAbilityKey then
 			updateGroundTargetIndicator(getCurrentGroundTargetPosition())
 		end
@@ -1036,15 +1546,20 @@ UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
 	if input.KeyCode == Enum.KeyCode.Q then
 		print("Client pressed Q")
 		requestCastAbility:FireServer(Constants.AbilityKeys.Q)
+		preserveMovementIfRecent()
 	elseif input.KeyCode == Enum.KeyCode.E then
 		print("Client pressed E")
 		requestCastAbility:FireServer(Constants.AbilityKeys.E)
+		preserveMovementIfRecent()
 	elseif input.KeyCode == Enum.KeyCode.R and isAbilityUnlockedLocally(Constants.AbilityKeys.R) then
 		print("Client pressed R")
 		if shouldUseGroundTargeting(Constants.AbilityKeys.R) then
-			beginGroundTargeting(Constants.AbilityKeys.R, false)
+			if isAbilityReadyLocally(Constants.AbilityKeys.R) then
+				beginGroundTargeting(Constants.AbilityKeys.R, false)
+			end
 		else
 			requestCastAbility:FireServer(Constants.AbilityKeys.R)
+			preserveMovementIfRecent()
 		end
 	elseif input.KeyCode == Enum.KeyCode.One then
 		requestUpgradeAbility:FireServer(Constants.AbilityKeys.Q)
@@ -1063,6 +1578,8 @@ UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
 		end
 		local nextIndex = (currentIndex % #Constants.HeroArchetypeOrder) + 1
 		requestSetHeroArchetype:FireServer(Constants.HeroArchetypeOrder[nextIndex])
+	elseif input.KeyCode == Enum.KeyCode.T then
+		cycleVisiblePriorityTarget()
 	elseif input.KeyCode == Enum.KeyCode.B then
 		requestRecall:FireServer()
 	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -1077,6 +1594,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
 
 		print("Client basic attack")
 		requestBasicAttack:FireServer()
+		preserveMovementIfRecent()
 	end
 end)
 
@@ -1085,10 +1603,30 @@ UserInputService.InputChanged:Connect(function(inputObject, gameProcessedEvent)
 		return
 	end
 
-	if inputObject.UserInputType == Enum.UserInputType.Touch and activeSkillTouchInput
-		and inputObject == activeSkillTouchInput
-	then
+	if inputObject.UserInputType == Enum.UserInputType.Touch then
 		activeSkillTouchInput = inputObject
 		updateGroundTargetIndicator(getGroundTargetPositionFromScreen(inputObject.Position))
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(inputObject, gameProcessedEvent)
+	if gameProcessedEvent then
+		return
+	end
+
+	if isTouchGroundTargeting and inputObject.UserInputType == Enum.UserInputType.Touch then
+		local rButton = skillButtons[Constants.AbilityKeys.R]
+		if rButton then
+			local buttonCenter = rButton.AbsolutePosition + (rButton.AbsoluteSize * 0.5)
+			local distanceToCenter = (Vector2.new(inputObject.Position.X, inputObject.Position.Y) - buttonCenter).Magnitude
+			suppressSkillButtonClickUntil = os.clock() + 0.2
+			activeSkillTouchInput = nil
+			if distanceToCenter <= 18 then
+				cancelGroundTargeting()
+			else
+				confirmGroundTargeting()
+			end
+			return
+		end
 	end
 end)
