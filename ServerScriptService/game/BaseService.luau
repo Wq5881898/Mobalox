@@ -71,6 +71,71 @@ local function getPlanarDistance(a, b)
 	return (a2 - b2).Magnitude
 end
 
+local function getStructureEdgeDistance(structure, target)
+	if not structure or not target or not structure:IsA("BasePart") or not target:IsA("BasePart") then
+		return math.huge
+	end
+
+	local centerDistance = getPlanarDistance(structure.Position, target.Position)
+	local structureRadius = math.max(structure.Size.X, structure.Size.Z) * 0.5
+	local targetRadius = math.max(target.Size.X, target.Size.Z) * 0.5
+	return math.max(centerDistance - structureRadius - targetRadius, 0)
+end
+
+local function getBaseTeamName(Constants, basePart)
+	if not basePart then
+		return nil
+	end
+
+	if basePart.Name == Constants.Bases.RedBaseName then
+		return Constants.Teams.Red
+	elseif basePart.Name == Constants.Bases.BlueBaseName then
+		return Constants.Teams.Blue
+	end
+
+	if string.find(basePart.Name, "Red", 1, true) == 1 then
+		return Constants.Teams.Red
+	elseif string.find(basePart.Name, "Blue", 1, true) == 1 then
+		return Constants.Teams.Blue
+	end
+
+	return nil
+end
+
+local function getTargetTeamName(Constants, HeroService, target)
+	if not target or not target.Parent or not target:IsA("BasePart") then
+		return nil
+	end
+
+	if target:GetAttribute("IsEnemyHero") == true then
+		local teamName = target:GetAttribute("TeamSide")
+		if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
+			return teamName
+		end
+	end
+
+	if target.Name == "HumanoidRootPart" then
+		return HeroService and HeroService.GetTeamFromRootPart(Constants, target) or nil
+	end
+
+	local minionTeamName = target:GetAttribute("TeamName")
+	if minionTeamName == Constants.Teams.Red or minionTeamName == Constants.Teams.Blue then
+		return minionTeamName
+	end
+
+	return nil
+end
+
+local function isEnemyTargetForBase(Constants, HeroService, basePart, target)
+	local baseTeamName = getBaseTeamName(Constants, basePart)
+	local targetTeamName = getTargetTeamName(Constants, HeroService, target)
+	if not baseTeamName or not targetTeamName then
+		return false
+	end
+
+	return baseTeamName ~= targetTeamName
+end
+
 local function playBaseBeam(Constants, basePart, target)
 	local startPosition = basePart.Position
 	local endPosition = target.Position
@@ -165,7 +230,7 @@ local function getAggroTable(basePart)
 	return aggroTable
 end
 
-local function clearInvalidAggroEntries(Constants, basePart)
+local function clearInvalidAggroEntries(Constants, HeroService, basePart)
 	local aggroTable = getAggroTable(basePart)
 
 	for target in aggroTable do
@@ -173,8 +238,10 @@ local function clearInvalidAggroEntries(Constants, basePart)
 		if not target or not target.Parent then
 			shouldRemove = true
 		elseif target:IsA("BasePart") then
-			local distance = getPlanarDistance(target.Position, basePart.Position)
+			local distance = getStructureEdgeDistance(basePart, target)
 			if distance > Constants.Bases.AttackRange then
+				shouldRemove = true
+			elseif not isEnemyTargetForBase(Constants, HeroService, basePart, target) then
 				shouldRemove = true
 			elseif target.Name == "HumanoidRootPart" then
 				local humanoid = target.Parent and target.Parent:FindFirstChildOfClass("Humanoid")
@@ -197,40 +264,13 @@ local function clearInvalidAggroEntries(Constants, basePart)
 	end
 end
 
-local function seedRedBaseAggro(Constants, basePart, minionFolder, EnemyHeroService)
+local function seedRedBaseAggro(Constants, basePart, minionFolder, HeroService, EnemyHeroService)
 	local aggroTable = getAggroTable(basePart)
 
 	for _, candidate in minionFolder:GetChildren() do
 		if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.Name then
 			local health = candidate:GetAttribute("Health") or 0
-			local distance = getPlanarDistance(candidate.Position, basePart.Position)
-			if health > 0 and distance <= Constants.Bases.AttackRange then
-				local currentAggro = aggroTable[candidate]
-				if currentAggro == nil or currentAggro < Constants.Towers.BaseMinionAggro then
-					aggroTable[candidate] = Constants.Towers.BaseMinionAggro
-				end
-			end
-		end
-	end
-
-	if EnemyHeroService then
-		local enemyHero = EnemyHeroService.GetClosestEnemyHero(Constants, basePart.Position, Constants.Bases.AttackRange)
-		if enemyHero then
-			local currentAggro = aggroTable[enemyHero]
-			if currentAggro == nil then
-				aggroTable[enemyHero] = Constants.Towers.BaseHeroAggro
-			end
-		end
-	end
-end
-
-local function seedBlueBaseAggro(Constants, basePart, minionFolder, HeroService)
-	local aggroTable = getAggroTable(basePart)
-
-	for _, candidate in minionFolder:GetChildren() do
-		if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.RedName then
-			local health = candidate:GetAttribute("Health") or 0
-			local distance = getPlanarDistance(candidate.Position, basePart.Position)
+			local distance = getStructureEdgeDistance(basePart, candidate)
 			if health > 0 and distance <= Constants.Bases.AttackRange then
 				local currentAggro = aggroTable[candidate]
 				if currentAggro == nil or currentAggro < Constants.Towers.BaseMinionAggro then
@@ -241,10 +281,76 @@ local function seedBlueBaseAggro(Constants, basePart, minionFolder, HeroService)
 	end
 
 	if HeroService then
-		for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants.Bases.AttackRange, basePart.Position) do
+		for _, heroInfo in HeroService.GetLivingHeroesInRange(
+			Constants,
+			Constants.Bases.AttackRange,
+			basePart.Position,
+			Constants.Teams.Blue
+		) do
 			local currentAggro = aggroTable[heroInfo.rootPart]
 			if currentAggro == nil then
 				aggroTable[heroInfo.rootPart] = Constants.Towers.BaseHeroAggro
+			end
+		end
+	end
+
+	if EnemyHeroService then
+		local enemyHero = EnemyHeroService.GetClosestEnemyHero(
+			Constants,
+			basePart.Position,
+			Constants.Bases.AttackRange,
+			Constants.Teams.Red
+		)
+		if enemyHero then
+			local currentAggro = aggroTable[enemyHero]
+			if currentAggro == nil then
+				aggroTable[enemyHero] = Constants.Towers.BaseHeroAggro
+			end
+		end
+	end
+end
+
+local function seedBlueBaseAggro(Constants, basePart, minionFolder, HeroService, EnemyHeroService)
+	local aggroTable = getAggroTable(basePart)
+
+	for _, candidate in minionFolder:GetChildren() do
+		if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.RedName then
+			local health = candidate:GetAttribute("Health") or 0
+			local distance = getStructureEdgeDistance(basePart, candidate)
+			if health > 0 and distance <= Constants.Bases.AttackRange then
+				local currentAggro = aggroTable[candidate]
+				if currentAggro == nil or currentAggro < Constants.Towers.BaseMinionAggro then
+					aggroTable[candidate] = Constants.Towers.BaseMinionAggro
+				end
+			end
+		end
+	end
+
+	if HeroService then
+		for _, heroInfo in HeroService.GetLivingHeroesInRange(
+			Constants,
+			Constants.Bases.AttackRange,
+			basePart.Position,
+			Constants.Teams.Red
+		) do
+			local currentAggro = aggroTable[heroInfo.rootPart]
+			if currentAggro == nil then
+				aggroTable[heroInfo.rootPart] = Constants.Towers.BaseHeroAggro
+			end
+		end
+	end
+
+	if EnemyHeroService then
+		local enemyHero = EnemyHeroService.GetClosestEnemyHero(
+			Constants,
+			basePart.Position,
+			Constants.Bases.AttackRange,
+			Constants.Teams.Blue
+		)
+		if enemyHero then
+			local currentAggro = aggroTable[enemyHero]
+			if currentAggro == nil then
+				aggroTable[enemyHero] = Constants.Towers.BaseHeroAggro
 			end
 		end
 	end
@@ -258,7 +364,7 @@ local function getHighestAggroTarget(basePart)
 
 	for target, aggroValue in aggroTable do
 		if target and target.Parent then
-			local distance = getPlanarDistance(target.Position, basePart.Position)
+			local distance = getStructureEdgeDistance(basePart, target)
 			if aggroValue > bestAggro or (aggroValue == bestAggro and distance < bestDistance) then
 				bestAggro = aggroValue
 				bestDistance = distance
@@ -294,6 +400,11 @@ local function tryAttackTarget(Constants, basePart, target, MinionService, HeroS
 	if not target then
 		return
 	end
+	if not isEnemyTargetForBase(Constants, HeroService, basePart, target) then
+		local aggroTable = getAggroTable(basePart)
+		aggroTable[target] = nil
+		return
+	end
 
 	local now = os.clock()
 	local lastAttackTime = lastAttackTimeByBase[basePart] or 0
@@ -306,6 +417,9 @@ local function tryAttackTarget(Constants, basePart, target, MinionService, HeroS
 	playBaseBeam(Constants, basePart, target)
 
 	if target:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
+		if EnemyHeroService.NotifyDamagedByTower then
+			EnemyHeroService.NotifyDamagedByTower(target)
+		end
 		EnemyHeroService.ApplyDamage(Constants, target, Constants.Bases.AttackDamage)
 	elseif target.Name == "HumanoidRootPart" and HeroService then
 		local humanoid = target.Parent and target.Parent:FindFirstChildOfClass("Humanoid")
@@ -348,15 +462,15 @@ function BaseService.Start(Constants, MinionService, HeroService, EnemyHeroServi
 			end
 
 			if redBase.Parent and (redBase:GetAttribute("Health") or 0) > 0 then
-				clearInvalidAggroEntries(Constants, redBase)
-				seedRedBaseAggro(Constants, redBase, minionFolder, EnemyHeroService)
+				clearInvalidAggroEntries(Constants, HeroService, redBase)
+				seedRedBaseAggro(Constants, redBase, minionFolder, HeroService, EnemyHeroService)
 				local target = getHighestAggroTarget(redBase)
 				tryAttackTarget(Constants, redBase, target, MinionService, HeroService, EnemyHeroService)
 			end
 
 			if blueBase.Parent and (blueBase:GetAttribute("Health") or 0) > 0 then
-				clearInvalidAggroEntries(Constants, blueBase)
-				seedBlueBaseAggro(Constants, blueBase, minionFolder, HeroService)
+				clearInvalidAggroEntries(Constants, HeroService, blueBase)
+				seedBlueBaseAggro(Constants, blueBase, minionFolder, HeroService, EnemyHeroService)
 				local target = getHighestAggroTarget(blueBase)
 				tryAttackTarget(Constants, blueBase, target, MinionService, HeroService, EnemyHeroService)
 			end
@@ -376,7 +490,7 @@ function BaseService.NotifyHeroAttackedBase(Constants, basePart, heroRootPart)
 		return
 	end
 
-	local distance = getPlanarDistance(heroRootPart.Position, basePart.Position)
+	local distance = getStructureEdgeDistance(basePart, heroRootPart)
 	if distance > Constants.Bases.AttackRange then
 		return
 	end
@@ -391,37 +505,38 @@ function BaseService.NotifyHeroAttackedEnemyHero(Constants, heroRootPart)
 		return
 	end
 
-	local blueBase = BaseService.GetEnemyBase(Constants, "Red")
-	if not blueBase then
+	local heroTeamName = HeroService and HeroService.GetTeamFromRootPart(Constants, heroRootPart) or nil
+	local enemyBase = BaseService.GetEnemyBase(Constants, heroTeamName)
+	if not enemyBase then
 		return
 	end
 
-	local distance = getPlanarDistance(heroRootPart.Position, blueBase.Position)
+	local distance = getStructureEdgeDistance(enemyBase, heroRootPart)
 	if distance > Constants.Bases.AttackRange then
 		return
 	end
 
-	local aggroTable = getAggroTable(blueBase)
+	local aggroTable = getAggroTable(enemyBase)
 	local currentAggro = aggroTable[heroRootPart] or Constants.Towers.BaseHeroAggro
 	aggroTable[heroRootPart] = currentAggro + Constants.Towers.HeroAttackHeroUnderTowerAggro
 end
 
-function BaseService.NotifyEnemyHeroAttackedHero(Constants, enemyHeroPart)
+function BaseService.NotifyEnemyHeroAttackedHero(Constants, enemyHeroPart, enemyHeroTeamName)
 	if not enemyHeroPart or not enemyHeroPart.Parent then
 		return
 	end
 
-	local redBase = BaseService.GetEnemyBase(Constants, "Blue")
-	if not redBase then
+	local enemyBase = BaseService.GetEnemyBase(Constants, enemyHeroTeamName)
+	if not enemyBase then
 		return
 	end
 
-	local distance = getPlanarDistance(enemyHeroPart.Position, redBase.Position)
+	local distance = getStructureEdgeDistance(enemyBase, enemyHeroPart)
 	if distance > Constants.Bases.AttackRange then
 		return
 	end
 
-	local aggroTable = getAggroTable(redBase)
+	local aggroTable = getAggroTable(enemyBase)
 	local currentAggro = aggroTable[enemyHeroPart] or Constants.Towers.BaseHeroAggro
 	aggroTable[enemyHeroPart] = currentAggro + Constants.Towers.HeroAttackHeroUnderTowerAggro
 end

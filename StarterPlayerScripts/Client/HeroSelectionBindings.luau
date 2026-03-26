@@ -1,0 +1,207 @@
+local HeroSelectionBindings = {}
+
+function HeroSelectionBindings.BuildHeroSelectButtons(config)
+	local constants = config.constants
+	local parent = config.parent
+
+	local heroSelectButtons = {}
+	for index, archetypeName in constants.HeroArchetypeOrder do
+		local button = Instance.new("TextButton")
+		button.Name = archetypeName .. "SelectButton"
+		button.Size = UDim2.fromOffset(180, 30)
+		button.Position = UDim2.fromOffset(20 + ((index - 1) * 210), 186)
+		button.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+		button.BorderSizePixel = 0
+		button.TextColor3 = Color3.fromRGB(255, 255, 255)
+		button.TextScaled = true
+		button.Font = Enum.Font.GothamBold
+		button.Text = constants.HeroArchetypes[archetypeName].DisplayName or archetypeName
+		button.Parent = parent
+		heroSelectButtons[archetypeName] = button
+	end
+
+	return heroSelectButtons
+end
+
+function HeroSelectionBindings.CreateHelpers(config)
+	local constants = config.constants
+	local playersService = config.playersService
+	local workspaceService = config.workspaceService
+	local localPlayer = config.localPlayer
+	local isRoomModeEnabled = config.isRoomModeEnabled
+	local isMatchEnded = config.isMatchEnded
+
+	local helpers = {}
+
+	function helpers.getCurrentHeroArchetypeName()
+		local archetypeName = localPlayer:GetAttribute("HeroArchetype")
+		if archetypeName and constants.HeroArchetypes[archetypeName] then
+			return archetypeName
+		end
+		return constants.Heroes.DefaultArchetype
+	end
+
+	function helpers.getCurrentAbilityRules(abilityKey)
+		local heroConfig = constants.HeroArchetypes[helpers.getCurrentHeroArchetypeName()]
+		return heroConfig.Abilities and heroConfig.Abilities[abilityKey] or nil
+	end
+
+	function helpers.isAbilityUnlockedLocally(abilityKey)
+		if abilityKey ~= constants.AbilityKeys.R then
+			return true
+		end
+		return (localPlayer:GetAttribute("HeroLevel") or 1) >= 5
+	end
+
+	function helpers.getAbilityCooldownRemaining(abilityKey)
+		local cooldownEnd = localPlayer:GetAttribute("CooldownEnd_" .. abilityKey) or 0
+		return math.max(cooldownEnd - workspaceService:GetServerTimeNow(), 0)
+	end
+
+	function helpers.isAbilityReadyLocally(abilityKey)
+		return helpers.getAbilityCooldownRemaining(abilityKey) <= 0
+	end
+
+	function helpers.isPreMatchSelectionOpen()
+		if isRoomModeEnabled() then
+			return false
+		end
+		return not isMatchEnded()
+			and (localPlayer:GetAttribute("HeroSelectionEndsAt") or 0) > workspaceService:GetServerTimeNow()
+	end
+
+	function helpers.canSelectHero()
+		return helpers.isPreMatchSelectionOpen()
+			and localPlayer:GetAttribute("HeroSelectionLocked") ~= true
+	end
+
+	function helpers.canSelectTeam()
+		return helpers.isPreMatchSelectionOpen()
+			and localPlayer:GetAttribute("TeamSelectionLocked") ~= true
+	end
+
+	function helpers.buildTeamListText(teamName)
+		local names = {}
+		for _, player in playersService:GetPlayers() do
+			local selectedTeam = player:GetAttribute("SelectedTeam")
+			local archetypeName = player:GetAttribute("HeroArchetype")
+			local rosterLabel = player.Name
+			if archetypeName and constants.HeroArchetypes[archetypeName] then
+				local heroConfig = constants.HeroArchetypes[archetypeName]
+				local displayHeroName = heroConfig and (heroConfig.DisplayName or archetypeName) or archetypeName
+				rosterLabel = string.format("%s - %s", player.Name, displayHeroName)
+			end
+			if selectedTeam == teamName then
+				table.insert(names, rosterLabel)
+			end
+		end
+
+		table.sort(names)
+		local actualCount = #names
+		local slotCount = constants.Teams.TeamSize or 1
+		while #names < slotCount do
+			table.insert(names, "Empty")
+		end
+		return names, actualCount
+	end
+
+	function helpers.getPlayerLiveTeam(player)
+		return player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")
+	end
+
+	function helpers.buildResultPanelTeamBlock(teamName)
+		local roster = {}
+		for _, player in playersService:GetPlayers() do
+			if helpers.getPlayerLiveTeam(player) == teamName then
+				table.insert(roster, {
+					name = player.Name,
+					kills = player:GetAttribute("HeroKills") or 0,
+					deaths = player:GetAttribute("HeroDeaths") or 0,
+					assists = player:GetAttribute("HeroAssists") or 0,
+				})
+			end
+		end
+
+		local aiTeam = workspaceService:GetAttribute("AiHeroTeamSide")
+		if aiTeam == teamName then
+			local aiArchetype = workspaceService:GetAttribute("AiHeroArchetype") or "EnemyHero"
+			local aiDisplayName = constants.HeroArchetypes[aiArchetype]
+				and constants.HeroArchetypes[aiArchetype].DisplayName
+				or tostring(aiArchetype)
+			table.insert(roster, {
+				name = "AI - " .. aiDisplayName,
+				kills = workspaceService:GetAttribute("AiHeroKills") or 0,
+				deaths = workspaceService:GetAttribute("AiHeroDeaths") or 0,
+				assists = workspaceService:GetAttribute("AiHeroAssists") or 0,
+			})
+		end
+
+		table.sort(roster, function(a, b)
+			return a.name < b.name
+		end)
+
+		if #roster == 0 then
+			return teamName .. " Team\n  No players"
+		end
+
+		local lines = { teamName .. " Team", "  Player               K / D / A" }
+		for _, entry in roster do
+			table.insert(
+				lines,
+				string.format("  %-18s %2d / %2d / %2d", entry.name, entry.kills, entry.deaths, entry.assists)
+			)
+		end
+
+		return table.concat(lines, "\n")
+	end
+
+	function helpers.buildMatchEndText(winner)
+		local localTeam = helpers.getPlayerLiveTeam(localPlayer)
+		local didWin = winner ~= nil and localTeam ~= nil and winner == localTeam
+		local title = didWin and "Victory" or "Defeat"
+		local redBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Red)
+		local blueBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Blue)
+		return string.format("%s\nWinner: %s\n\n%s\n\n%s", title, tostring(winner), redBlock, blueBlock), didWin
+	end
+
+	return helpers
+end
+
+function HeroSelectionBindings.Bind(config)
+	local teamRedButton = config.teamRedButton
+	local teamBlueButton = config.teamBlueButton
+	local canSelectTeam = config.canSelectTeam
+	local requestSetTeam = config.requestSetTeam
+	local constants = config.constants
+	local heroSelectButtons = config.heroSelectButtons
+	local canSelectHero = config.canSelectHero
+	local requestSetHeroArchetype = config.requestSetHeroArchetype
+
+	teamRedButton.MouseButton1Click:Connect(function()
+		if not canSelectTeam() then
+			return
+		end
+
+		requestSetTeam:FireServer(constants.Teams.Red)
+	end)
+
+	teamBlueButton.MouseButton1Click:Connect(function()
+		if not canSelectTeam() then
+			return
+		end
+
+		requestSetTeam:FireServer(constants.Teams.Blue)
+	end)
+
+	for archetypeName, button in heroSelectButtons do
+		button.MouseButton1Click:Connect(function()
+			if not canSelectHero() then
+				return
+			end
+
+			requestSetHeroArchetype:FireServer(archetypeName)
+		end)
+	end
+end
+
+return HeroSelectionBindings

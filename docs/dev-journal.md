@@ -1,5 +1,332 @@
 # Mobalox Dev Journal
 
+## Topic Index
+
+### Team And Identity
+
+- `MatchService / Unit Identity Slice`
+  - Centralized unit identity, AI slot identity, and team ownership as the source of truth.
+- `Neutral Spawn And Team-Aware Aggro Hotfix`
+  - Spawn routing and team-aware combat filtering after side selection.
+- `Team Debugging Lesson`
+  - Practical method for tracing team write points, read points, and requester-team bugs.
+- `High-Impact Bugfix: Red Tower Requester Team Was Reversed`
+  - Example of how one reversed team parameter can corrupt all downstream enemy/friendly checks.
+
+### Match Flow And Selection UI
+
+- `Pre-Match Team Selection Slice`
+  - Pre-match room layer, team assignment, roster display, and lock timing.
+- `MatchService / Unit Identity Slice`
+  - Team lock and role identity foundation for later PvP and AI behavior.
+
+### PvP And Multi-Side Combat
+
+- `Neutral Spawn And Team-Aware Aggro Hotfix`
+  - First pass of making real two-side player combat viable.
+- `Combat / Base Targeting Hotfix`
+  - Target-type validation and correct damage routing in mixed combat situations.
+- `Minion Aggro System Establishment`
+  - Important for hero-vs-wave behavior once both teams are real players.
+
+### AI
+
+- `AI Siege Edge-Distance Lesson`
+  - Tower/base edge distance should use structure edge, not structure center.
+- `EnemyHero Lane-Risk And Siege Optimization`
+  - Covers enemy hero retreat, tower respect, siege entry, and wave-follow behavior.
+- `EnemyHero Minion Skill Hotfix`
+  - AI minion-skill failures caused by missing injected `MinionService`.
+- `Team Debugging Lesson`
+  - Multi-layer debugging method for AI team identity, behavior reads, and tower aggro requests.
+- `High-Impact Bugfix: Red Tower Requester Team Was Reversed`
+  - Small requester-team mismatch can poison the whole enemy/friendly logic chain.
+- `2026-03-26 Room Multi-AI Inheritance Patch`
+  - Multi-AI behavior inheritance from original lane/tower-risk logic, with per-unit state isolation and multi-target lock fixes.
+
+### Combat
+
+- `Minion Aggro System Establishment`
+  - Formal minion aggro model with lock duration, recency, and hero priority.
+- `Neutral Spawn And Team-Aware Aggro Hotfix`
+  - Team-aware combat filtering for towers, bases, minions, and AI after side selection.
+- `MatchService / Unit Identity Slice`
+  - Centralized unit identity and team ownership as the source of truth.
+- `Combat / Base Targeting Hotfix`
+  - Explicit target-type validation in combat and base damage logic.
+
+### UI And UX
+
+- `Pre-Match Team Selection Slice`
+  - Hero/team selection flow and roster presentation.
+- `Mobile UI And Lock Retention Lesson`
+  - Mobile control-zone filtering and lock preservation.
+- `Mobile Touch Hit-Area Lesson`
+  - Touch hit-area tolerance and selection feel.
+
+### Mobile
+
+- `Mobile Touch Targeting Lesson`
+  - Touch targeting reliability depends on fallback screen-space search.
+- `Mobile UI And Lock Retention Lesson`
+  - Separate world touch from control-zone touch; do not clear valid lock on failed touch.
+- `Mobile Touch Hit-Area Lesson`
+  - Finger input needs larger hit tolerance than mouse input.
+
+### Client Architecture
+
+- `Luau Forward-Declaration Lesson`
+  - Forward-declare helper symbols before earlier code paths call them.
+- `ClientMain Modularization Campaign (Room + Combat Input Era)`
+  - Root cause, phased split process, regressions encountered, stabilization strategy, and final architecture baseline.
+- `ClientMain Optional-Instance TypeWarning Cleanup`
+  - Unified module loading to remove repeated `Instance? could be nil` warnings without changing gameplay behavior.
+
+### Usage
+
+- `How To Use This File`
+  - Slice template and logging convention for future entries.
+
+## Luau Forward-Declaration Lesson
+
+- Symptom:
+  - Shared client logic such as target cycling, auto basic attack, or lockable target filtering suddenly throws `attempt to call a nil value`.
+
+- Root cause:
+  - In Luau, helpers declared later as `local function ...` are not safe to call from earlier code unless the symbol is forward-declared first.
+  - This happened after adding team-aware helpers below `isLockableTarget(...)`, while the earlier code already called them.
+
+- Fix:
+  - Add forward declarations first:
+    - `local getLocalTeamName`
+    - `local getEnemyMinionName`
+    - `local getEnemyTowerNames`
+    - `local getEnemyBaseName`
+    - `local isEnemyVisionHero`
+  - Then define them later with `function helperName(...)`.
+
+- Rule going forward:
+  - If a helper may be called by earlier code, do not rely on a later `local function` definition.
+  - Either move the helper above its first use, or forward-declare it explicitly.
+  - Treat this as a standard Luau safety rule, not a one-off patch.
+
+## ClientMain Modularization Campaign (Room + Combat Input Era)
+
+Date:
+
+- 2026-03-24 to 2026-03-25
+
+Background / Origin:
+
+- `StarterPlayerScripts/Client/ClientMain.local.luau` grew to 3000+ lines.
+- Room system, touch input, target lock, ability casting, HUD refresh, and match loop were all coupled in one file.
+- Symptoms started to appear repeatedly:
+  - Luau compile failure: `Out of local registers ... exceeded limit 200`
+  - init-order nil crashes after edits
+  - frequent regressions during UI/layout changes
+  - debugging cost kept rising because one file owned too many responsibilities.
+
+Goal:
+
+- Keep behavior unchanged for players.
+- Split by responsibility into existing client modules (no new architectural sprawl).
+- Reduce compile-pressure and local-register pressure in `ClientMain`.
+- Establish a stable pattern so future feature work does not push `ClientMain` back to monolith state.
+
+Execution Strategy (Phased):
+
+- Phase A: extract high-frequency binding logic first.
+  - input bindings
+  - room panel interaction handlers
+  - hero selection bindings
+  - match loop / attribute watch bindings
+- Phase B: extract helper clusters next.
+  - targeting helpers
+  - ground-targeting helpers
+  - FX helpers
+  - HUD helpers
+  - vision helpers
+- Phase C: extract UI construction fragments that were safe to isolate.
+  - hero select button construction
+  - skill button construction
+  - FX event binding
+- Phase D: stabilize initialization order and remove type-noise.
+  - fix forward-declare hazards
+  - remove global function leakage
+  - patch nil-safe guards for startup order.
+
+What Was Moved Out Of ClientMain:
+
+- `UserInputBindings.luau`
+  - movement helpers
+  - UI state helpers
+  - target acquisition / lock synchronization helpers
+  - HUD button binding
+  - keyboard/mouse/touch input routing
+- `SkillInputBindings.luau`
+  - ground-targeting state machine
+  - skill button binding
+  - combat FX helpers
+  - FX remote event binding
+  - skill button creation helper
+- `HeroSelectionBindings.luau`
+  - hero/team selection binding
+  - hero select button creation helper
+  - hero ability/cooldown/local gating helpers
+- `RoomPanelBindings.luau`
+  - room panel controller/state refresh
+  - mode/room list rendering and selection behavior
+  - close/open/manual-hide behavior
+- `MatchAndLoopBindings.luau`
+  - HUD periodic refresh loop
+  - match end handling
+  - room polling loop
+  - attribute watch wiring
+
+Major Issues Encountered During Split:
+
+- Register limit regressions reappeared intermittently while split was in progress.
+  - Cause: temporary partial states where old and new logic coexisted.
+  - Resolution: each extracted block was fully cut over in the same iteration (no dual ownership).
+- `Infinite yield` during module wait.
+  - Cause: sync naming mismatch and module availability timing.
+  - Resolution: enforced stable module names and strict `WaitForChild` path discipline.
+- `attempt to index nil` during startup (UI references).
+  - Cause: helpers captured UI refs before UI instances were created.
+  - Resolution: reorder creation and add nil guards in binding helpers.
+- Mage `R` input regressions after split.
+  - Cause: ground-target initialization/position acquisition could fail on first trigger path.
+  - Resolution: added fallback ground position path and confirm-time reacquire.
+- Mage `R` stun behavior mismatch (minion not stunned, hero stunned).
+  - Cause: server-side `GroundTargetDelayedAoeStun` branch missed minion stun call.
+  - Resolution: restored `MinionService.ApplyStun` in AoE delayed branch.
+- Room lifecycle corner cases (`owner_has_room`, stale mapping).
+  - Cause: player-room mapping not fully cleaned on certain leave/create timing.
+  - Resolution: stale-owner cleanup + destroy scheduling hardening + state refresh consistency.
+
+Stabilization Decisions That Worked:
+
+- Never trust “it compiles once”; require repeated create/leave/close/open loops.
+- For each split step:
+  - move code
+  - immediately rebind call sites
+  - run smoke test
+  - only then continue
+- Prefer small compatible wrappers over deep rewrites during migration.
+- Keep runtime traces for room/targeting until regression rate drops.
+
+Final Result:
+
+- `ClientMain.local.luau` reduced from 3000+ to about 1400 lines.
+- Main file now acts primarily as composition/orchestration layer.
+- Behavioral areas are isolated by module responsibility.
+- No remaining global function declarations in `ClientMain`.
+- Mobile and desktop smoke paths were revalidated after stabilization passes.
+
+Reflection / Lessons Learned:
+
+- Splitting a live gameplay script is not only a “code movement” task; it is a state-machine migration task.
+- Most high-cost bugs were sequencing bugs, not algorithm bugs.
+- “Forward-declare + later assign” can silence one problem but create type noise; prefer deterministic construction order.
+- Avoid mixed ownership during migration: one behavior must have one owner at any given commit.
+- For Roblox + sync workflow, prioritize behavior evidence and logs first; do not over-index on sync suspicion.
+- Keep a permanent migration rule:
+  - new client feature goes to a focused module first
+  - `ClientMain` only wires dependencies and lifecycle.
+
+Next Guardrails:
+
+- Keep `ClientMain` below 1500 lines.
+- New logic must enter through module API (`Create*`, `Bind*`, `Build*`) not inline blocks.
+- Add a lightweight pre-merge checklist:
+  - startup nil-safety
+  - room create/leave loop
+  - `Q/E/R` cast + cooldown + targeting
+  - mobile touch cast path.
+
+## ClientMain Optional-Instance TypeWarning Cleanup
+
+Date:
+
+- 2026-03-25
+
+Symptom:
+
+- `ClientMain.local.luau` showed many Luau static warnings:
+  - `TypeError: Value of type 'Instance?' could be nil`
+- Typical trigger pattern:
+  - `require(script.Parent:WaitForChild("SomeModule"))`
+
+Root cause:
+
+- Luau type checker treats `script.Parent` as `Instance?` (nullable) in this context.
+- Even when runtime behavior is correct, repeated chained calls from a nullable root produce noisy warnings.
+- One-line local fixes were insufficient because the same pattern existed in many places.
+
+Fix strategy:
+
+- Introduced a centralized, type-safe module loader in `ClientMain`:
+  - cache `clientFolder = script.Parent`
+  - assert non-nil parent
+  - load module via `WaitForChild`
+  - assert `ModuleScript`
+  - require and return typed module reference
+- Replaced all repeated inline requires with cached module references:
+  - `UserInputBindings`
+  - `SkillInputBindings`
+  - `HeroSelectionBindings`
+  - `RoomPanelBindings`
+  - `MatchAndLoopBindings`
+  - `BattleRoomEventBindings`
+
+What changed (behavior impact):
+
+- No gameplay logic changed.
+- No remote flow changed.
+- No UI interaction rules changed.
+- This is a static-type hygiene and maintainability cleanup only.
+
+Outcome:
+
+- Removed the root repeated warning source in `ClientMain`.
+- Future module calls now share one consistent, typed loading path.
+- Reduced diagnostic noise so real warnings are easier to spot.
+
+Lessons learned:
+
+- For Roblox Luau, warning cleanup must be pattern-level, not line-level, when root nullability is shared.
+- A local helper with assertions is better than dozens of ad-hoc requires.
+- Keep type-hygiene fixes separate from feature changes to reduce regression risk and debugging ambiguity.
+
+Rule going forward:
+
+- In `ClientMain`, do not add new `require(script.Parent:WaitForChild(...))` inline calls.
+- Always load client modules through the centralized type-safe loader.
+
+## AI Siege Edge-Distance Lesson
+
+- Symptom:
+  - AI enters tower siege but gets stuck near the tower edge.
+  - In game it looks like the hero is rubbing against the tower attack boundary, moving back and forth, and missing several free tower hits.
+
+- Root cause:
+  - Structure attack checks were using distance to the tower/base center, not distance to the structure edge.
+  - For large structures, the center-point distance can still look slightly out of range even when the hero visually appears close enough to attack.
+  - This creates the classic "tower edge oscillation" bug.
+
+- Fix:
+  - Compute edge-aware planar distance for structures:
+    - center distance
+    - minus half structure footprint
+    - minus half hero footprint
+  - Use that same edge distance consistently for:
+    - siege skill checks
+    - siege basic attacks
+    - move-closer decisions
+
+- Rule going forward:
+  - When AI is stuck near one place, especially near a tower/base edge, and keeps nudging forward without stable attacks, check structure edge-distance logic before changing higher-level behavior rules.
+
 ## How To Use This File
 
 After each completed slice, append one new section using the template below.
@@ -1752,61 +2079,941 @@ Lessons learned:
 
 - 经验：
   - 当 AI “对一类目标能打、对另一类目标完全不生效”时，先查是不是目标服务引用没接上。
+
+## Pre-Match Team Selection Slice
+
+- Added the first multiplayer-prep slice as a server-authoritative pre-match room layer.
+- The existing 10-second hero-selection timer is now reused as the shared pre-match window for all players.
+- During this window:
+  - players can choose `Red` or `Blue`
+  - players can also leave team choice empty
+  - the UI only shows real players and empty slots
+  - AI is intentionally not shown yet
+- Team choice is synchronized through `RequestSetTeam`, and every client renders the roster from replicated player attributes.
+- At timeout:
+  - any unassigned players are auto-balanced to the side with fewer players
+  - current tie-break behavior defaults to `Red` when both sides are equal
+  - team selection and hero selection are both locked
+- Player spawn routing now reads `TeamSide`:
+  - `Red` -> `RedSpawn`
+  - `Blue` -> `BlueSpawn`
+- This slice is intentionally only the foundation:
+  - no AI slot fill yet
+  - no mode-selection UI yet
+  - no full red/blue combat-rule refactor yet
   - 不要只盯行为状态机和技能冷却，服务依赖未注入也会表现成“AI 决策错了”。
 
-## Appendix - Clean Restatement Of Recent Notes
+## Neutral Spawn And Team-Aware Aggro Hotfix
 
-### Wave Spawn Formation Note (Clean Copy)
+- 选边阶段角色出生点改为 `Workspace.Spawns.NeutralSpawn`。
+- 玩家点 `Join Red / Join Blue` 时，只记录 `SelectedTeam / TeamSide`，不再立刻传送到红蓝出生点。
+- 10 秒选边结束、阵营锁定后，才统一传送到：
+  - `Red -> RedSpawn`
+  - `Blue -> BlueSpawn`
+- 小兵、塔、基地、蓝方 AI 的玩家目标过滤，改成按 `TeamSide` 判断，不再默认“所有真人玩家都是红方”。
+- 这次修复的直接目的，是避免出现：
+  - 玩家选了蓝方
+  - 却仍然被蓝方小兵 / 蓝塔 / 蓝基地 / 蓝方 AI 当成敌人攻击
+- 这仍然只是双边真人对战前的兼容层：
+  - 先修敌我识别和出生点
+  - 完整双边战斗规则重构仍然是后续 slice
 
-- 现象：
-  - 想做成“先刷两个近战，延迟后再刷两个远程”，但体感上常常像四个兵同时刷出。
-  - 即使延迟逻辑生效，同一波两个兵也可能不是并排，而是前后错开。
+## MatchService / Unit Identity Slice
 
-- 根因：
-  - 这是两层问题，不能混着改。
-  - 第一层是波次调度：是否真的把近战波和远程波拆成两个独立调用。
-  - 第二层是出生点朝向：同一波两个兵的展开轴如果取错，会看起来不是并排。
+- 新增 `MatchService`，把赛前选边、阵营锁定、玩家 roster 和 AI 槽位身份集中到一层。
+- 现在每个真人玩家都会有稳定身份字段：
+  - `UnitId`
+  - `ControllerType = Player`
+  - `UnitTeam`
+  - `UnitHeroArchetype`
+- AI 也改成固定槽位：
+  - `UnitId = AI_1`
+  - `ControllerType = AI`
+  - `Team`
+  - `HeroArchetype`
+- 关键原则改成：
+  - 阵营和 AI 身份在赛前锁定后统一确定
+  - 后续出生点、重生、AI 阵营读取、敌我判断都优先走 `MatchService`
+- 这一步的目的不是一次性重写全部战斗系统，而是先建立统一身份源，避免继续在各服务里散落 `SelectedTeam / TeamSide / 默认红蓝` 的 patch 判断。
 
-- 收口方式：
-  - 刷兵改成两段式：先刷两个近战，`1s` 后再刷两个远程。
-  - 同波次两个兵的并排展开轴改成按 `spawnPart.CFrame.LookVector` 处理。
-
-- 经验：
-  - 兵线排布问题不要同时改“队形算法、刷兵顺序、朝向轴、延迟时间”。
-  - 先确认延迟是否真的生效，再单独修展开轴。
-  - 如果红方对、蓝方不对，优先怀疑是 `Spawn` 朝向和偏移轴不匹配，而不是刷兵数量或兵种逻辑错误。
-
-### Combat / Base Targeting Hotfix (Clean Copy)
-
-- `BaseService`
-  - 风险：
-    - 基地攻击在排除敌方英雄和玩家英雄后，原先会把剩余对象默认当成小兵处理。
-  - 修法：
-    - 现在只有当 `target.Name` 明确是小兵名时，才调用 `MinionService.ApplyDamage(...)`。
-
-- `CombatService`
-  - 风险：
-    - `isLockedTargetOnAbilityPath()` 原先硬编码用 `Q` 的 `AbilityVisuals` 参数计算路径长度。
-  - 修法：
-    - 现在改成按传入的 `abilityKey` 读取 `AbilityVisuals[abilityKey]`。
-    - 如果该技能没有 `StepDistance / StepCount` 配置，就直接返回 `false`。
-
-### EnemyHero Minion Skill Hotfix (Clean Copy)
+## Team Debugging Lesson
 
 - 现象：
-  - 敌方 AI 英雄能对玩家放技能，但不会对红方小兵放技能。
+  - AI 出生点已经按阵营修对了，但行为和防御塔仇恨仍然像在按另一边阵营跑。
 
-- 真正根因：
-  - `EnemyHeroService` 里对小兵普攻/技能的逻辑一直直接使用 `MinionService`。
-  - 但模块内部没有真正持有 `MinionService` 引用。
-  - 结果就是：
-    - 普攻对兵分支不稳定
-    - `tryUseAbilityAgainstMinion()` 会因为没有 `MinionService` 直接返回 `false`
+- 这次有效的做法：
+  - 不再继续凭现象猜测。
+  - 直接在关键链路上加服务端日志：
+    - AI 出生/重生时最终写入的 `TeamSide`
+    - AI 推线时读到的 team、敌方兵、跟随兵
+    - 塔在查询 AI 是否应进仇恨表时的 requester team / AI team
 
-- 修法：
-  - 不在 `EnemyHeroService` 顶层直接 `require(MinionService)`，避免循环依赖。
-  - 改成通过 `BindDependencies()` 注入 `MinionService`。
-  - 同时保留运行时懒加载兜底。
+- 结果：
+  - 日志准备过程中顺手暴露出一条真实 bug：
+    - 红塔查询 AI 时，把 `requestingTeamName` 错传成了 `Blue`
+    - 会直接污染“红塔是否把蓝方 AI 当敌人”这条判断
 
 - 经验：
-  - 当 AI “对一类目标能打、对另一类目标完全不生效”时，先查是不是目标服务引用没接上。
+  - 敌我判断问题一旦跨了“出生、行为、仇恨”多条链，不要继续只看单点现象。
+  - 先把：
+    - 身份写入点
+    - 行为读取点
+    - 攻击/仇恨读取点
+    三层日志打齐。
+  - 很多时候真正的 bug 不在你怀疑的主链路，而是在旁边一个参数传反、阵营 requester 传错这种小错误上。
+
+## High-Impact Bugfix: Red Tower Requester Team Was Reversed
+
+- 真实问题：
+  - 红塔在查询 `EnemyHeroService.GetClosestEnemyHero(...)` 时，
+  - `requestingTeamName` 错传成了 `Blue`，
+  - 而不是 `Red`。
+
+- 为什么影响很大：
+  - 这不是一个局部显示问题，而是直接污染了“红塔把谁当敌人”的根判断。
+  - 会导致：
+    - 红塔对 AI 的敌我识别异常
+    - 后续仇恨、攻击、行为观察都被带偏
+    - 排查时很容易误以为是 AI 阵营、出生点、推线逻辑错了
+
+- 修复：
+  - 把红塔请求 AI 目标时的 requester team 改回 `Red`。
+
+- 经验：
+  - 阵营系统里，一个 requester team / target team 的参数传反，影响会非常大。
+  - 这种 bug 的危害不亚于主逻辑写错，因为它会把整条敌我判断链都“悄悄带歪”。
+
+## 2026-03-21 Work Summary
+
+- Scope:
+  - This work block focused on four large areas:
+    - team-aware combat correctness
+    - enemy hero AI behavior stabilization
+    - minion aggro system establishment
+    - mobile control and targeting usability
+
+- Team-aware combat correctness:
+  - Hardened combat rules so same-team targets should not be damaged by towers, bases, minions, or hero combat paths.
+  - Extended enemy-target validation across real-player heroes, AI heroes, minions, towers, and bases.
+  - Brought red/blue team identity into more combat entry points instead of relying on older one-sided assumptions.
+
+- Enemy hero AI optimization:
+  - Added stronger tower-respect and retreat behavior.
+  - Reduced unnecessary tower dives for minions.
+  - Split lane behavior more clearly into push, retreat, and siege-style decisions.
+  - Improved siege commitment when allied minions are tanking objectives.
+  - Fixed several tower-edge oscillation and post-recall lane-rejoin problems.
+
+- Minion aggro system establishment:
+  - Replaced shallow nearest-target behavior with a more stateful aggro model.
+  - Added target lock persistence, recent-attacker memory, and hero-priority logic.
+  - Reduced over-frequent target rescans and made target switching more intentional.
+  - Improved hero-vs-wave reactions so minions can respond more coherently when heroes enter lane combat.
+
+- Match flow / team selection / PvP readiness:
+  - Reused the selection window as a proper pre-match team-selection stage.
+  - Team choice, roster display, lock timing, and spawn routing were aligned more cleanly with multiplayer needs.
+  - Match identity moved closer to a single source of truth through MatchService-oriented logic.
+
+- Mobile input and targeting UX:
+  - Separated world-touch selection from control-zone touches.
+  - Fixed cases where mobile UI interaction could accidentally clear or overwrite current lock state.
+  - Added screen-space tolerance to mobile target selection so taps near a unit can still resolve to the intended target.
+  - Improved touch selection reliability for enemy minions and heroes.
+
+- Targeting design clarification:
+  - `T` is for important-target lock rotation.
+  - `A` is for nearby practical attack behavior and should not necessarily overwrite the conceptual lock model the same way.
+  - Mobile touch selection should not destroy an existing valid lock just because no new target was found.
+
+- Documentation status:
+  - The major themes from this work block are now represented in the journal under:
+    - team and identity
+    - PvP and combat
+    - AI
+    - mobile
+    - UI/UX
+  - A topic index was added so later lookup is faster.
+
+
+## Mobile Touch Targeting Lesson
+
+- Symptom:
+  - Mobile touch selection for towers, minions, and heroes feels unreliable even when desktop mouse targeting works.
+
+- Root cause:
+  - Direct 3D raycast hitboxes are too unforgiving for finger input.
+  - On mobile, the tap often lands near the unit rather than exactly on the target's raycastable part.
+
+- Effective fix:
+  - Keep the original direct raycast first.
+  - If the raycast misses, run a screen-space fallback search around the tap point.
+  - Use a tolerance radius of about `80` pixels.
+  - Search nearby enemy minions and enemy heroes, including real-player heroes and AI heroes.
+
+- Rule going forward:
+  - When mobile targeting feels broken but desktop targeting is fine, check touch hit-area tolerance before changing lock logic or server validation.
+
+## Mobile UI And Lock Retention Lesson
+
+- Symptom:
+  - On mobile, `T` target lock worked for a moment and then disappeared after touching movement controls or skill buttons.
+  - Another version fixed `T`, but then world touch selection stopped working almost entirely.
+
+- Root cause:
+  - The first issue came from treating any touch as a world-selection input, so UI touches could overwrite or clear the current lock.
+  - The second issue came from over-correcting with a blanket "any GUI hit blocks world touch" rule, which also blocked normal world taps.
+  - A separate UX mistake was clearing the current lock when a touch raycast failed to find a new target.
+
+- Effective fix:
+  - Only block touch world-selection inside explicit control zones:
+    - left-side movement area
+    - right-side action/button area
+  - Do not use a blanket "any GUI under touch" filter on mobile.
+  - If a touch does not find a new valid target, keep the existing lock instead of clearing it.
+  - Let world touches select targets; let control-zone touches operate UI without affecting lock state.
+
+- Rule going forward:
+  - For mobile controls, distinguish between control-zone touches and world-selection touches explicitly.
+  - Never let failed target acquisition silently clear an otherwise valid current lock.
+
+## Mobile Touch Hit-Area Lesson
+
+- Symptom:
+  - Mobile players tap near a tower, minion, or hero, but selection still fails even though the intended target is visually obvious.
+
+- Root cause:
+  - Finger input is much less precise than mouse input.
+  - A pure raycast-only selection model makes the effective touch hit-area too small for normal mobile play.
+
+- Effective fix:
+  - Keep direct raycast as the first attempt.
+  - If direct hit fails, expand selection with a screen-space tolerance search around the tap point.
+  - A practical radius like `80px` materially improves touch selection feel.
+  - Apply that fallback to the important combat targets, especially:
+    - enemy minions
+    - enemy heroes
+    - towers when needed
+
+- Rule going forward:
+  - When mobile touch targeting feels unreliable, check hit-area tolerance before changing camera, lock, or combat logic.
+
+## EnemyHero Lane-Risk And Siege Optimization
+
+- Goal:
+  - Stop the enemy AI hero from behaving like a reckless script that mindlessly chases into towers, hard-tanks minion waves, or misses obvious safe siege windows.
+
+- Problems that were addressed:
+  - AI could overextend under enemy tower just to hit minions.
+  - AI could keep walking in and out at the tower edge instead of cleanly committing to siege.
+  - AI could retreat in odd diagonal paths and feel like it was pathing through walls.
+  - AI could leave lane after recall and drift the wrong direction instead of rejoining the wave.
+  - AI would sometimes fail to siege even when allied minions were already tanking the tower.
+
+- Structural changes:
+  - Added an explicit lane-risk evaluation layer in `EnemyHeroService`.
+  - Split behavior more cleanly into:
+    - wave fight / clear
+    - soft retreat
+    - hard retreat
+    - siege
+  - Stopped treating push logic as one flat loop with ad-hoc conditions.
+
+- Core rules introduced:
+  - No allied minion tanking tower:
+    - AI should not step in just to hit minions or structures.
+  - Tower starts targeting AI:
+    - AI should immediately retreat.
+  - Minion pressure gets too high:
+    - AI should soft-retreat instead of brute-forcing the wave.
+  - Allied minions are already tanking tower:
+    - AI may enter siege and attack tower/base.
+
+- Important implementation details:
+  - Added a siege branch instead of trying to fake siege inside generic push movement.
+  - Allowed siege attacks against structures with both:
+    - basic attacks
+    - abilities (`Q / E`) when applicable
+  - Added short support grace logic so a one-frame support fluctuation would not instantly cancel siege.
+  - Switched structure attack-range logic from center-distance to edge-aware distance.
+  - Removed the extra too-tight hold-range requirement that caused edge rubbing.
+  - Changed retreat direction to a much cleaner allied-side retreat vector instead of unstable diagonal anti-tower nudges.
+  - After recall / reset, AI now looks to rejoin allied wave flow instead of retreating further away from lane.
+
+- Key debugging lessons from this slice:
+  - If AI reaches the tower but refuses to attack, check siege-entry conditions and structure edge-distance before touching high-level strategy.
+  - If AI is oscillating at tower edge, do not immediately blame state priority; first verify whether movement and attack ranges are measured against structure center or structure edge.
+  - If AI seems to “disappear”, confirm whether it actually died or simply retreated beyond player view and resumed wave logic off-screen.
+
+- Outcome:
+  - AI now shows much more reasonable tower respect.
+  - AI can siege when wave support exists.
+  - AI retreats more cleanly when punished.
+  - Remaining future tuning, if needed, should be parameter work rather than redesign:
+    - retreat thresholds
+    - siege grace timing
+    - minion-pressure sensitivity
+
+## Minion Aggro System Establishment
+
+- Goal:
+  - Replace the old shallow nearest-target behavior with an actual aggro model so minions stop making obviously wrong decisions such as:
+    - ignoring nearby enemy heroes
+    - instantly switching targets every short tick
+    - failing to react when heroes attack into the wave
+
+- Old problem pattern:
+  - Minions re-scanned too frequently.
+  - They had almost no target stickiness.
+  - They could prefer enemy minions even when an enemy hero was right in front of them.
+  - They lacked a proper “recent attacker” response model.
+
+- System changes:
+  - Reduced target re-scan cadence from the old high-frequency loop to a slower decision interval.
+  - Introduced per-minion targeting state:
+    - current target
+    - target lock timing
+    - recent aggro memory
+  - Added score-based target selection instead of only nearest-target logic.
+
+- Aggro model principles:
+  - Enemy heroes have higher base priority than enemy minions.
+  - Recent attackers gain a strong aggro bonus.
+  - Current locked target gets persistence bonus.
+  - Targets already inside practical combat range gain extra value.
+  - A target switch now needs a real score advantage instead of happening for free.
+
+- Important behaviors introduced:
+  - If an enemy hero enters the wave and is a valid threat, minions are much more willing to attack that hero.
+  - If a hero attacks a minion or allied hero, nearby minions can elevate aggro toward that attacker.
+  - Minions keep current targets longer instead of jittering between candidates every short frame.
+  - Same-team validation is enforced before damage is applied, so accidental friendly target drift is less likely to cause nonsense combat.
+
+- Important configuration work:
+  - Added aggro tuning parameters in shared constants for:
+    - target scan interval
+    - lock duration
+    - target switch score delta
+    - aggro assist range
+    - hero / minion / objective base scores
+    - recent aggro bonuses
+    - distance weighting
+
+- Design lesson:
+  - “Hero should be higher priority than minion” is not enough by itself.
+  - A usable lane aggro system also needs:
+    - lock duration
+    - switch cost
+    - recent attacker memory
+    - explicit enemy-team validation
+
+- Outcome:
+  - This moved minion behavior from ad-hoc nearest-target checks toward an actual combat-targeting system.
+  - Future adjustments should mostly be tuning work, not structural rewrites, unless wave combat goals change significantly.
+
+## Match Result Panel Team-Aware Hotfix
+
+- Symptom:
+  - Match end UI could show the wrong local result.
+  - Example:
+    - local player is on `Blue`
+    - `Red` wins
+    - panel still shows `Victory`
+
+- Root cause:
+  - The client result panel was not computing result from:
+    - `winner`
+    - versus local player's actual team
+  - It was effectively hard-wired to a one-sided assumption like:
+    - `winner == "Red" -> Victory`
+
+- Fix:
+  - The result panel now compares:
+    - replicated `winner`
+    - local player's `TeamSide / SelectedTeam`
+  - `Victory` / `Defeat` is now local-team-relative instead of hard-coded by color.
+  - The end panel was also expanded from a single local KDA line into a proper two-side result panel:
+    - `Winner: Red/Blue`
+    - `Red Team` roster K / D / A
+    - `Blue Team` roster K / D / A
+
+- Lesson:
+  - Match-end UI must always be rendered from the player's perspective, not from a globally hard-coded team color rule.
+  - If a result panel says the wrong thing, verify the last local interpretation step before touching server winner logic.
+
+## Structure Edge-Range Consistency Hotfix
+
+- Symptom:
+  - After making hero `Q` more reliable against towers at edge range, a new mismatch appeared:
+    - hero could hit the tower
+    - but tower would not aggro or retaliate correctly
+
+- Root cause:
+  - Hero combat range and structure retaliation range were using different distance models.
+  - One side had already moved to edge-aware structure distance.
+  - The other side was still checking distance to structure center.
+
+- Fix:
+  - Unified structure interaction checks around edge-aware distance:
+    - locked-target ability cast range against tower/base
+    - locked-target basic attack range against tower/base
+    - tower aggro notification after hero attacks tower
+    - tower/base aggro cleanup and target retention
+    - base retaliation notification
+
+- Lesson:
+  - When one combat interaction becomes reliable but the return interaction breaks, suspect distance-model mismatch before suspecting aggro state.
+  - For large structures, center-distance and edge-distance cannot be mixed safely across attacker and defender rules.
+
+## Recall Movement Cancel Hotfix
+
+- Goal:
+  - Make recall behave like a true channel:
+    - taking damage cancels it
+    - moving also cancels it
+
+- Fix:
+  - Added server-side recall channel monitoring in `HeroService.StartRecall(...)`.
+  - During the recall window, the server now watches:
+    - `Humanoid.MoveDirection`
+    - actual root-part displacement from recall start position
+  - Any meaningful movement now triggers `CancelRecall(player)`.
+
+- Lesson:
+  - Recall cancel rules should live on the server as authoritative channel-state checks.
+  - Do not rely on client feel alone for channel break logic.
+
+## Hero Overhead UI Size Tuning
+
+- Symptom:
+  - Hero overhead information was visually too large:
+    - profession / name + level label
+    - health bar width
+    - overall vertical footprint
+
+- Fix:
+  - Reduced player-hero and enemy-hero health-bar width and height.
+  - Reduced top label height and switched it to a smaller fixed text size.
+  - Slightly tightened billboard offset so the whole stack feels lighter on screen.
+
+- Lesson:
+  - Overhead combat UI should be tuned as one unit:
+    - label text size
+    - bar width
+    - bar height
+    - vertical offset
+  - Shrinking only the font or only the bar usually leaves the stack visually unbalanced.
+
+## Pre-Match Combat HUD Visibility Hotfix
+
+- Symptom:
+  - During team / hero selection, combat buttons could overlap the selection panel.
+
+- Fix:
+  - During pre-match selection, combat action buttons are hidden:
+    - ability buttons
+    - `A`
+    - `T`
+    - `Recall`
+  - Top informational controls were left in their original place after testing, while the combat controls remain hidden until selection ends.
+
+- Lesson:
+  - Pre-match UI should not be solved by endlessly nudging combat HUD positions.
+  - If a control is irrelevant during selection, hiding it is cleaner than layout collision workarounds.
+
+## 2026-03-24 Review Bugfix Batch (AI State Param + AI Startup Race + Debug Default)
+
+- Scope:
+  - `ServerScriptService/game/EnemyHeroService.luau`
+  - `ServerScriptService/game/Main.legacy.luau`
+
+- Change 1: Fix `determineState` missing `heroPart` context
+  - Problem:
+    - `determineState(Constants)` internally called `getClosestThreatNearDefense(Constants, heroPart)` while `heroPart` was not passed in.
+    - This made defense-state evaluation depend on an out-of-scope symbol and could degrade AI state decisions.
+  - Implementation:
+    - Function signature changed to `determineState(Constants, heroPart)`.
+    - Call site in behavior loop updated to pass the live `heroPart`.
+  - Expected result:
+    - Defend / Retreat / Fight transitions evaluate with the actual hero instance context.
+
+- Change 2: Remove fixed 3-second AI startup polling window in `Main.legacy`
+  - Problem:
+    - Startup logic used `for _ = 1, 30 do task.wait(0.1)`, so AI start detection could be missed if enablement landed later than ~3s.
+  - Implementation:
+    - Replaced fixed retry loop with:
+      - immediate `tryStartEnemyHero()` after selection phase wait
+      - fallback watchers on `workspace` attributes:
+        - `AiActive`
+        - `AiTeam`
+      - auto disconnect once start succeeds.
+  - Expected result:
+    - AI start no longer depends on a short polling window.
+    - Late roster/attribute updates can still trigger spawn.
+
+- Change 3: Disable siege debug logging by default
+  - Problem:
+    - `ENABLE_SIEGE_DEBUG` defaulted to `true`, which is noisy and risky for production/server perf.
+  - Implementation:
+    - `ENABLE_SIEGE_DEBUG = false`.
+  - Expected result:
+    - Reduced log spam in normal runtime.
+
+- Risks checked:
+  - `determineState` call chain now has a single call site and matches new signature.
+  - AI watcher disconnect path is explicit (`stopWatchers`) after successful start.
+  - Existing `EnemyHeroService.Start` idempotency guard remains in place.
+
+- Manual verification checklist:
+  1. Start match, finish selection, confirm AI hero still spawns in normal timing.
+  2. Delay/alter team lock flow so AI enablement happens later; confirm AI still eventually spawns.
+  3. Observe behavior around home-defense states; AI should still switch into `Defend` when threats enter defend range.
+  4. Confirm no continuous `[EnemyHeroSiegeDebug]` logs under normal run.
+
+## 2026-03-24 Target Lock Consistency Patch (Mage Q Intermittent No-Cast)
+
+- Symptom:
+  - Mage had intermittent `Q` no-cast after a target looked locked on client.
+  - Pressing `T` to cycle target often made `Q` work again.
+
+- Root cause:
+  - Client lock state and server lock state could diverge.
+  - Some client target changes only updated local highlight and did not always push lock state to server immediately.
+  - `Q` (targeted single) is server-authoritative and requires a valid server-side locked target.
+  - This created a window where:
+    - client UI shows target locked
+    - server has nil/stale lock
+    - `Q` gets rejected by server validation
+
+- Patch strategy:
+  - Use event-driven lock sync instead of periodic polling:
+    - any local target change now synchronizes to server immediately
+    - ability cast path adds a pre-cast sync for targeted-single skills
+  - No timer-based lock reconciliation was added (to avoid noisy traffic and jitter).
+
+- Implementation details:
+  - Added unified helpers in client:
+    - `syncTargetToServer(target)`
+    - `setTargetAndSync(target)`
+    - `clearTargetAndSync()`
+    - `syncCurrentTargetForAbilityCast(abilityKey)` (only for `targeted_single`)
+  - Replaced scattered direct calls so lock updates now use unified sync path.
+  - Updated skill cast entry points (button + keyboard `Q/E`) to pre-sync target for targeted-single casts.
+
+- Why this is better than previous attempts:
+  - Earlier iterations improved lock UX and touch hit-area tolerance, but this issue was specifically a client/server state consistency gap.
+  - This patch moves from "UI-side lock feel fixes" to "authoritative state alignment at write points + cast points."
+
+- Progress reflection:
+  - Iteration quality improved:
+    - Previous: mostly target acquisition feel and selection tolerance.
+    - Current: explicit consistency contract between local lock and server lock.
+  - Root-cause coverage:
+    - Covered: stale/nil server lock while client appears locked.
+    - Not fully covered yet: cross-remote ordering race under extreme rapid input (`SetTarget` and `Cast` are different remotes).
+  - Next hardening candidate if issue still appears:
+    - include explicit target payload in cast request for targeted-single path, then validate server-side in one transaction.
+
+- Validation checklist:
+  1. Lock target via mouse/touch; cast `Q` repeatedly without pressing `T`; verify no intermittent no-cast.
+  2. Use auto-target/basic-attack flow, then immediately press `Q`; verify cast still succeeds without requiring `T`.
+  3. Rapidly alternate `T` then `Q`; verify failure rate drops and no persistent desync state remains.
+  4. Clear target by clicking empty space; verify server lock also clears and `Q` is rejected consistently until new lock is set.
+
+## 2026-03-24 Mage R Touch Drag Stability Patch (Ground Indicator Reset During Drag)
+
+- Symptom:
+  - On touch devices, while holding and dragging `R` ground targeting, indicator could jump/reset near the hero and become non-draggable.
+  - Player had to tap `R` again to cancel and re-enter targeting.
+
+- Root cause:
+  - Ground targeting drag did not strictly bind to the original skill touch input.
+  - Any other touch `InputChanged` could overwrite `activeSkillTouchInput`.
+  - Any other touch `InputEnded` could accidentally trigger confirm/cancel path for ground targeting.
+
+- Fix:
+  - Bind drag updates to the active skill touch only.
+  - Ignore non-owner touches during touch ground-targeting:
+    - `InputChanged`: if not the active skill touch, ignore.
+    - `InputEnded`: if not the active skill touch, ignore.
+  - Clear stale touch input when entering non-touch ground targeting mode.
+
+- Why this avoids repeated ineffective fixes:
+  - Prior mobile lessons focused on touch control-zone filtering and selection tolerance.
+  - This issue is different: it is a multi-touch ownership bug in input state machine.
+  - Patch is state-machine level, not UI feel tuning.
+
+- Regression checklist:
+  1. Single-finger hold-drag-release on `R` should continuously move indicator and cast at release point.
+  2. While dragging `R`, operate movement with another finger; indicator should still follow skill finger only.
+  3. Releasing the non-skill finger should not cancel/confirm `R`.
+  4. Releasing the skill finger near `R` button center should cancel; releasing away should confirm cast.
+
+## 2026-03-25 Room System Roadmap (Lobby + Independent Battle Rooms)
+
+- Confirmed product goals:
+  - Players spawn into shared lobby (`NeutralSpawn`).
+  - `StartPoint` triggers room panel (create/join).
+  - Modes: `1v1`, `3v3`, `5v5`.
+  - Room states: `waiting`, `playing`.
+  - Waiting room supports free team/hero selection until start.
+  - Full room auto-starts after 5s; owner can force-start.
+  - Start fills empty slots with AI.
+  - In `playing`, new players can only claim AI slots (first-come-first-served), otherwise spectate.
+  - Player leave immediately replaced by AI inheriting slot state.
+  - Friend join should be routed by lobby orchestration into the correct room flow.
+
+- Architecture direction:
+  - Prefer Roblox standard split:
+    - Lobby place/service for room directory and orchestration.
+    - Independent battle room servers for active matches.
+  - For this repository, phase 1 starts with room-domain model and remotes to unblock UI and game-flow integration.
+
+- Slot model (server-authoritative):
+  - Slot fields:
+    - `SlotId`, `Team`, `SlotIndex`
+    - `ControllerType` (`Empty|Player|AI`)
+    - `PlayerUserId`, `PlayerName`
+    - `HeroArchetype`
+    - `Level`, `Experience`, `SkillLevels`
+    - `Joinable` (AI claimable during playing)
+  - Rule:
+    - Waiting: player occupies empty slot by team+hero selection.
+    - Playing: empty/left slots become AI and are claimable.
+
+- Delivery plan:
+  - Phase 1 (current): Room domain foundation
+    - Add room constants/remotes.
+    - Add `RoomService` with in-memory room + slot management and RPC contract.
+    - Keep existing combat loop intact to avoid broad regression.
+  - Phase 2: Lobby UX and StartPoint flow
+    - Build create/join panel and waiting room roster UI.
+    - Hook room list polling and create/join/select/start actions.
+  - Phase 3: Battle-room transfer flow
+    - Add teleport orchestration and room state handoff.
+    - Enforce join-playing AI-claim path.
+  - Phase 4: Runtime replacement and end-of-match return
+    - On leave -> AI takeover with inherited state.
+    - Base destroyed + 30s -> return to lobby spawn flow.
+
+- Phase 1 implementation notes:
+  - Added `Constants.Rooms` for mode and room behavior config.
+  - Added room RPC names under `Constants.Remotes`.
+  - Added `ServerScriptService/game/RoomService.luau`:
+    - create/list/join/leave room
+    - waiting slot selection
+    - force start with AI fill
+    - claim AI slot during playing
+    - player leave fallback handling
+  - Wired `RoomService.Start(Constants)` in main bootstrap (optional load, non-breaking).
+
+- Reflection:
+  - This phase intentionally avoids mixing room orchestration into old single-match service in one step.
+  - Priority is to freeze server-side room contract first, then iterate client UI and teleport safely on top.
+
+## 2026-03-25 Room System Phase 2+ (Lobby Panel + Slot Actions + Auto-Start)
+
+- Scope:
+  - `ReplicatedStorage/Shared/Constants.luau`
+  - `ServerScriptService/game/RoomService.luau`
+  - `StarterPlayerScripts/Client/ClientMain.local.luau`
+
+- Delivered in this pass:
+  - Added room remotes for battle-room workflow:
+    - create/list/join/leave/select/start/claim/get-state
+    - room event broadcast channel
+  - Upgraded `RoomService` payloads from summary-only to detailed room state:
+    - summary + full slot list
+  - Added waiting-room full-capacity auto-start:
+    - when all human slots are filled, 5-second countdown starts
+    - countdown cancels if room becomes unfilled before timeout
+  - Added manual start path (owner) that fills empty slots with AI and transitions room to `playing`.
+  - Added client room panel and StartPoint-driven visibility:
+    - near `Spawns/StartPoint` show create/join panel
+    - outside StartPoint hide panel unless player is in a room
+  - Added client waiting/playing actions:
+    - create room (`1v1/3v3/5v5`)
+    - room list refresh/select/join
+    - leave room
+    - waiting slot pick (`Red/Blue` + `Mage/OrcWarrior`)
+    - owner start
+    - playing AI claim (`first joinable AI slot`)
+  - Added periodic room poll + event-driven refresh so UI reflects live room updates.
+
+- Known gap (explicit):
+  - Teleport orchestration to dedicated reserved servers has not been wired yet.
+  - Current room flow runs in-server and is intended as interaction + state foundation before teleport split.
+
+- Why this sequencing:
+  - It validates room contract, slot ownership rules, and player UX first.
+  - Teleport flow can then be integrated with lower risk because room semantics are already stabilized.
+
+## 2026-03-25 Debug Reflection: Room Panel Close/Reopen Deadlock
+
+- Context:
+  - First panel (near `StartPoint`) behaved correctly.
+  - Problem occurred on second panel (`inRoom=true`, `status=waiting`) after `Create Battle`.
+  - Clicking `X` could leave player in a state where stepping on `StartPoint` no longer reopened the entry panel.
+
+- Root cause (confirmed):
+  - Close state and room waiting state interacted incorrectly.
+  - UI close action did not fully align with room state transition expectations.
+
+- Effective fix direction:
+  - On `X` in waiting-room state, trigger `LeaveRoom` before applying local panel close.
+  - Reset close state when leaving `StartPoint` (except `playing` state).
+  - Keep reopen condition tied to proximity + room status, not stale local flag.
+
+- Process lesson:
+  - Priority should be scenario alignment before technical branching.
+  - We should first lock: which page, which room state, which click path.
+  - Then patch and validate with branch-specific logs.
+
+- Team operating rule (agreed):
+  - Do not prioritize "script sync mismatch" as default hypothesis.
+  - Prioritize transmission/understanding alignment and state-machine correctness first.
+  - Use sync check as fallback only when evidence points there.
+
+## 2026-03-25 Regression Note: Combat HUD shown before room start
+
+- Symptom:
+  - In room flow (`waiting` / pre-start), right-bottom combat buttons (Q/E/R + basic attack + recall) were visible.
+  - They overlapped the room UI and blocked create/join information.
+
+- Root cause:
+  - `isPreMatchSelectionOpen()` was forced false in room mode, so skill visibility logic considered combat HUD always available.
+  - Room state (`waiting` vs `playing`) was not used in combat HUD visibility gate.
+
+- Fix:
+  - In `refreshSkillButtons()` add room-state gate:
+    - `blockCombatHudByRoomState = roomModeEnabled and roomStatus ~= "playing"`
+  - Hide `basicAttackButton`, `cycleTargetButton`, `recallButton`, and all skill buttons while blocked.
+
+- Rule reinforced:
+  - In room-based flow, combat HUD visibility must be controlled by room status, not by legacy hero-selection timer only.
+
+## 2026-03-25 Room Lifecycle Update: Empty-Room Delayed Destroy (60s, cancellable)
+
+- Requirement aligned:
+  - A room should not stay forever after all human players leave.
+  - Whether `waiting` or `playing`, if no real players remain in the room, destroy it after 60 seconds.
+  - If any player joins before timeout, cancel destroy.
+
+- Server rules implemented:
+  - Added room config:
+    - `Constants.Rooms.EmptyRoomDestroyDelay = 60` (seconds, configurable).
+  - Added empty-room destroy scheduler in `RoomService`:
+    - Detects connected human members by `playerRoomByUserId`.
+    - Schedules `task.delay(delay)` only when human count reaches `0`.
+    - Re-checks human count at timeout before actual destroy.
+  - Added cancel path:
+    - On create/join/select slot/start/claim AI, destroy schedule is canceled for that room.
+  - Added cross-room transition handling:
+    - When player moves from room A to room B, room A now triggers waiting-countdown refresh + empty-room schedule evaluation + room update broadcast.
+  - Unified room destroy behavior:
+    - Clears room maps (`roomsById`, owner mapping, player-room mapping, countdown token, destroy token).
+    - Broadcasts `room_removed`.
+    - Updates global room attributes (`RoomMatchActive`, `RoomAiSlots`).
+
+- Why previous behavior felt wrong:
+  - Old logic only destroyed immediately when `waiting` and active member count hit zero.
+  - `playing` rooms with only AI could remain indefinitely.
+  - Cross-room moves did not always trigger cleanup evaluation on the old room.
+
+## 2026-03-25 Owner Lock Recovery: `owner_has_room` no longer dead-ends client
+
+- Symptom observed:
+  - Client showed `Create failed: owner_has_room`.
+  - User could get stuck repeatedly pressing create without recovering room context.
+
+- Root cause:
+  - Server owner guard (`roomByOwnerUserId`) rejected create as designed.
+  - Client only displayed error text, but did not recover to the existing owned room state.
+
+- Fix:
+  - Server `CreateRoom` now returns existing room details as 3rd return value when rejecting with `owner_has_room`.
+  - `RequestCreateBattle` forwards this 3rd value to client.
+  - Client `Create Battle` handler:
+    - on `owner_has_room` + room payload, restores `currentBattleRoomState` directly
+    - switches panel into that room context instead of staying in dead-end error loop.
+
+- Result:
+  - `owner_has_room` remains a valid guard.
+  - User flow becomes recoverable: create-click can self-navigate back to owned room for `Leave`/`Start` actions.
+
+## 2026-03-25 Validation Closed: Empty-room destroy flow stable in runtime logs
+
+- Validation source:
+  - Real runtime logs at `2026-03-25 16:15~16:19`.
+
+- What logs confirmed:
+  - `create_result ok true` on client for room creation.
+  - Server logs `remove player ... status=waiting` when user leaves/creates next room transition.
+  - Server logs `scheduled destroy roomId=X after 60s (no humans)`.
+  - Server logs `room destroyed roomId=X reason=empty_timeout` at expected timeout.
+  - Client room list falls back step-by-step and finally reaches:
+    - `room_list waiting 0 playing 0 ...`
+
+- Conclusion:
+  - Empty-room delayed destroy (60s) is functioning end-to-end.
+  - Previously observed “rooms not destroyed” issue is closed for this build.
+
+- Practical experience:
+  - To judge destroy correctness, always verify this chain in order:
+    1. `create_result ok true`
+    2. `remove player ...`
+    3. `scheduled destroy ...`
+    4. `room destroyed ...`
+    5. client `room_list waiting 0`
+  - If step 2 is missing, investigate room membership cleanup first (`slot/spectator/map sync`), not timer logic.
+
+## 2026-03-25 Client Refactor Progress: register-limit mitigation via module split
+
+- Trigger:
+  - `ClientMain.local.luau` exceeded Luau local-register limit (200) during iterative room UI/input updates.
+  - Multiple startup compile errors appeared as:
+    - `Out of local registers ...`
+
+- Refactor actions completed:
+  - Added `StarterPlayerScripts/Client/HeroSelectionBindings.luau`
+    - Team select + hero select button binding extracted.
+  - Added `StarterPlayerScripts/Client/SkillInputBindings.luau`
+    - Skill button click/touch-ground-target binding extracted.
+  - Added `StarterPlayerScripts/Client/BattleRoomEventBindings.luau`
+    - `BattleRoomEvent` message handling extracted.
+  - Added `StarterPlayerScripts/Client/MatchAndLoopBindings.luau`
+    - `match_end` handling + periodic refresh loop extracted.
+  - Added `StarterPlayerScripts/Client/UserInputBindings.luau`
+    - Keyboard/mouse/touch input bridge extracted.
+
+- Compatibility notes:
+  - Under runtime hierarchy, new modules are siblings of `ClientMain`; require path uses:
+    - `require(script.Parent:WaitForChild("<ModuleName>"))`
+  - This resolved prior `Infinite yield ... WaitForChild("HeroSelectionBindings")` on wrong lookup scope.
+
+- Result:
+  - Recent runtime logs show no register-limit compile error.
+  - Room create/list/update flow remained functional after split.
+
+## 2026-03-26 Recall Label Two-Line Display Fix
+
+- Symptom:
+  - Attempted to change the on-screen Recalling text to two lines:
+    - Line 1: Recalling
+    - Line 2: Xs (countdown seconds)
+  - But the second line did not display, and the seconds were also missing.
+
+- Root cause:
+  - The newline character `\n` was already correctly used in `MatchAndLoopBindings`:
+    - `respawnLabel.Text = ("Recalling\n%ds"):format(recallCountdown)`
+  - The real issue was insufficient `respawnLabel` height:
+    - Original size `UDef2.fromOffset(420, 48)` had only 48 pixels height
+    - After newline, two lines with 26pt font + line spacing requires ~56+ pixels
+    - 48 pixels was not enough to fit both lines, so the second line was clipped
+
+- Fix:
+  - Changed `respawnLabel` height from 48 to 60:
+    - `respawnLabel.Size = UDim2.fromOffset(420, 60)`
+
+- Result:
+  - Both lines now display correctly:
+    - Line 1: Recalling
+    - Line 2: Xs (remaining countdown seconds)
+
+- Lesson:
+  - When multi-line text does not display, besides checking newline characters, also verify the container has sufficient height to fit all lines.
+  - Especially when using smaller `TextSize` but the container itself is small, prioritize checking container height constraints first.
+
+- Problem:
+  - `RequestGetBattleState` polling generated repetitive:
+    - `[RoomService] get_state not_in_room userId=...`
+  - Noise obscured meaningful state transitions.
+
+- Fix:
+  - Added per-user state cache in `RoomService`:
+    - `lastGetStateInRoomByUserId[userId]`
+  - `not_in_room` log now prints only on transition into not-in-room state.
+  - Cache is cleared on `PlayerRemoving`.
+
+- Outcome:
+  - Runtime logs stay readable while preserving important transition visibility.
+
+## 2026-03-26 Room Multi-AI Inheritance Patch (Behavior + Targeting + State Isolation)
+
+- Trigger:
+  - Room mode moved from single-AI assumptions to multi-AI slots (`3v3/5v5`), then exposed behavior regressions:
+    - same-team AI occasionally stacked at spawn
+    - AI color/team presentation occasionally looked inconsistent
+    - AI tower respect weakened (felt more like brute-force push than prior lane-risk model)
+    - client target cycle/lock still behaved like single-enemy mode
+
+- Symptom timeline:
+  - Runtime behavior:
+    - AI overlap and rush tendency in room matches
+    - mixed team-color perception during combat transitions
+  - Client targeting:
+    - only one enemy AI reliably lockable/cyclable in some paths
+  - Refactor regression:
+    - `UserInputBindings:338 attempt to call a nil value`
+    - stack pointed to `getNearbyScreenLockableTarget`
+
+- Root causes (confirmed):
+  1. Hidden single-instance targeting assumptions on client:
+     - several flows still used `FindFirstChild(constants.EnemyHero.Name)`.
+  2. Multi-AI behavior loop still carried single-AI state style:
+     - key runtime state was effectively shared instead of unit-owned.
+  3. `determineState` path had global-single-hero dependence:
+     - room units could degrade to wrong/default push behavior.
+  4. Scope mistake during modular move:
+     - `getAllEnemyVisionHeroes` declared in wrong factory (`Movement`), called from `Targeting`.
+
+- Refactor + fix set:
+  - Client targeting generalized to multi-AI pool:
+    - enumerate all enemy heroes by:
+      - folder scan
+      - `IsEnemyHero == true`
+      - alive health
+      - vision-valid check
+    - removed practical dependence on single `FindFirstChild(...)` in cycle/nearby targeting paths.
+  - Runtime nil regression fixed:
+    - moved `getAllEnemyVisionHeroes` into `CreateTargetingHelpers` scope.
+  - Spawn anti-stack:
+    - deterministic slot-offset placement (`ROOM_AI_<Team>_<Index>`)
+    - spawn-time same-team separation push.
+  - In-motion anti-overlap:
+    - light same-team repulsion each AI step (similar intent to minion separation).
+  - Per-unit state isolation (critical):
+    - per-hero attributes for:
+      - state tracking
+      - recall token
+      - minion pressure
+      - tower damage timestamp
+      - siege support timestamp
+    - prevents one AI’s pressure/recall/state from polluting others.
+  - State-machine correctness restored:
+    - state evaluation now anchored to current `heroPart`, not global singleton assumptions.
+  - Damage-notify precision:
+    - tower/base/minion notify calls pass concrete target hero part, so lane-risk pressure updates apply to the right AI.
+
+- Files touched in this wave:
+  - `ServerScriptService/game/EnemyHeroService.luau`
+  - `ServerScriptService/game/TowerService.luau`
+  - `ServerScriptService/game/BaseService.luau`
+  - `ServerScriptService/game/MinionService.luau`
+  - `StarterPlayerScripts/Client/MatchAndLoopBindings.luau`
+  - `StarterPlayerScripts/Client/UserInputBindings.luau`
+
+- Verification outcomes:
+  - Blocking error fixed:
+    - `UserInputBindings:338 attempt to call a nil value` resolved after scope correction.
+  - Targeting model fixed structurally:
+    - lock/cycle now uses multi-hero target set, not single object lookup.
+  - AI inheritance direction corrected structurally:
+    - room AI now follows original tower-risk/wave-support logic with per-unit state, not shared-state cross-talk.
+
+- Engineering lessons:
+  1. Multi-entity rollout is a state-ownership migration, not only a spawn-count change.
+  2. Any global runtime variable used by AI decision loops is suspect when scaling from 1 -> N units.
+  3. `FindFirstChild(Name)` is a common multi-unit trap; prefer filtered enumeration.
+  4. During modularization, scope/factory mismatches can create runtime nils without obvious static breakage.
+  5. Preserve original behavior model first (risk, siege, retreat), then tune spacing and visuals.

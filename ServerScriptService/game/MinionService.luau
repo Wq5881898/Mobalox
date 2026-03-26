@@ -5,6 +5,7 @@ local MinionService = {}
 
 local started = false
 local activeMinions = {}
+local minionStates = {}
 local respawningTargets = {}
 local gameFolder = ServerScriptService:FindFirstChild("Game")
 	or ServerScriptService:FindFirstChild("game")
@@ -28,6 +29,310 @@ local baseServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("BaseService.legacy")
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
+local getClosestEnemyMinion
+local getMinionAttackRange
+local getNextObjective
+
+local function getPlanarDistance(a, b)
+	local planarA = Vector2.new(a.X, a.Z)
+	local planarB = Vector2.new(b.X, b.Z)
+	return (planarA - planarB).Magnitude
+end
+
+local function getMinionState(minion)
+	local state = minionStates[minion]
+	if state then
+		return state
+	end
+
+	state = {
+		currentTarget = nil,
+		lastTargetSwitchTime = 0,
+		lastScanTime = 0,
+		recentAggro = {},
+	}
+	minionStates[minion] = state
+	return state
+end
+
+local function isMinionAlive(minion)
+	return minion and minion.Parent and (minion:GetAttribute("Health") or 0) > 0
+end
+
+local function getTargetDistance(originPart, targetPart)
+	if not originPart or not targetPart then
+		return math.huge
+	end
+
+	return getPlanarDistance(originPart.Position, targetPart.Position)
+end
+
+local function getPlayerTeamNameFromRootPart(rootPart)
+	if not HeroService or not rootPart then
+		return nil
+	end
+
+	local player = HeroService.GetPlayerFromRootPart(rootPart)
+	return player and (player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")) or nil
+end
+
+local function getTargetTeamName(Constants, targetPart)
+	if not targetPart or not targetPart.Parent then
+		return nil
+	end
+
+	if targetPart:GetAttribute("IsEnemyHero") == true then
+		local teamName = targetPart:GetAttribute("TeamSide")
+		if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
+			return teamName
+		end
+	end
+
+	if targetPart.Name == "HumanoidRootPart" then
+		local teamName = getPlayerTeamNameFromRootPart(targetPart)
+		if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
+			return teamName
+		end
+	end
+
+	if targetPart.Name == Constants.Minions.Name then
+		return Constants.Teams.Blue
+	end
+
+	if targetPart.Name == Constants.Minions.RedName then
+		return Constants.Teams.Red
+	end
+
+	if targetPart:GetAttribute("IsTower") == true or targetPart:GetAttribute("IsBase") == true then
+		local name = targetPart.Name
+		if string.find(name, "Blue", 1, true) == 1 then
+			return Constants.Teams.Blue
+		end
+		if string.find(name, "Red", 1, true) == 1 then
+			return Constants.Teams.Red
+		end
+	end
+
+	return nil
+end
+
+local function isEnemyTargetForMinion(Constants, minionInfo, targetPart)
+	local targetTeamName = getTargetTeamName(Constants, targetPart)
+	if not targetTeamName then
+		return false
+	end
+
+	return targetTeamName ~= minionInfo.TeamName
+end
+
+local function getTargetKind(Constants, minionInfo, targetPart)
+	if not targetPart or not targetPart.Parent then
+		return nil
+	end
+
+	if targetPart.Name == minionInfo.EnemyMinionName then
+		return "minion"
+	end
+
+	if targetPart:GetAttribute("IsEnemyHero") == true or targetPart.Name == "HumanoidRootPart" then
+		return "hero"
+	end
+
+	if targetPart:GetAttribute("IsTower") == true or targetPart:GetAttribute("IsBase") == true then
+		return "objective"
+	end
+
+	return nil
+end
+
+local function canTargetStillBeAttacked(Constants, minion, minionInfo, targetPart)
+	if not targetPart or not targetPart.Parent then
+		return false
+	end
+
+	local targetKind = getTargetKind(Constants, minionInfo, targetPart)
+	if not targetKind then
+		return false
+	end
+
+	if not isEnemyTargetForMinion(Constants, minionInfo, targetPart) then
+		return false
+	end
+
+	if targetKind == "hero" and targetPart.Name == "HumanoidRootPart" then
+		local player = HeroService and HeroService.GetPlayerFromRootPart(targetPart) or nil
+		local humanoid = player and player.Character and player.Character:FindFirstChildOfClass("Humanoid") or nil
+		return humanoid ~= nil and humanoid.Health > 0
+	end
+
+	local targetHealth = targetPart:GetAttribute("Health")
+	if targetHealth ~= nil then
+		return targetHealth > 0
+	end
+
+	return true
+end
+
+local function pruneRecentAggro(Constants, state)
+	local now = os.clock()
+	local recentAggroDuration = Constants.Minions.RecentAggroDuration or 3.5
+	for targetPart, aggroInfo in pairs(state.recentAggro) do
+		if not targetPart.Parent or now >= (aggroInfo.expiresAt or 0) then
+			state.recentAggro[targetPart] = nil
+		end
+	end
+end
+
+local function addAggroToMinion(Constants, minion, targetPart, bonus)
+	if not isMinionAlive(minion) or not targetPart or not targetPart.Parent then
+		return
+	end
+
+	local state = getMinionState(minion)
+	local now = os.clock()
+	local existing = state.recentAggro[targetPart]
+	state.recentAggro[targetPart] = {
+		bonus = math.max((existing and existing.bonus) or 0, bonus or 0),
+		expiresAt = now + (Constants.Minions.RecentAggroDuration or 3.5),
+	}
+end
+
+local function getClosestEnemyHeroTargets(Constants, minion, minionInfo)
+	local enemyTargets = {}
+	local seenTargets = {}
+	local enemyTeamName = minionInfo.TeamName == Constants.Teams.Blue and Constants.Teams.Red or Constants.Teams.Blue
+
+	if HeroService then
+		for _, heroInfo in HeroService.GetLivingHeroesInRange(
+			Constants,
+			Constants.Minions.AggroRange,
+			minion.Position,
+			enemyTeamName
+		) do
+			if heroInfo.rootPart and not seenTargets[heroInfo.rootPart] then
+				seenTargets[heroInfo.rootPart] = true
+				table.insert(enemyTargets, heroInfo.rootPart)
+			end
+		end
+	end
+
+	if EnemyHeroService then
+		local enemyHeroTarget = EnemyHeroService.GetClosestEnemyHero(
+			Constants,
+			minion.Position,
+			Constants.Minions.AggroRange,
+			minionInfo.TeamName
+		)
+		if enemyHeroTarget and not seenTargets[enemyHeroTarget] then
+			seenTargets[enemyHeroTarget] = true
+			table.insert(enemyTargets, enemyHeroTarget)
+		end
+	end
+
+	return enemyTargets
+end
+
+local function buildTargetCandidates(Constants, minion, minionInfo, towerFolder, state)
+	local candidates = {}
+	local seenTargets = {}
+
+	local function addCandidate(targetPart)
+		if not targetPart or seenTargets[targetPart] then
+			return
+		end
+		if canTargetStillBeAttacked(Constants, minion, minionInfo, targetPart) then
+			seenTargets[targetPart] = true
+			table.insert(candidates, targetPart)
+		end
+	end
+
+	pruneRecentAggro(Constants, state)
+	addCandidate(state.currentTarget)
+
+	for targetPart in pairs(state.recentAggro) do
+		addCandidate(targetPart)
+	end
+
+	for _, heroTarget in getClosestEnemyHeroTargets(Constants, minion, minionInfo) do
+		addCandidate(heroTarget)
+	end
+
+	addCandidate(getClosestEnemyMinion(Constants, minion, minionInfo.EnemyMinionName))
+	addCandidate(getNextObjective(Constants, towerFolder, minionInfo))
+
+	return candidates
+end
+
+local function scoreTargetCandidate(Constants, minion, minionInfo, state, targetPart)
+	local targetKind = getTargetKind(Constants, minionInfo, targetPart)
+	if not targetKind then
+		return -math.huge
+	end
+
+	local config = Constants.Minions
+	local distance = getTargetDistance(minion, targetPart)
+	local score = 0
+
+	if targetKind == "hero" then
+		score += config.HeroBaseAggro or 120
+	elseif targetKind == "minion" then
+		score += config.MinionBaseAggro or 75
+	else
+		score += config.ObjectiveBaseAggro or 20
+	end
+
+	score -= distance * (config.DistanceScoreWeight or 1.5)
+
+	if distance <= getMinionAttackRange(Constants, minion) then
+		score += config.InRangeTargetBonus or 20
+	end
+
+	if state.currentTarget == targetPart then
+		score += config.CurrentTargetBonus or 30
+	end
+
+	local aggroInfo = state.recentAggro[targetPart]
+	if aggroInfo then
+		score += (config.RecentAggroBonus or 100) + (aggroInfo.bonus or 0)
+	end
+
+	return score
+end
+
+local function selectBestTarget(Constants, minion, minionInfo, towerFolder)
+	local state = getMinionState(minion)
+	local candidates = buildTargetCandidates(Constants, minion, minionInfo, towerFolder, state)
+	if #candidates == 0 then
+		state.currentTarget = nil
+		return nil
+	end
+
+	local bestTarget = nil
+	local bestScore = -math.huge
+	for _, candidate in ipairs(candidates) do
+		local candidateScore = scoreTargetCandidate(Constants, minion, minionInfo, state, candidate)
+		if candidateScore > bestScore then
+			bestScore = candidateScore
+			bestTarget = candidate
+		end
+	end
+
+	local currentTarget = state.currentTarget
+	if currentTarget and canTargetStillBeAttacked(Constants, minion, minionInfo, currentTarget) then
+		local currentScore = scoreTargetCandidate(Constants, minion, minionInfo, state, currentTarget)
+		local lockDuration = Constants.Minions.TargetLockDuration or 1.25
+		local switchDelta = Constants.Minions.TargetSwitchScoreDelta or 35
+		if os.clock() - state.lastTargetSwitchTime < lockDuration and currentScore + switchDelta >= bestScore then
+			return currentTarget
+		end
+	end
+
+	if bestTarget ~= currentTarget then
+		state.lastTargetSwitchTime = os.clock()
+	end
+	state.currentTarget = bestTarget
+	return bestTarget
+end
 
 local function ensureMinionHealthBar(Constants, minion)
 	local existingGui = minion:FindFirstChild("MinionHealthBillboard")
@@ -36,16 +341,33 @@ local function ensureMinionHealthBar(Constants, minion)
 	end
 
 	local config = Constants.Minions
+	local labelHeight = 12
+	local barTop = labelHeight + 2
 	local billboardGui = Instance.new("BillboardGui")
 	billboardGui.Name = "MinionHealthBillboard"
-	billboardGui.Size = UDim2.fromOffset(config.HealthBarSize.X, config.HealthBarSize.Y)
+	billboardGui.Size = UDim2.fromOffset(config.HealthBarSize.X, config.HealthBarSize.Y + barTop)
 	billboardGui.StudsOffset = config.HealthBarOffset
 	billboardGui.AlwaysOnTop = true
 	billboardGui.Parent = minion
 
+	local stunLabel = Instance.new("TextLabel")
+	stunLabel.Name = "StunLabel"
+	stunLabel.Size = UDim2.new(1, 0, 0, labelHeight)
+	stunLabel.Position = UDim2.new(0, 0, 0, 0)
+	stunLabel.BackgroundTransparency = 1
+	stunLabel.TextColor3 = Color3.fromRGB(255, 170, 90)
+	stunLabel.TextStrokeTransparency = 0
+	stunLabel.TextScaled = false
+	stunLabel.TextSize = 10
+	stunLabel.Font = Enum.Font.GothamBold
+	stunLabel.Text = ""
+	stunLabel.Visible = false
+	stunLabel.Parent = billboardGui
+
 	local background = Instance.new("Frame")
 	background.Name = "Background"
-	background.Size = UDim2.fromScale(1, 1)
+	background.Size = UDim2.new(1, 0, 0, config.HealthBarSize.Y)
+	background.Position = UDim2.new(0, 0, 0, barTop)
 	background.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
 	background.BorderSizePixel = 0
 	background.Parent = billboardGui
@@ -73,6 +395,18 @@ local function updateMinionHealthBar(Constants, minion)
 	local ratio = math.clamp(currentHealth / math.max(maxHealth, 1), 0, 1)
 	fill.Size = UDim2.fromScale(ratio, 1)
 	gui.Enabled = currentHealth > 0
+
+	local stunLabel = gui:FindFirstChild("StunLabel")
+	if stunLabel then
+		local remaining = math.max((minion:GetAttribute("StunnedUntil") or 0) - Workspace:GetServerTimeNow(), 0)
+		if remaining > 0 then
+			stunLabel.Visible = true
+			stunLabel.Text = ("Dizzy %.1fs"):format(remaining)
+		else
+			stunLabel.Visible = false
+			stunLabel.Text = ""
+		end
+	end
 end
 
 local function getDummyTargetConfig(Constants)
@@ -157,6 +491,7 @@ end
 
 local function cleanupMinion(minion)
 	activeMinions[minion] = nil
+	minionStates[minion] = nil
 	if minion.Parent then
 		minion:Destroy()
 	end
@@ -191,7 +526,7 @@ local function getNextAliveTower(Constants, towerFolder, preferredNames)
 	return nil
 end
 
-local function getClosestEnemyMinion(Constants, minion, enemyMinionName)
+getClosestEnemyMinion = function(Constants, minion, enemyMinionName)
 	local bestTarget = nil
 	local bestDistance = math.huge
 
@@ -218,7 +553,7 @@ local function getMinionClassProfile(Constants, minion)
 	return className, (Constants.Minions.Classes and Constants.Minions.Classes[className]) or {}
 end
 
-local function getMinionAttackRange(Constants, minion)
+getMinionAttackRange = function(Constants, minion)
 	local _, profile = getMinionClassProfile(Constants, minion)
 	return profile.AttackRange or Constants.Minions.AttackRange
 end
@@ -271,31 +606,7 @@ local function playRangedAttackFx(Constants, minion, target, teamName)
 	end)
 end
 
-local function getClosestEnemyHeroTarget(Constants, minion, minionInfo)
-	if minionInfo.TeamName == "Blue" then
-		if not HeroService then
-			return nil
-		end
-
-		local bestTarget = nil
-		local bestDistance = math.huge
-		for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants.Minions.AggroRange, minion.Position) do
-			if heroInfo.rootPart and heroInfo.distance < bestDistance then
-				bestDistance = heroInfo.distance
-				bestTarget = heroInfo.rootPart
-			end
-		end
-		return bestTarget
-	end
-
-	if minionInfo.TeamName == "Red" and EnemyHeroService then
-		return EnemyHeroService.GetClosestEnemyHero(Constants, minion.Position, Constants.Minions.AggroRange)
-	end
-
-	return nil
-end
-
-local function getNextObjective(Constants, towerFolder, minionInfo)
+getNextObjective = function(Constants, towerFolder, minionInfo)
 	local nextTower = getNextAliveTower(Constants, towerFolder, minionInfo.TargetTowerNames)
 	if nextTower then
 		return nextTower
@@ -418,12 +729,30 @@ local function getMinionVisualConfig(Constants, minion)
 	}
 end
 
-local function applyDamageToMinion(Constants, minion, damage, _sourcePlayer)
+local function isMinionStunned(minion)
+	return (minion:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow()
+end
+
+local function applyDamageToMinion(Constants, minion, damage, sourcePlayer)
 	local config = Constants.Minions
 	local visualConfig = getMinionVisualConfig(Constants, minion)
 	local currentHealth = minion:GetAttribute("Health") or visualConfig.MaxHealth
 	if currentHealth <= 0 then
 		return false
+	end
+
+	local sourceRootPart = nil
+	if typeof(sourcePlayer) == "Instance" then
+		if sourcePlayer:IsA("Player") then
+			local character = sourcePlayer.Character
+			sourceRootPart = character and character:FindFirstChild("HumanoidRootPart") or nil
+		elseif sourcePlayer:IsA("BasePart") then
+			sourceRootPart = sourcePlayer
+		end
+	end
+
+	if sourceRootPart and sourceRootPart.Parent then
+		addAggroToMinion(Constants, minion, sourceRootPart, config.HeroAttackAggroBonus or 140)
 	end
 
 	local newHealth = math.max(currentHealth - damage, 0)
@@ -475,6 +804,7 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	local classProfile = (config.Classes and config.Classes[minionClass]) or {}
 	local columnSpacing = config.SpawnColumnSpacing or config.SpawnSpacing or 4
 	local rowSpacing = config.SpawnRowSpacing or config.SpawnSpacing or 4
+	local forwardOffset = config.ForwardSpawnOffset or 0
 	local columnIndex, rowIndex = getFormationSlot(config, spawnIndex, minionClass)
 	local lateralOffset = (columnIndex - 0.5) * columnSpacing
 	local backwardOffset = rowIndex * rowSpacing
@@ -487,7 +817,8 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 		or minionInfo.AliveColor
 	minion.Anchored = true
 	minion.CanCollide = classProfile.CanCollide ~= false
-	local spawnOffset = (spawnPart.CFrame.LookVector * lateralOffset)
+	local spawnOffset = (spawnPart.CFrame.RightVector * forwardOffset)
+		+ (spawnPart.CFrame.LookVector * lateralOffset)
 		- (spawnPart.CFrame.RightVector * backwardOffset)
 		+ Vector3.new(0, (config.Size.Y * 0.5) + 0.5, 0)
 	minion.Position = spawnPart.Position + spawnOffset
@@ -505,6 +836,7 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 
 	task.spawn(function()
 		local lastAttackTime = 0
+		local state = getMinionState(minion)
 		local towerFolder = getTowerFolder(Constants)
 		local targetTower = getNextObjective(Constants, towerFolder, minionInfo)
 
@@ -517,29 +849,35 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 				break
 			end
 
+			if isMinionStunned(minion) then
+				task.wait(0.1)
+				continue
+			end
+
 			if not towerFolder or not towerFolder.Parent then
 				towerFolder = getTowerFolder(Constants)
 			end
 
-			local enemyMinion = getClosestEnemyMinion(Constants, minion, minionInfo.EnemyMinionName)
-			local enemyHeroTarget = getClosestEnemyHeroTarget(Constants, minion, minionInfo)
-			if enemyMinion then
-				targetTower = enemyMinion
-			elseif enemyHeroTarget then
-				targetTower = enemyHeroTarget
-			elseif targetTower and targetTower.Name == minionInfo.EnemyMinionName then
-				targetTower = getNextObjective(Constants, towerFolder, minionInfo)
-			elseif not targetTower or not targetTower.Parent then
-				targetTower = getNextObjective(Constants, towerFolder, minionInfo)
+			local now = os.clock()
+			local shouldRescan = now - (state.lastScanTime or 0) >= (Constants.Minions.TargetScanInterval or 0.5)
+			if shouldRescan or not canTargetStillBeAttacked(Constants, minion, minionInfo, targetTower) then
+				state.lastScanTime = now
+				targetTower = selectBestTarget(Constants, minion, minionInfo, towerFolder)
 			end
 
 			local targetHealth = targetTower and (targetTower:GetAttribute("Health") or Constants.Towers.MaxHealth) or 0
-			if targetHealth <= 0 then
+			if targetTower and targetTower:GetAttribute("Health") ~= nil and targetHealth <= 0 then
 				targetTower = getNextObjective(Constants, towerFolder, minionInfo)
+				state.currentTarget = targetTower
+			end
+
+			if targetTower and not isEnemyTargetForMinion(Constants, minionInfo, targetTower) then
+				state.currentTarget = nil
+				targetTower = nil
 			end
 
 			if not targetTower or not targetTower.Parent then
-				task.wait(0.2)
+				task.wait(0.1)
 				continue
 			end
 
@@ -576,8 +914,11 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 					end
 					if targetTower.Name == minionInfo.EnemyMinionName then
 						applyDamageToMinion(Constants, targetTower, attackDamage)
-					elseif targetTower:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
-						EnemyHeroService.ApplyDamage(Constants, targetTower, attackDamage)
+						elseif targetTower:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
+							if EnemyHeroService.NotifyDamagedByMinion then
+								EnemyHeroService.NotifyDamagedByMinion(attackDamage, targetTower)
+							end
+							EnemyHeroService.ApplyDamage(Constants, targetTower, attackDamage)
 					elseif targetTower.Name == "HumanoidRootPart" and HeroService then
 						local targetHumanoid = targetTower.Parent and targetTower.Parent:FindFirstChildOfClass("Humanoid")
 						if targetHumanoid then
@@ -610,6 +951,25 @@ function MinionService.Start(Constants)
 	end
 
 	started = true
+
+	if Constants.Rooms and Constants.Rooms.Enabled == true then
+		local roomMatchActive = Workspace:GetAttribute("RoomMatchActive") == true
+		if not roomMatchActive then
+			print("[MinionService] waiting for RoomMatchActive=true before spawning minions")
+			while Workspace:GetAttribute("RoomMatchActive") ~= true do
+				Workspace:GetAttributeChangedSignal("RoomMatchActive"):Wait()
+			end
+		end
+		print("[MinionService] RoomMatchActive=true, minion spawning enabled")
+	end
+
+	local selectionEndsAt = Workspace:GetAttribute("HeroSelectionEndsAt")
+	if selectionEndsAt then
+		local waitTime = math.max(selectionEndsAt - Workspace:GetServerTimeNow(), 0)
+		if waitTime > 0 then
+			task.wait(waitTime)
+		end
+	end
 
 	local config = Constants.Minions
 	local spawnFolder = Workspace:WaitForChild(config.SpawnFolderName)
@@ -658,6 +1018,48 @@ end
 
 function MinionService.ApplyDamage(Constants, minion, damage, sourcePlayer)
 	return applyDamageToMinion(Constants, minion, damage, sourcePlayer)
+end
+
+function MinionService.ApplyStun(_Constants, minion, duration)
+	if not minion or not minion.Parent or duration <= 0 then
+		return false
+	end
+
+	if (minion:GetAttribute("Health") or 0) <= 0 then
+		return false
+	end
+
+	local stunEndTime = Workspace:GetServerTimeNow() + duration
+	minion:SetAttribute("StunnedUntil", stunEndTime)
+	updateMinionHealthBar(_Constants, minion)
+
+	task.spawn(function()
+		while minion.Parent and (minion:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateMinionHealthBar(_Constants, minion)
+			task.wait(0.1)
+		end
+
+		if minion.Parent then
+			updateMinionHealthBar(_Constants, minion)
+		end
+	end)
+	return true
+end
+
+function MinionService.NotifyHeroAggro(Constants, victimRootPart, attackerTeamName)
+	if not victimRootPart or not victimRootPart.Parent then
+		return
+	end
+
+	local config = Constants.Minions
+	for minion in activeMinions do
+		if isMinionAlive(minion) and minion:GetAttribute("TeamName") == attackerTeamName then
+			local distance = getTargetDistance(minion, victimRootPart)
+			if distance <= (config.AggroAssistRange or 24) then
+				addAggroToMinion(Constants, minion, victimRootPart, config.HeroAttackAggroBonus or 140)
+			end
+		end
+	end
 end
 
 return MinionService

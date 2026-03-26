@@ -5,11 +5,16 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local HeroService = {}
 
 local started = false
+local matchServiceRef = nil
+local selectionEndsAt = nil
+local selectionFinalized = false
+local selectionFinalizeScheduled = false
 local deadPlayers = {}
 local heroHealthGuiByRoot = {}
 local regenStateByHumanoid = {}
 local recallTokensByPlayer = {}
 local ultimateTokensByPlayer = {}
+local finalizeTeamSelections
 local gameFolder = ServerScriptService:FindFirstChild("Game")
 	or ServerScriptService:FindFirstChild("game")
 local baseServiceModule = gameFolder and (
@@ -18,17 +23,110 @@ local baseServiceModule = gameFolder and (
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
 
-local function getSpawnPart(Constants)
+local function isRoomModeEnabled(Constants)
+	return Constants.Rooms and Constants.Rooms.Enabled == true
+end
+
+local function ensureSelectionWindow(Constants)
+	if isRoomModeEnabled(Constants) then
+		if Workspace:GetAttribute("HeroSelectionEndsAt") == nil then
+			Workspace:SetAttribute("HeroSelectionEndsAt", 0)
+		end
+		return 0
+	end
+
+	if matchServiceRef and matchServiceRef.EnsureSelectionWindow then
+		return matchServiceRef.EnsureSelectionWindow(Constants)
+	end
+
+	local selectionEndsAt = Workspace:GetAttribute("HeroSelectionEndsAt")
+	if selectionEndsAt ~= nil then
+		return selectionEndsAt
+	end
+
+	selectionEndsAt = Workspace:GetServerTimeNow() + Constants.Heroes.HeroSelectionDuration
+	Workspace:SetAttribute("HeroSelectionEndsAt", selectionEndsAt)
+	return selectionEndsAt
+end
+
+local function scheduleSelectionFinalize(Constants)
+	if isRoomModeEnabled(Constants) then
+		return
+	end
+
+	if matchServiceRef and matchServiceRef.EnsureSelectionWindow then
+		matchServiceRef.EnsureSelectionWindow(Constants)
+		return
+	end
+
+	if selectionFinalizeScheduled then
+		return
+	end
+
+	selectionFinalizeScheduled = true
+	local endsAt = ensureSelectionWindow(Constants)
+	task.delay(math.max(endsAt - Workspace:GetServerTimeNow(), 0), function()
+		finalizeTeamSelections(Constants)
+	end)
+end
+
+local function getResolvedTeamName(Constants, player)
+	if isRoomModeEnabled(Constants) then
+		local roomTeamName = player and (player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")) or nil
+		if roomTeamName == Constants.Teams.Red or roomTeamName == Constants.Teams.Blue then
+			return roomTeamName
+		end
+		return nil
+	end
+
+	if matchServiceRef and matchServiceRef.GetPlayerTeam then
+		return matchServiceRef.GetPlayerTeam(Constants, player)
+	end
+
+	local teamName = player and (player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")) or nil
+	if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
+		return teamName
+	end
+
+	return nil
+end
+
+local function getSpawnPart(Constants, player)
 	local heroConfig = Constants.Heroes
 	local spawnFolder = Workspace:FindFirstChild(heroConfig.SpawnFolderName)
 	if not spawnFolder then
 		return nil
 	end
 
-	return spawnFolder:FindFirstChild(heroConfig.SpawnPartName)
+	if player and player:GetAttribute("TeamSelectionLocked") ~= true then
+		local neutralSpawn = spawnFolder:FindFirstChild(heroConfig.NeutralSpawnPartName)
+		if neutralSpawn then
+			return neutralSpawn
+		end
+	end
+
+	local teamName = getResolvedTeamName(Constants, player)
+	local spawnPartName = nil
+	if teamName == Constants.Teams.Blue then
+		spawnPartName = heroConfig.BlueSpawnPartName or "BlueSpawn"
+	elseif teamName == Constants.Teams.Red then
+		spawnPartName = heroConfig.RedSpawnPartName or heroConfig.SpawnPartName
+	else
+		spawnPartName = heroConfig.NeutralSpawnPartName
+	end
+
+	return spawnFolder:FindFirstChild(spawnPartName)
+		or spawnFolder:FindFirstChild(heroConfig.SpawnPartName)
 end
 
 local function getHeroArchetypeName(player, Constants)
+	if matchServiceRef and matchServiceRef.GetPlayerHeroArchetype and player then
+		local rosterArchetype = matchServiceRef.GetPlayerHeroArchetype(Constants, player)
+		if rosterArchetype and Constants.HeroArchetypes[rosterArchetype] then
+			return rosterArchetype
+		end
+	end
+
 	if not player then
 		return Constants.Heroes.DefaultArchetype
 	end
@@ -125,16 +223,23 @@ local function getResolvedBasicAttackRange(Constants, player)
 end
 
 local function initializeProgressionAttributes(Constants, player)
-	if player:GetAttribute("HeroArchetype") == nil then
-		player:SetAttribute("HeroArchetype", Constants.Heroes.DefaultArchetype)
-	end
+	if isRoomModeEnabled(Constants) then
+		player:SetAttribute("HeroSelectionEndsAt", 0)
+		player:SetAttribute("HeroSelectionLocked", true)
+		player:SetAttribute("TeamSelectionLocked", true)
+	else
+		local sharedSelectionEndsAt = ensureSelectionWindow(Constants)
+		scheduleSelectionFinalize(Constants)
 
-	if player:GetAttribute("HeroSelectionEndsAt") == nil then
-		player:SetAttribute("HeroSelectionEndsAt", Workspace:GetServerTimeNow() + Constants.Heroes.HeroSelectionDuration)
-	end
+		player:SetAttribute("HeroSelectionEndsAt", sharedSelectionEndsAt)
 
-	if player:GetAttribute("HeroSelectionLocked") == nil then
-		player:SetAttribute("HeroSelectionLocked", false)
+		if player:GetAttribute("HeroSelectionLocked") == nil then
+			player:SetAttribute("HeroSelectionLocked", false)
+		end
+
+		if player:GetAttribute("TeamSelectionLocked") == nil then
+			player:SetAttribute("TeamSelectionLocked", false)
+		end
 	end
 
 	if player:GetAttribute("HeroLevel") == nil then
@@ -202,6 +307,33 @@ local function initializeProgressionAttributes(Constants, player)
 	end
 end
 
+local function getAutoBalancedTeam(Constants, redCount, blueCount)
+	if redCount < blueCount then
+		return Constants.Teams.Red
+	end
+
+	if blueCount < redCount then
+		return Constants.Teams.Blue
+	end
+
+	return Constants.Teams.Red
+end
+
+local function getSelectedTeamCount(teamName, excludePlayer)
+	if matchServiceRef and matchServiceRef.CountSelectedPlayers then
+		return matchServiceRef.CountSelectedPlayers(nil, teamName, excludePlayer)
+	end
+
+	local count = 0
+	for _, player in Players:GetPlayers() do
+		if player ~= excludePlayer and player:GetAttribute("SelectedTeam") == teamName then
+			count += 1
+		end
+	end
+
+	return count
+end
+
 local function getCharacterParts(character)
 	if not character then
 		return nil, nil
@@ -218,19 +350,14 @@ local function getPlanarDistance(a, b)
 	return (planarA - planarB).Magnitude
 end
 
-local function isWithinSpawnHealZone(position, spawnPart, extraRadius)
+local function isWithinSpawnHealZone(position, spawnPart)
 	if not position or not spawnPart then
 		return false
 	end
 
-	local planarDistance = getPlanarDistance(position, spawnPart.Position)
-	if planarDistance <= extraRadius then
-		return true
-	end
-
 	local localPoint = spawnPart.CFrame:PointToObjectSpace(position)
-	local halfX = (spawnPart.Size.X * 0.5) + extraRadius
-	local halfZ = (spawnPart.Size.Z * 0.5) + extraRadius
+	local halfX = spawnPart.Size.X * 0.5
+	local halfZ = spawnPart.Size.Z * 0.5
 	return math.abs(localPoint.X) <= halfX and math.abs(localPoint.Z) <= halfZ
 end
 
@@ -262,9 +389,11 @@ local function ensureHeroHealthBar(Constants, rootPart)
 	end
 
 	local heroConfig = Constants.Heroes
+	local labelHeight = 13
+	local barTop = (labelHeight * 2) + 2
 	local billboardGui = Instance.new("BillboardGui")
 	billboardGui.Name = "HeroHealthBillboard"
-	billboardGui.Size = UDim2.fromOffset(heroConfig.HealthBarSize.X, heroConfig.HealthBarSize.Y + 20)
+	billboardGui.Size = UDim2.fromOffset(heroConfig.HealthBarSize.X, heroConfig.HealthBarSize.Y + barTop)
 	billboardGui.StudsOffset = heroConfig.HealthBarOffset
 	billboardGui.AlwaysOnTop = true
 	billboardGui.Parent = rootPart
@@ -272,22 +401,37 @@ local function ensureHeroHealthBar(Constants, rootPart)
 	local background = Instance.new("Frame")
 	background.Name = "Background"
 	background.Size = UDim2.new(1, 0, 0, Constants.Heroes.HealthBarSize.Y)
-	background.Position = UDim2.new(0, 0, 0, 18)
+	background.Position = UDim2.new(0, 0, 0, barTop)
 	background.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 	background.BorderSizePixel = 0
 	background.Parent = billboardGui
 
 	local levelLabel = Instance.new("TextLabel")
 	levelLabel.Name = "LevelLabel"
-	levelLabel.Size = UDim2.new(1, 0, 0, 16)
+	levelLabel.Size = UDim2.new(1, 0, 0, labelHeight)
 	levelLabel.Position = UDim2.new(0, 0, 0, 0)
 	levelLabel.BackgroundTransparency = 1
 	levelLabel.TextColor3 = Color3.fromRGB(255, 230, 120)
 	levelLabel.TextStrokeTransparency = 0
-	levelLabel.TextScaled = true
+	levelLabel.TextScaled = false
+	levelLabel.TextSize = 12
 	levelLabel.Font = Enum.Font.GothamBold
 	levelLabel.Text = "Lv.1"
 	levelLabel.Parent = billboardGui
+
+	local stunLabel = Instance.new("TextLabel")
+	stunLabel.Name = "StunLabel"
+	stunLabel.Size = UDim2.new(1, 0, 0, labelHeight)
+	stunLabel.Position = UDim2.new(0, 0, 0, labelHeight)
+	stunLabel.BackgroundTransparency = 1
+	stunLabel.TextColor3 = Color3.fromRGB(255, 170, 90)
+	stunLabel.TextStrokeTransparency = 0
+	stunLabel.TextScaled = false
+	stunLabel.TextSize = 11
+	stunLabel.Font = Enum.Font.GothamBold
+	stunLabel.Text = ""
+	stunLabel.Visible = false
+	stunLabel.Parent = billboardGui
 
 	local fill = Instance.new("Frame")
 	fill.Name = "Fill"
@@ -323,6 +467,27 @@ local function updateHeroHealthBar(Constants, humanoid, rootPart)
 	if levelLabel and player then
 		levelLabel.Text = ("%s Lv.%d")
 			:format(heroConfig.DisplayName or getHeroArchetypeName(player, Constants), getHeroLevel(player, Constants))
+	end
+end
+
+local function updateHeroStunLabel(rootPart, player)
+	local billboardGui = heroHealthGuiByRoot[rootPart]
+	if not billboardGui or not billboardGui.Parent or not player then
+		return
+	end
+
+	local stunLabel = billboardGui:FindFirstChild("StunLabel")
+	if not stunLabel then
+		return
+	end
+
+	local remaining = math.max((player:GetAttribute("StunnedUntil") or 0) - Workspace:GetServerTimeNow(), 0)
+	if remaining > 0 then
+		stunLabel.Visible = true
+		stunLabel.Text = ("Dizzy %.1fs"):format(remaining)
+	else
+		stunLabel.Visible = false
+		stunLabel.Text = ""
 	end
 end
 
@@ -364,9 +529,9 @@ local function startRegenLoop(Constants, humanoid, rootPart)
 			end
 
 			local player = Players:GetPlayerFromCharacter(rootPart.Parent)
-			local spawnPart = getSpawnPart(Constants)
+			local spawnPart = getSpawnPart(Constants, player)
 			if player and spawnPart then
-				if isWithinSpawnHealZone(rootPart.Position, spawnPart, Constants.Heroes.SpawnHealRadius or 12) then
+				if isWithinSpawnHealZone(rootPart.Position, spawnPart) then
 					humanoid.Health = humanoid.MaxHealth
 					updateHeroHealthBar(Constants, humanoid, rootPart)
 				end
@@ -389,13 +554,75 @@ local function startRegenLoop(Constants, humanoid, rootPart)
 end
 
 local function moveCharacterToSpawn(Constants, character)
+	local player = Players:GetPlayerFromCharacter(character)
 	local _, rootPart = getCharacterParts(character)
-	local spawnPart = getSpawnPart(Constants)
+	local spawnPart = getSpawnPart(Constants, player)
 	if not rootPart or not spawnPart then
 		return
 	end
 
 	rootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
+end
+
+local function movePlayerToAssignedSpawn(Constants, player)
+	if not player or not player.Character then
+		return
+	end
+
+	moveCharacterToSpawn(Constants, player.Character)
+end
+
+function finalizeTeamSelections(Constants)
+	if matchServiceRef and matchServiceRef.IsSelectionFinalized and matchServiceRef.FinalizeSelections then
+		matchServiceRef.FinalizeSelections(Constants)
+		for _, player in Players:GetPlayers() do
+			movePlayerToAssignedSpawn(Constants, player)
+		end
+		return
+	end
+
+	if selectionFinalized then
+		return
+	end
+
+	selectionFinalized = true
+
+	local redCount = 0
+	local blueCount = 0
+	local unassignedPlayers = {}
+
+	for _, player in Players:GetPlayers() do
+		local selectedTeam = player:GetAttribute("SelectedTeam")
+		if selectedTeam == Constants.Teams.Red then
+			redCount += 1
+		elseif selectedTeam == Constants.Teams.Blue then
+			blueCount += 1
+		else
+			table.insert(unassignedPlayers, player)
+		end
+	end
+
+	table.sort(unassignedPlayers, function(a, b)
+		return a.UserId < b.UserId
+	end)
+
+	for _, player in unassignedPlayers do
+		local assignedTeam = getAutoBalancedTeam(Constants, redCount, blueCount)
+		player:SetAttribute("SelectedTeam", assignedTeam)
+		if assignedTeam == Constants.Teams.Red then
+			redCount += 1
+		else
+			blueCount += 1
+		end
+	end
+
+	for _, player in Players:GetPlayers() do
+		local assignedTeam = player:GetAttribute("SelectedTeam") or Constants.Teams.Default
+		player:SetAttribute("TeamSide", assignedTeam)
+		player:SetAttribute("TeamSelectionLocked", true)
+		player:SetAttribute("HeroSelectionLocked", true)
+		movePlayerToAssignedSpawn(Constants, player)
+	end
 end
 
 local function onHeroDied(Constants, player)
@@ -495,6 +722,14 @@ local function setupCharacter(Constants, player, character)
 	end)
 end
 
+local function bindSelectionLockTeleport(Constants, player)
+	player:GetAttributeChangedSignal("TeamSelectionLocked"):Connect(function()
+		if player:GetAttribute("TeamSelectionLocked") == true then
+			movePlayerToAssignedSpawn(Constants, player)
+		end
+	end)
+end
+
 function HeroService.Start(Constants)
 	if started then
 		return
@@ -504,6 +739,14 @@ function HeroService.Start(Constants)
 
 	Players.PlayerAdded:Connect(function(player)
 		initializeProgressionAttributes(Constants, player)
+		bindSelectionLockTeleport(Constants, player)
+		if matchServiceRef and matchServiceRef.IsSelectionFinalized and matchServiceRef.IsSelectionFinalized() then
+			local assignedTeam = getResolvedTeamName(Constants, player) or Constants.Teams.Default
+			player:SetAttribute("SelectedTeam", assignedTeam)
+			player:SetAttribute("TeamSide", assignedTeam)
+			player:SetAttribute("TeamSelectionLocked", true)
+			player:SetAttribute("HeroSelectionLocked", true)
+		end
 
 		player.CharacterAdded:Connect(function(character)
 			setupCharacter(Constants, player, character)
@@ -516,6 +759,14 @@ function HeroService.Start(Constants)
 
 	for _, player in Players:GetPlayers() do
 		initializeProgressionAttributes(Constants, player)
+		bindSelectionLockTeleport(Constants, player)
+		if matchServiceRef and matchServiceRef.IsSelectionFinalized and matchServiceRef.IsSelectionFinalized() then
+			local assignedTeam = getResolvedTeamName(Constants, player) or Constants.Teams.Default
+			player:SetAttribute("SelectedTeam", assignedTeam)
+			player:SetAttribute("TeamSide", assignedTeam)
+			player:SetAttribute("TeamSelectionLocked", true)
+			player:SetAttribute("HeroSelectionLocked", true)
+		end
 
 		player.CharacterAdded:Connect(function(character)
 			setupCharacter(Constants, player, character)
@@ -544,6 +795,39 @@ function HeroService.GetHeroArchetypeName(Constants, player)
 	return getHeroArchetypeName(player, Constants)
 end
 
+function HeroService.GetPlayerTeam(Constants, player)
+	return getResolvedTeamName(Constants, player)
+end
+
+function HeroService.GetTeamFromRootPart(Constants, rootPart)
+	if not rootPart then
+		return nil
+	end
+
+	local player = Players:GetPlayerFromCharacter(rootPart.Parent)
+	if not player then
+		return nil
+	end
+
+	return getResolvedTeamName(Constants, player)
+end
+
+function HeroService.GetEnemyTeam(Constants, teamName)
+	if matchServiceRef and matchServiceRef.GetEnemyTeam then
+		return matchServiceRef.GetEnemyTeam(Constants, teamName)
+	end
+
+	if teamName == Constants.Teams.Red then
+		return Constants.Teams.Blue
+	end
+
+	if teamName == Constants.Teams.Blue then
+		return Constants.Teams.Red
+	end
+
+	return nil
+end
+
 function HeroService.GetHeroConfig(Constants, player)
 	return getHeroConfig(Constants, player)
 end
@@ -556,13 +840,15 @@ function HeroService.IsAbilityUnlocked(Constants, player, abilityKey)
 	return isAbilityUnlocked(Constants, player, abilityKey)
 end
 
-function HeroService.GetClosestLivingHero(range, towerPosition)
+function HeroService.GetClosestLivingHero(Constants, range, towerPosition, targetTeamName)
 	local closestPlayer = nil
 	local closestHumanoid = nil
 	local closestRootPart = nil
 	local closestDistance = range
 
 	for _, player in Players:GetPlayers() do
+		local playerTeam = getResolvedTeamName(Constants, player)
+		if targetTeamName == nil or playerTeam == targetTeamName then
 		local humanoid, rootPart = getCharacterParts(player.Character)
 		if humanoid and rootPart and humanoid.Health > 0 then
 			local planarA = Vector2.new(rootPart.Position.X, rootPart.Position.Z)
@@ -575,15 +861,18 @@ function HeroService.GetClosestLivingHero(range, towerPosition)
 				closestRootPart = rootPart
 			end
 		end
+		end
 	end
 
 	return closestPlayer, closestHumanoid, closestRootPart
 end
 
-function HeroService.GetLivingHeroesInRange(range, towerPosition)
+function HeroService.GetLivingHeroesInRange(Constants, range, towerPosition, targetTeamName)
 	local heroes = {}
 
 	for _, player in Players:GetPlayers() do
+		local playerTeam = getResolvedTeamName(Constants, player)
+		if targetTeamName == nil or playerTeam == targetTeamName then
 		local humanoid, rootPart = getCharacterParts(player.Character)
 		if humanoid and rootPart and humanoid.Health > 0 then
 			local distance = getPlanarDistance(rootPart.Position, towerPosition)
@@ -595,6 +884,7 @@ function HeroService.GetLivingHeroesInRange(range, towerPosition)
 					distance = distance,
 				})
 			end
+		end
 		end
 	end
 
@@ -631,6 +921,28 @@ function HeroService.ApplyStun(Constants, player, duration)
 	player:SetAttribute("StunnedUntil", stunEndTime)
 	HeroService.CancelRecall(player)
 	humanoid.WalkSpeed = 0
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if rootPart then
+		updateHeroStunLabel(rootPart, player)
+	end
+
+	task.spawn(function()
+		while player.Parent and (player:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow() do
+			local currentCharacter = player.Character
+			local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+			if not currentRootPart then
+				return
+			end
+			updateHeroStunLabel(currentRootPart, player)
+			task.wait(0.1)
+		end
+
+		local currentCharacter = player.Character
+		local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+		if currentRootPart then
+			updateHeroStunLabel(currentRootPart, player)
+		end
+	end)
 
 	task.delay(duration, function()
 		if not player.Parent then
@@ -648,6 +960,10 @@ function HeroService.ApplyStun(Constants, player, duration)
 		end
 
 		currentHumanoid.WalkSpeed = heroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
+		local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+		if currentRootPart then
+			updateHeroStunLabel(currentRootPart, player)
+		end
 	end)
 
 	return true
@@ -679,9 +995,29 @@ function HeroService.StartRecall(Constants, player)
 	end
 
 	local token = tostring(os.clock())
+	local recallStartPosition = rootPart.Position
 	recallTokensByPlayer[player] = token
 	player:SetAttribute("IsRecalling", true)
 	player:SetAttribute("RecallCountdown", Constants.Heroes.RecallDuration)
+
+	task.spawn(function()
+		while recallTokensByPlayer[player] == token do
+			local activeCharacter = player.Character
+			local activeHumanoid, activeRootPart = getCharacterParts(activeCharacter)
+			if not activeHumanoid or not activeRootPart or activeHumanoid.Health <= 0 then
+				HeroService.CancelRecall(player)
+				return
+			end
+
+			local movedDistance = (activeRootPart.Position - recallStartPosition).Magnitude
+			if activeHumanoid.MoveDirection.Magnitude > 0.05 or movedDistance > 0.75 then
+				HeroService.CancelRecall(player)
+				return
+			end
+
+			task.wait(0.1)
+		end
+	end)
 
 	task.spawn(function()
 		for remaining = Constants.Heroes.RecallDuration - 1, 0, -1 do
@@ -708,7 +1044,7 @@ function HeroService.StartRecall(Constants, player)
 			return
 		end
 
-		local spawnPart = getSpawnPart(Constants)
+		local spawnPart = getSpawnPart(Constants, player)
 		if not spawnPart then
 			return
 		end
@@ -726,7 +1062,11 @@ function HeroService.GetBasicAttackDamage(Constants, player)
 	end
 
 	local heroConfig = getHeroConfig(Constants, player)
-	return getScaledBasicAttackDamage(Constants, heroConfig, getHeroLevel(player, Constants))
+	local damage = getScaledBasicAttackDamage(Constants, heroConfig, getHeroLevel(player, Constants))
+	if getHeroArchetypeName(player, Constants) == "OrcWarrior" and player:GetAttribute("OrcUltimateActive") == true then
+		damage += heroConfig.UltimateBonusAttackDamage or 0
+	end
+	return damage
 end
 
 function HeroService.GetAbilityDamage(Constants, player, abilityKey, baseDamage)
@@ -838,7 +1178,7 @@ function HeroService.AwardExperienceToNearbyHeroes(Constants, position, amount)
 		return
 	end
 
-	for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants.Heroes.ExperienceShareRange, position) do
+	for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants, Constants.Heroes.ExperienceShareRange, position) do
 		HeroService.AwardExperience(Constants, heroInfo.player, amount)
 	end
 end
@@ -873,6 +1213,11 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 	end
 
 	local ownerPlayer = Players:GetPlayerFromCharacter(rootPart.Parent)
+	local ownerTeam = getResolvedTeamName(Constants, ownerPlayer)
+	local enemyTeam = HeroService.GetEnemyTeam(Constants, ownerTeam)
+	if ownerTeam == nil or enemyTeam == nil then
+		return nil
+	end
 	local range = getResolvedBasicAttackRange(Constants, ownerPlayer)
 	local bestHeroTarget = nil
 	local bestHeroDistance = math.huge
@@ -884,7 +1229,13 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 			return
 		end
 
-		local health = candidate:GetAttribute("Health") or 0
+		local health = candidate:GetAttribute("Health")
+		if candidate.Name == "HumanoidRootPart" then
+			local humanoid = candidate.Parent and candidate.Parent:FindFirstChildOfClass("Humanoid")
+			health = humanoid and humanoid.Health or 0
+		else
+			health = health or 0
+		end
 		if health <= 0 then
 			return
 		end
@@ -916,13 +1267,23 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 	local minionFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
 	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
 	if enemyHeroFolder then
-		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
-		considerHeroTarget(enemyHero)
+		for _, candidate in enemyHeroFolder:GetChildren() do
+			if candidate:IsA("BasePart")
+				and candidate:GetAttribute("IsEnemyHero") == true
+				and candidate:GetAttribute("TeamSide") == enemyTeam then
+				considerHeroTarget(candidate)
+			end
+		end
+	end
+
+	for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants, range, rootPart.Position, enemyTeam) do
+		considerHeroTarget(heroInfo.rootPart)
 	end
 
 	if minionFolder then
+		local targetMinionName = ownerTeam == Constants.Teams.Blue and Constants.Minions.RedName or Constants.Minions.Name
 		for _, candidate in minionFolder:GetChildren() do
-			if candidate:IsA("BasePart") and candidate.Name == Constants.Minions.Name then
+			if candidate:IsA("BasePart") and candidate.Name == targetMinionName then
 				considerStructureTarget(candidate)
 			end
 		end
@@ -935,8 +1296,11 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 	local towerFolder = Workspace:FindFirstChild(Constants.Towers.TowerFolderName)
 		or Workspace:FindFirstChild("Tower")
 		or Workspace:FindFirstChild("Towers")
+	local targetTowerNames = ownerTeam == Constants.Teams.Blue
+		and (Constants.Towers.RedTowerNames or {})
+		or (Constants.Towers.BlueTowerNames or {})
 	if towerFolder then
-		for _, towerName in Constants.Towers.BlueTowerNames or {} do
+		for _, towerName in targetTowerNames do
 			local tower = towerFolder:FindFirstChild(towerName)
 			considerStructureTarget(tower)
 		end
@@ -944,8 +1308,9 @@ function HeroService.GetBasicAttackTarget(Constants, rootPart)
 
 	local basesFolder = Workspace:FindFirstChild(Constants.Bases.FolderName)
 	if basesFolder then
-		local blueBase = basesFolder:FindFirstChild(Constants.Bases.BlueBaseName)
-		considerStructureTarget(blueBase)
+		local baseName = ownerTeam == Constants.Teams.Blue and Constants.Bases.RedBaseName or Constants.Bases.BlueBaseName
+		local enemyBase = basesFolder:FindFirstChild(baseName)
+		considerStructureTarget(enemyBase)
 	end
 
 	return bestStructureTarget
@@ -1030,6 +1395,9 @@ function HeroService.SetHeroArchetype(Constants, player, archetypeName)
 
 	initializeProgressionAttributes(Constants, player)
 	player:SetAttribute("HeroArchetype", archetypeName)
+	if matchServiceRef and matchServiceRef.SetPlayerHeroArchetype then
+		matchServiceRef.SetPlayerHeroArchetype(Constants, player, archetypeName)
+	end
 	player:SetAttribute("HeroSelectionLocked", true)
 	player:SetAttribute("OrcUltimateActive", false)
 	player:SetAttribute("UltimateEndTime", 0)
@@ -1052,6 +1420,39 @@ function HeroService.SetHeroArchetype(Constants, player, archetypeName)
 	player:SetAttribute("HeroSkillPoints", math.max(level - 1, 0))
 	player:LoadCharacter()
 	return true, "ok"
+end
+
+function HeroService.SetSelectedTeam(Constants, player, teamName)
+	if matchServiceRef and matchServiceRef.SetSelectedTeam then
+		return matchServiceRef.SetSelectedTeam(Constants, player, teamName)
+	end
+
+	if not player then
+		return false, "invalid_player"
+	end
+
+	if teamName ~= Constants.Teams.Red and teamName ~= Constants.Teams.Blue then
+		return false, "invalid_team"
+	end
+
+	if selectionFinalized or (player:GetAttribute("HeroSelectionEndsAt") or 0) <= Workspace:GetServerTimeNow() then
+		return false, "selection_locked"
+	end
+
+	initializeProgressionAttributes(Constants, player)
+	if player:GetAttribute("SelectedTeam") ~= teamName
+		and getSelectedTeamCount(teamName, player) >= (Constants.Teams.TeamSize or math.huge)
+	then
+		return false, "team_full"
+	end
+
+	player:SetAttribute("SelectedTeam", teamName)
+	player:SetAttribute("TeamSide", teamName)
+	return true, "ok"
+end
+
+function HeroService.BindDependencies(matchService)
+	matchServiceRef = matchService
 end
 
 return HeroService

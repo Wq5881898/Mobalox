@@ -1,12 +1,19 @@
 local Workspace = game:GetService("Workspace")
 
 local TowerService = {}
+local ENABLE_TEAM_DEBUG = false
 
 local started = false
 local healthGuiByTower = {}
 local lastAttackTimeByTower = {}
 local originalColorByTower = {}
 local aggroByTower = {}
+
+local function debugTowerTeamLog(message)
+	if ENABLE_TEAM_DEBUG then
+		print("[TowerTeamDebug] " .. message)
+	end
+end
 
 local function getTowerFolder(towerFolderName)
 	return Workspace:FindFirstChild(towerFolderName)
@@ -41,6 +48,77 @@ local function getPlanarDistance(a, b)
 	local a2 = Vector2.new(a.X, a.Z)
 	local b2 = Vector2.new(b.X, b.Z)
 	return (a2 - b2).Magnitude
+end
+
+local function getStructureEdgeDistance(structure, target)
+	if not structure or not target or not structure:IsA("BasePart") or not target:IsA("BasePart") then
+		return math.huge
+	end
+
+	local centerDistance = getPlanarDistance(structure.Position, target.Position)
+	local structureRadius = math.max(structure.Size.X, structure.Size.Z) * 0.5
+	local targetRadius = math.max(target.Size.X, target.Size.Z) * 0.5
+	return math.max(centerDistance - structureRadius - targetRadius, 0)
+end
+
+local function getTowerTeamName(Constants, tower)
+	if not tower then
+		return nil
+	end
+
+	for _, towerName in Constants.Towers.RedTowerNames or {} do
+		if tower.Name == towerName then
+			return Constants.Teams.Red
+		end
+	end
+
+	for _, towerName in Constants.Towers.BlueTowerNames or {} do
+		if tower.Name == towerName then
+			return Constants.Teams.Blue
+		end
+	end
+
+	if string.find(tower.Name, "Red", 1, true) == 1 then
+		return Constants.Teams.Red
+	elseif string.find(tower.Name, "Blue", 1, true) == 1 then
+		return Constants.Teams.Blue
+	end
+
+	return nil
+end
+
+local function getTargetTeamName(Constants, HeroService, target)
+	if not target or not target.Parent or not target:IsA("BasePart") then
+		return nil
+	end
+
+	if target:GetAttribute("IsEnemyHero") == true then
+		local teamName = target:GetAttribute("TeamSide")
+		if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
+			return teamName
+		end
+	end
+
+	if target.Name == "HumanoidRootPart" then
+		return HeroService and HeroService.GetTeamFromRootPart(Constants, target) or nil
+	end
+
+	local minionTeamName = target:GetAttribute("TeamName")
+	if minionTeamName == Constants.Teams.Red or minionTeamName == Constants.Teams.Blue then
+		return minionTeamName
+	end
+
+	return nil
+end
+
+local function isEnemyTargetForTower(Constants, HeroService, tower, target)
+	local towerTeamName = getTowerTeamName(Constants, tower)
+	local targetTeamName = getTargetTeamName(Constants, HeroService, target)
+	if not towerTeamName or not targetTeamName then
+		return false
+	end
+
+	return towerTeamName ~= targetTeamName
 end
 
 local function playTowerBeam(towerConfig, tower, target)
@@ -167,7 +245,7 @@ local function getTowerAggroTable(tower)
 	return aggroTable
 end
 
-local function clearInvalidAggroEntries(Constants, tower)
+local function clearInvalidAggroEntries(Constants, HeroService, tower)
 	local aggroTable = getTowerAggroTable(tower)
 	local range = Constants.Towers.AttackRange
 
@@ -177,8 +255,10 @@ local function clearInvalidAggroEntries(Constants, tower)
 		if not target or not target.Parent then
 			shouldRemove = true
 		elseif target:IsA("BasePart") then
-			local distance = getPlanarDistance(target.Position, tower.Position)
+			local distance = getStructureEdgeDistance(tower, target)
 			if distance > range then
+				shouldRemove = true
+			elseif not isEnemyTargetForTower(Constants, HeroService, tower, target) then
 				shouldRemove = true
 			elseif target.Name == "HumanoidRootPart" then
 				local character = target.Parent
@@ -202,12 +282,12 @@ local function clearInvalidAggroEntries(Constants, tower)
 	end
 end
 
-local function seedRedTowerAggro(Constants, tower, minionFolder)
+local function seedRedTowerAggro(Constants, HeroService, EnemyHeroService, tower, minionFolder)
 	local aggroTable = getTowerAggroTable(tower)
 	for _, candidate in minionFolder:GetChildren() do
 		if candidate:IsA("BasePart") and candidate.Name == Constants.Towers.TargetMinionName then
 			local health = candidate:GetAttribute("Health") or 0
-			local distance = getPlanarDistance(candidate.Position, tower.Position)
+			local distance = getStructureEdgeDistance(tower, candidate)
 			if health > 0 and distance <= Constants.Towers.AttackRange then
 				local currentAggro = aggroTable[candidate]
 				if currentAggro == nil or currentAggro < Constants.Towers.BaseMinionAggro then
@@ -217,23 +297,35 @@ local function seedRedTowerAggro(Constants, tower, minionFolder)
 		end
 	end
 
-	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
-	if enemyHeroFolder then
-		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
-		if enemyHero and enemyHero:IsA("BasePart") then
-			local health = enemyHero:GetAttribute("Health") or 0
-			local distance = getPlanarDistance(enemyHero.Position, tower.Position)
-			if health > 0 and distance <= Constants.Towers.AttackRange then
-				local currentAggro = aggroTable[enemyHero]
-				if currentAggro == nil then
-					aggroTable[enemyHero] = Constants.Towers.BaseHeroAggro
-				end
+	for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants, Constants.Towers.AttackRange, tower.Position, Constants.Teams.Blue) do
+		local currentAggro = aggroTable[heroInfo.rootPart]
+		if currentAggro == nil then
+			aggroTable[heroInfo.rootPart] = Constants.Towers.BaseHeroAggro
+		end
+	end
+
+	if EnemyHeroService then
+		local enemyHero = EnemyHeroService.GetClosestEnemyHero(
+			Constants,
+			tower.Position,
+			Constants.Towers.AttackRange,
+			Constants.Teams.Red
+		)
+		debugTowerTeamLog(("seedRedTowerAggro tower=%s requester=%s gotEnemyHero=%s"):format(
+			tower.Name,
+			Constants.Teams.Red,
+			enemyHero and (enemyHero.Name .. ":" .. tostring(enemyHero:GetAttribute("TeamSide"))) or "nil"
+		))
+		if enemyHero then
+			local currentAggro = aggroTable[enemyHero]
+			if currentAggro == nil then
+				aggroTable[enemyHero] = Constants.Towers.BaseHeroAggro
 			end
 		end
 	end
 end
 
-local function seedBlueTowerAggro(Constants, HeroService, tower)
+local function seedBlueTowerAggro(Constants, HeroService, EnemyHeroService, tower)
 	local aggroTable = getTowerAggroTable(tower)
 
 	local minionFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
@@ -241,7 +333,7 @@ local function seedBlueTowerAggro(Constants, HeroService, tower)
 		for _, candidate in minionFolder:GetChildren() do
 			if candidate:IsA("BasePart") and candidate.Name == Constants.Towers.BlueTargetMinionName then
 				local health = candidate:GetAttribute("Health") or 0
-				local distance = getPlanarDistance(candidate.Position, tower.Position)
+				local distance = getStructureEdgeDistance(tower, candidate)
 				if health > 0 and distance <= Constants.Towers.AttackRange then
 					local currentAggro = aggroTable[candidate]
 					if currentAggro == nil or currentAggro < Constants.Towers.BaseMinionAggro then
@@ -252,10 +344,35 @@ local function seedBlueTowerAggro(Constants, HeroService, tower)
 		end
 	end
 
-	for _, heroInfo in HeroService.GetLivingHeroesInRange(Constants.Towers.AttackRange, tower.Position) do
+	for _, heroInfo in HeroService.GetLivingHeroesInRange(
+		Constants,
+		Constants.Towers.AttackRange,
+		tower.Position,
+		Constants.Teams.Red
+	) do
 		local currentAggro = aggroTable[heroInfo.rootPart]
 		if currentAggro == nil then
 			aggroTable[heroInfo.rootPart] = Constants.Towers.BaseHeroAggro
+		end
+	end
+
+	if EnemyHeroService then
+		local enemyHero = EnemyHeroService.GetClosestEnemyHero(
+			Constants,
+			tower.Position,
+			Constants.Towers.AttackRange,
+			Constants.Teams.Blue
+		)
+		debugTowerTeamLog(("seedBlueTowerAggro tower=%s requester=%s gotEnemyHero=%s"):format(
+			tower.Name,
+			Constants.Teams.Blue,
+			enemyHero and (enemyHero.Name .. ":" .. tostring(enemyHero:GetAttribute("TeamSide"))) or "nil"
+		))
+		if enemyHero then
+			local currentAggro = aggroTable[enemyHero]
+			if currentAggro == nil then
+				aggroTable[enemyHero] = Constants.Towers.BaseHeroAggro
+			end
 		end
 	end
 end
@@ -269,7 +386,7 @@ local function getHighestAggroTarget(Constants, tower)
 	for target, aggroValue in aggroTable do
 		if target and target.Parent then
 			local targetPosition = target.Position
-			local distance = getPlanarDistance(targetPosition, tower.Position)
+			local distance = getStructureEdgeDistance(tower, target)
 			if aggroValue > bestAggro or (aggroValue == bestAggro and distance < bestDistance) then
 				bestAggro = aggroValue
 				bestDistance = distance
@@ -281,12 +398,17 @@ local function getHighestAggroTarget(Constants, tower)
 	return bestTarget
 end
 
-local function attackMinionTower(Constants, MinionService, EnemyHeroService, towerConfig, tower, minionFolder)
-	clearInvalidAggroEntries(Constants, tower)
-	seedRedTowerAggro(Constants, tower, minionFolder)
+local function attackMinionTower(Constants, MinionService, HeroService, EnemyHeroService, towerConfig, tower, minionFolder)
+	clearInvalidAggroEntries(Constants, HeroService, tower)
+	seedRedTowerAggro(Constants, HeroService, EnemyHeroService, tower, minionFolder)
 
 	local target = getHighestAggroTarget(Constants, tower)
 	if not target then
+		return
+	end
+	if not isEnemyTargetForTower(Constants, HeroService, tower, target) then
+		local aggroTable = getTowerAggroTable(tower)
+		aggroTable[target] = nil
 		return
 	end
 
@@ -301,7 +423,31 @@ local function attackMinionTower(Constants, MinionService, EnemyHeroService, tow
 		print(("%s attacked %s"):format(tower.Name, target.Name))
 		tower.Color = towerConfig.AttackFlashColor
 		playTowerBeam(towerConfig, tower, target)
+		if EnemyHeroService.NotifyDamagedByTower then
+			EnemyHeroService.NotifyDamagedByTower(target)
+		end
 		EnemyHeroService.ApplyDamage(Constants, target, towerConfig.AttackDamage)
+		task.delay(0.15, function()
+			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
+				tower.Color = originalColorByTower[tower] or tower.Color
+			end
+		end)
+		return
+	end
+
+	if target.Name == "HumanoidRootPart" and HeroService then
+		local targetCharacter = target.Parent
+		local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
+		if not targetHumanoid or targetHumanoid.Health <= 0 then
+			local aggroTable = getTowerAggroTable(tower)
+			aggroTable[target] = nil
+			return
+		end
+
+		print(("%s attacked hero %s"):format(tower.Name, targetCharacter and targetCharacter.Name or "UnknownHero"))
+		tower.Color = towerConfig.AttackFlashColor
+		playTowerBeam(towerConfig, tower, target)
+		HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage)
 		task.delay(0.15, function()
 			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
 				tower.Color = originalColorByTower[tower] or tower.Color
@@ -321,12 +467,17 @@ local function attackMinionTower(Constants, MinionService, EnemyHeroService, tow
 	end)
 end
 
-local function attackHeroTower(Constants, MinionService, HeroService, towerConfig, tower)
-	clearInvalidAggroEntries(Constants, tower)
-	seedBlueTowerAggro(Constants, HeroService, tower)
+local function attackHeroTower(Constants, MinionService, HeroService, EnemyHeroService, towerConfig, tower)
+	clearInvalidAggroEntries(Constants, HeroService, tower)
+	seedBlueTowerAggro(Constants, HeroService, EnemyHeroService, tower)
 
 	local targetRootPart = getHighestAggroTarget(Constants, tower)
 	if not targetRootPart or not targetRootPart.Parent then
+		return
+	end
+	if not isEnemyTargetForTower(Constants, HeroService, tower, targetRootPart) then
+		local aggroTable = getTowerAggroTable(tower)
+		aggroTable[targetRootPart] = nil
 		return
 	end
 
@@ -337,6 +488,22 @@ local function attackHeroTower(Constants, MinionService, HeroService, towerConfi
 	end
 
 	lastAttackTimeByTower[tower] = now
+	if targetRootPart:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
+		print(("%s attacked %s"):format(tower.Name, targetRootPart.Name))
+		tower.Color = towerConfig.AttackFlashColor
+			playTowerBeam(towerConfig, tower, targetRootPart)
+			if EnemyHeroService.NotifyDamagedByTower then
+				EnemyHeroService.NotifyDamagedByTower(targetRootPart)
+			end
+		EnemyHeroService.ApplyDamage(Constants, targetRootPart, towerConfig.AttackDamage)
+		task.delay(0.15, function()
+			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
+				tower.Color = originalColorByTower[tower] or tower.Color
+			end
+		end)
+		return
+	end
+
 	if targetRootPart.Name == Constants.Towers.BlueTargetMinionName then
 		print(("%s attacked %s"):format(tower.Name, targetRootPart.Name))
 		tower.Color = towerConfig.AttackFlashColor
@@ -412,7 +579,7 @@ function TowerService.Start(Constants, MinionService, HeroService, EnemyHeroServ
 				if tower.Parent then
 					local towerHealth = tower:GetAttribute("Health") or towerConfig.MaxHealth
 					if towerHealth > 0 then
-						attackMinionTower(Constants, MinionService, EnemyHeroService, towerConfig, tower, minionFolder)
+						attackMinionTower(Constants, MinionService, HeroService, EnemyHeroService, towerConfig, tower, minionFolder)
 					end
 				end
 			end
@@ -421,7 +588,7 @@ function TowerService.Start(Constants, MinionService, HeroService, EnemyHeroServ
 				if tower.Parent then
 					local towerHealth = tower:GetAttribute("Health") or towerConfig.MaxHealth
 					if towerHealth > 0 and HeroService then
-						attackHeroTower(Constants, MinionService, HeroService, towerConfig, tower)
+						attackHeroTower(Constants, MinionService, HeroService, EnemyHeroService, towerConfig, tower)
 					end
 				end
 			end
@@ -482,7 +649,7 @@ function TowerService.NotifyHeroAttackedTower(Constants, tower, heroRootPart)
 		return
 	end
 
-	local distance = getPlanarDistance(heroRootPart.Position, tower.Position)
+	local distance = getStructureEdgeDistance(tower, heroRootPart)
 	if distance > Constants.Towers.AttackRange then
 		return
 	end
@@ -497,16 +664,20 @@ function TowerService.NotifyHeroAttackedEnemyHero(Constants, heroRootPart)
 		return
 	end
 
+	local heroTeamName = HeroService and HeroService.GetTeamFromRootPart(Constants, heroRootPart) or nil
+	local enemyTowerNames = heroTeamName == Constants.Teams.Blue
+		and (Constants.Towers.RedTowerNames or {})
+		or (Constants.Towers.BlueTowerNames or {})
 	local towerFolder = getTowerFolder(Constants.Towers.TowerFolderName)
 	if not towerFolder then
 		return
 	end
 
-	for _, towerName in Constants.Towers.BlueTowerNames or {} do
+	for _, towerName in enemyTowerNames do
 		local tower = towerFolder:FindFirstChild(towerName)
 		if tower and tower:IsA("BasePart") then
 			local towerHealth = tower:GetAttribute("Health") or 0
-			local distance = getPlanarDistance(heroRootPart.Position, tower.Position)
+			local distance = getStructureEdgeDistance(tower, heroRootPart)
 			if towerHealth > 0 and distance <= Constants.Towers.AttackRange then
 				local aggroTable = getTowerAggroTable(tower)
 				local currentAggro = aggroTable[heroRootPart] or Constants.Towers.BaseHeroAggro
@@ -516,7 +687,7 @@ function TowerService.NotifyHeroAttackedEnemyHero(Constants, heroRootPart)
 	end
 end
 
-function TowerService.NotifyEnemyHeroAttackedHero(Constants, enemyHeroPart)
+function TowerService.NotifyEnemyHeroAttackedHero(Constants, enemyHeroPart, enemyHeroTeamName)
 	if not enemyHeroPart or not enemyHeroPart.Parent then
 		return
 	end
@@ -526,11 +697,14 @@ function TowerService.NotifyEnemyHeroAttackedHero(Constants, enemyHeroPart)
 		return
 	end
 
-	for _, towerName in Constants.Towers.RedTowerNames or {} do
+	local targetTowerNames = enemyHeroTeamName == Constants.Teams.Red
+		and (Constants.Towers.BlueTowerNames or {})
+		or (Constants.Towers.RedTowerNames or {})
+	for _, towerName in targetTowerNames do
 		local tower = towerFolder:FindFirstChild(towerName)
 		if tower and tower:IsA("BasePart") then
 			local towerHealth = tower:GetAttribute("Health") or 0
-			local distance = getPlanarDistance(enemyHeroPart.Position, tower.Position)
+			local distance = getStructureEdgeDistance(tower, enemyHeroPart)
 			if towerHealth > 0 and distance <= Constants.Towers.AttackRange then
 				local aggroTable = getTowerAggroTable(tower)
 				local currentAggro = aggroTable[enemyHeroPart] or Constants.Towers.BaseHeroAggro

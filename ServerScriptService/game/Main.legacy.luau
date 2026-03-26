@@ -1,4 +1,4 @@
-print("Server Main started")
+print("Server Main started [ROOM-PATCH-20260325-1]")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -47,6 +47,20 @@ if not combatServiceModule or not combatServiceModule:IsA("ModuleScript") then
 end
 
 local CombatService = require(combatServiceModule)
+local matchServiceModule = gameFolder:FindFirstChild("MatchService")
+	or gameFolder:FindFirstChild("MatchService.legacy")
+
+if not matchServiceModule or not matchServiceModule:IsA("ModuleScript") then
+	error("Missing MatchService ModuleScript under ServerScriptService.Game.")
+end
+
+local MatchService = require(matchServiceModule)
+local roomServiceModule = gameFolder:FindFirstChild("RoomService")
+	or gameFolder:FindFirstChild("RoomService.legacy")
+local RoomService = nil
+if roomServiceModule and roomServiceModule:IsA("ModuleScript") then
+	RoomService = require(roomServiceModule)
+end
 local minionServiceModule = gameFolder:FindFirstChild("MinionService")
 	or gameFolder:FindFirstChild("MinionService.legacy")
 
@@ -67,6 +81,7 @@ local heroServiceModule = gameFolder:FindFirstChild("HeroService")
 	or gameFolder:FindFirstChild("HeroService.legacy")
 
 if not heroServiceModule or not heroServiceModule:IsA("ModuleScript") then
+
 	error("Missing HeroService ModuleScript under ServerScriptService.Game.")
 end
 
@@ -79,7 +94,8 @@ if not enemyHeroServiceModule or not enemyHeroServiceModule:IsA("ModuleScript") 
 end
 
 local EnemyHeroService = require(enemyHeroServiceModule)
-EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService)
+HeroService.BindDependencies(MatchService)
+EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService, MatchService)
 local baseServiceModule = gameFolder:FindFirstChild("BaseService")
 	or gameFolder:FindFirstChild("BaseService.legacy")
 
@@ -88,10 +104,83 @@ if not baseServiceModule or not baseServiceModule:IsA("ModuleScript") then
 end
 
 local BaseService = require(baseServiceModule)
+local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
+print("[Main] roomModeEnabled =", roomModeEnabled)
 
+if RoomService and RoomService.Start then
+	RoomService.Start(Constants)
+else
+	print("[Main] RoomService missing or invalid")
+end
+if not roomModeEnabled then
+	MatchService.Start(Constants)
+end
 HeroService.Start(Constants)
 BaseService.Start(Constants, MinionService, HeroService, EnemyHeroService)
 TowerService.Start(Constants, MinionService, HeroService, EnemyHeroService)
 EnemyHeroService.Start(Constants, HeroService, TowerService)
 CombatService.Start(Constants)
 MinionService.Start(Constants)
+
+if roomModeEnabled then
+	local function tryStartRoomAiHero()
+		if workspace:GetAttribute("RoomMatchActive") == true and (workspace:GetAttribute("RoomAiSlots") or 0) > 0 then
+			EnemyHeroService.Start(Constants, HeroService, TowerService)
+		else
+			EnemyHeroService.Start(Constants, HeroService, TowerService)
+		end
+	end
+
+	workspace:GetAttributeChangedSignal("RoomMatchActive"):Connect(tryStartRoomAiHero)
+	workspace:GetAttributeChangedSignal("RoomAiSlots"):Connect(tryStartRoomAiHero)
+	task.defer(tryStartRoomAiHero)
+end
+
+if not roomModeEnabled then
+	task.spawn(function()
+		local selectionEndsAt = workspace:GetAttribute("HeroSelectionEndsAt")
+		if selectionEndsAt then
+			local waitTime = math.max(selectionEndsAt - workspace:GetServerTimeNow(), 0)
+			if waitTime > 0 then
+				task.wait(waitTime + 0.1)
+			end
+		else
+			task.wait(Constants.Heroes.HeroSelectionDuration + 0.1)
+		end
+
+		local function tryStartEnemyHero()
+			if MatchService.IsAiEnabled(Constants) then
+				EnemyHeroService.Start(Constants, HeroService, TowerService)
+				return true
+			end
+
+			return false
+		end
+
+		if tryStartEnemyHero() then
+			return
+		end
+
+		local aiWatcherConnection = nil
+		local aiTeamWatcherConnection = nil
+		local function stopWatchers()
+			if aiWatcherConnection then
+				aiWatcherConnection:Disconnect()
+				aiWatcherConnection = nil
+			end
+			if aiTeamWatcherConnection then
+				aiTeamWatcherConnection:Disconnect()
+				aiTeamWatcherConnection = nil
+			end
+		end
+
+		local function onAiStateChanged()
+			if tryStartEnemyHero() then
+				stopWatchers()
+			end
+		end
+
+		aiWatcherConnection = workspace:GetAttributeChangedSignal("AiActive"):Connect(onAiStateChanged)
+		aiTeamWatcherConnection = workspace:GetAttributeChangedSignal("AiTeam"):Connect(onAiStateChanged)
+	end)
+end

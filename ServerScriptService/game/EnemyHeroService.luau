@@ -12,12 +12,20 @@ local healthGui = nil
 local heroServiceRef = nil
 local towerServiceRef = nil
 local minionServiceRef = nil
+local matchServiceRef = nil
 local enemyHeroLevel = nil
 local enemyHeroExperience = nil
 local enemyHeroExperienceToNextLevel = nil
 local currentState = "Push"
 local recallToken = nil
 local recentPlayerContributors = {}
+local activeEnemyHeroTeam = nil
+local recentMinionDamage = 0
+local recentMinionDamageTime = 0
+local recentTowerDamageTime = 0
+local lastSiegeSupportTime = 0
+local roomAiHeroesByUnitId = {}
+local roomAiSyncLoopRunning = false
 local gameFolder = ServerScriptService:FindFirstChild("Game")
 	or ServerScriptService:FindFirstChild("game")
 local baseServiceModule = gameFolder and (
@@ -25,10 +33,42 @@ local baseServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("BaseService.legacy")
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
+local ENABLE_TEAM_DEBUG = false
+local ENABLE_SIEGE_DEBUG = false
+local lastSiegeDebugByKey = {}
 
 local getEnemyHeroConfig
 local getEnemyHeroCombatAbilityKeys
 local getAbilityCastRangeForKey
+local getBlueRetreatAnchor
+local getHeroesFolder
+local getEnemyHeroArchetypeName
+local getScaledMaxHealth
+local getEnemyHeroAliveColor
+local runBehaviorLoop
+
+local function debugTeamLog(message)
+	if ENABLE_TEAM_DEBUG then
+		print("[EnemyHeroTeamDebug] " .. message)
+	end
+end
+
+local function debugSiegeLog(key, message, interval)
+	if not ENABLE_SIEGE_DEBUG then
+		return
+	end
+
+	local now = os.clock()
+	local throttleKey = key or "default"
+	local minInterval = interval or 0.35
+	local lastTime = lastSiegeDebugByKey[throttleKey] or 0
+	if now - lastTime < minInterval then
+		return
+	end
+
+	lastSiegeDebugByKey[throttleKey] = now
+	print("[EnemyHeroSiegeDebug] " .. message)
+end
 
 local function getMinionService()
 	if minionServiceRef then
@@ -44,6 +84,283 @@ local function getMinionService()
 	end
 
 	return minionServiceRef
+end
+
+local function getSpawnPartForTeam(Constants, teamName)
+	local spawnFolder = Workspace:FindFirstChild(Constants.EnemyHero.SpawnFolderName)
+		or Workspace:FindFirstChild(Constants.Heroes.SpawnFolderName)
+	if not spawnFolder then
+		return nil
+	end
+	if teamName == Constants.Teams.Red then
+		return spawnFolder:FindFirstChild(Constants.Heroes.RedSpawnPartName)
+	end
+	return spawnFolder:FindFirstChild(Constants.Heroes.BlueSpawnPartName)
+end
+
+local function isRoomAiHeroPart(heroPart)
+	if not heroPart or not heroPart.Parent then
+		return false
+	end
+	local unitId = heroPart:GetAttribute("UnitId")
+	return type(unitId) == "string" and string.sub(unitId, 1, 8) == "ROOM_AI_"
+end
+
+local function getEnemyMinionTargetForRoomAi(Constants, heroPart, teamName)
+	local minionFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
+	if not minionFolder then
+		return nil
+	end
+	local bestTarget = nil
+	local bestDistance = math.huge
+	for _, candidate in minionFolder:GetChildren() do
+		if candidate:IsA("BasePart") then
+			local candidateTeam = candidate:GetAttribute("TeamName")
+			local candidateHealth = candidate:GetAttribute("Health") or 0
+			if candidateTeam and candidateTeam ~= teamName and candidateHealth > 0 then
+				local distance = (candidate.Position - heroPart.Position).Magnitude
+				if distance < bestDistance then
+					bestDistance = distance
+					bestTarget = candidate
+				end
+			end
+		end
+	end
+	return bestTarget, bestDistance
+end
+
+local function getRoomAiIndex(unitId)
+	if type(unitId) ~= "string" then
+		return 1
+	end
+	local indexText = string.match(unitId, "_(%d+)$")
+	return tonumber(indexText) or 1
+end
+
+local function getRoomAiSpawnOffset(unitId)
+	-- Deterministic fan-out around spawn so multiple AI do not stack.
+	local index = math.max(getRoomAiIndex(unitId), 1)
+	local slot = ((index - 1) % 8) + 1
+	local ring = math.floor((index - 1) / 8) + 1
+	local radius = 5 + (ring - 1) * 3
+	local angle = ((slot - 1) / 8) * math.pi * 2
+	return Vector3.new(math.cos(angle) * radius, 2, math.sin(angle) * radius)
+end
+
+local function resolveRoomAiSpawnCFrame(Constants, heroesFolder, spawnPart, unitId, teamName)
+	local baseOffset = getRoomAiSpawnOffset(unitId)
+	local spawnPosition = (spawnPart.CFrame + baseOffset).Position
+	local candidateCFrame = CFrame.new(spawnPosition) * CFrame.Angles(0, 0, math.rad(90))
+
+	local minSeparation = 4.5
+	local pushStep = 2.5
+	for _ = 1, 6 do
+		local overlapped = false
+		for _, existing in heroesFolder:GetChildren() do
+			if existing:IsA("BasePart")
+				and existing:GetAttribute("IsEnemyHero") == true
+				and (existing:GetAttribute("TeamSide") == teamName)
+			then
+				if (existing.Position - candidateCFrame.Position).Magnitude < minSeparation then
+					overlapped = true
+					local away = (candidateCFrame.Position - existing.Position)
+					if away.Magnitude < 0.1 then
+						away = Vector3.new(1, 0, 0)
+					end
+					candidateCFrame = CFrame.new(candidateCFrame.Position + away.Unit * pushStep) * CFrame.Angles(0, 0, math.rad(90))
+					break
+				end
+			end
+		end
+
+		if not overlapped then
+			break
+		end
+	end
+
+	return candidateCFrame
+end
+
+local function spawnRoomAiHero(Constants, unitId, teamName)
+	local heroesFolder = getHeroesFolder(Constants)
+	local spawnPart = getSpawnPartForTeam(Constants, teamName)
+	if not heroesFolder or not spawnPart then
+		return nil
+	end
+
+	local heroPart = Instance.new("Part")
+	heroPart.Name = Constants.EnemyHero.Name
+	heroPart.Shape = Enum.PartType.Cylinder
+	heroPart.Size = Constants.EnemyHero.Size
+	heroPart.Color = getEnemyHeroAliveColor and getEnemyHeroAliveColor(Constants, teamName) or Constants.EnemyHero.Color
+	heroPart.Material = Enum.Material.SmoothPlastic
+	heroPart.Anchored = true
+	heroPart.CanCollide = true
+	heroPart.CanTouch = true
+	heroPart.CanQuery = true
+	heroPart.CFrame = resolveRoomAiSpawnCFrame(Constants, heroesFolder, spawnPart, unitId, teamName)
+	heroPart.Parent = heroesFolder
+
+	local maxHealth = getScaledMaxHealth and getScaledMaxHealth(Constants) or (Constants.EnemyHero.MaxHealth or 300)
+	local roomAiArchetype = getEnemyHeroArchetypeName and getEnemyHeroArchetypeName(Constants) or Constants.EnemyHero.ArchetypeName
+	heroPart:SetAttribute("MaxHealth", maxHealth)
+	heroPart:SetAttribute("Health", maxHealth)
+	heroPart:SetAttribute("IsEnemyHero", true)
+	heroPart:SetAttribute("UnitId", unitId)
+	heroPart:SetAttribute("ControllerType", "AI")
+	heroPart:SetAttribute("UnitHeroArchetype", roomAiArchetype)
+	heroPart:SetAttribute("TeamSide", teamName)
+	heroPart:SetAttribute("AIState", "Push")
+	heroPart:SetAttribute("LastStableAIState", "Push")
+	heroPart:SetAttribute("RecallToken", nil)
+	heroPart:SetAttribute("StunnedUntil", 0)
+	heroPart:SetAttribute("RecentMinionDamage", 0)
+	heroPart:SetAttribute("RecentMinionDamageTime", 0)
+	heroPart:SetAttribute("RecentTowerDamageTime", 0)
+	heroPart:SetAttribute("LastSiegeSupportTime", 0)
+
+	roomAiHeroesByUnitId[unitId] = {
+		Part = heroPart,
+		Team = teamName,
+	}
+	if runBehaviorLoop then
+		runBehaviorLoop(Constants, heroServiceRef, towerServiceRef, heroPart)
+	end
+	return heroPart
+end
+
+local function destroyRoomAiHero(unitId)
+	local entry = roomAiHeroesByUnitId[unitId]
+	if not entry then
+		return
+	end
+	if entry.Part and entry.Part.Parent then
+		entry.Part:Destroy()
+	end
+	roomAiHeroesByUnitId[unitId] = nil
+end
+
+local function syncRoomAiHeroes(Constants)
+	local desiredRed = tonumber(Workspace:GetAttribute("RoomAiRedSlots")) or 0
+	local desiredBlue = tonumber(Workspace:GetAttribute("RoomAiBlueSlots")) or 0
+	if Workspace:GetAttribute("RoomMatchActive") ~= true then
+		desiredRed = 0
+		desiredBlue = 0
+	end
+
+	local function syncTeam(teamName, desiredCount)
+		for index = 1, desiredCount do
+			local unitId = ("ROOM_AI_%s_%d"):format(teamName, index)
+			local entry = roomAiHeroesByUnitId[unitId]
+			if not entry or not entry.Part or not entry.Part.Parent then
+				spawnRoomAiHero(Constants, unitId, teamName)
+			end
+		end
+
+		local toDestroy = {}
+		for unitId, entry in roomAiHeroesByUnitId do
+			if entry.Team == teamName then
+				local expectedPrefix = ("ROOM_AI_%s_"):format(teamName)
+				local numberText = string.match(unitId, "^" .. expectedPrefix .. "(%d+)$")
+				local index = tonumber(numberText) or math.huge
+				if index > desiredCount then
+					table.insert(toDestroy, unitId)
+				end
+			end
+		end
+		for _, unitId in toDestroy do
+			destroyRoomAiHero(unitId)
+		end
+	end
+
+	syncTeam(Constants.Teams.Red, desiredRed)
+	syncTeam(Constants.Teams.Blue, desiredBlue)
+end
+
+local function getPlayerTeam(Constants, player)
+	if matchServiceRef and matchServiceRef.GetPlayerTeam then
+		return matchServiceRef.GetPlayerTeam(Constants, player)
+	end
+
+	if heroServiceRef and heroServiceRef.GetPlayerTeam then
+		return heroServiceRef.GetPlayerTeam(Constants, player)
+	end
+
+	local teamName = player and (player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")) or nil
+	if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
+		return teamName
+	end
+
+	return nil
+end
+
+local function getEnemyHeroTeam(Constants, heroPart)
+	if heroPart and heroPart.Parent then
+		local liveTeam = heroPart:GetAttribute("TeamSide")
+		if liveTeam == Constants.Teams.Red or liveTeam == Constants.Teams.Blue then
+			return liveTeam
+		end
+	end
+
+	if activeEnemyHeroTeam == Constants.Teams.Red or activeEnemyHeroTeam == Constants.Teams.Blue then
+		return activeEnemyHeroTeam
+	end
+
+	if matchServiceRef and matchServiceRef.GetAiTeam then
+		local rosterTeam = matchServiceRef.GetAiTeam(Constants)
+		if rosterTeam == Constants.Teams.Red or rosterTeam == Constants.Teams.Blue then
+			return rosterTeam
+		end
+	end
+
+	if enemyHero and enemyHero.Parent then
+		local liveTeam = enemyHero:GetAttribute("TeamSide")
+		if liveTeam == Constants.Teams.Red or liveTeam == Constants.Teams.Blue then
+			return liveTeam
+		end
+	end
+
+	local redCount = 0
+	local blueCount = 0
+	for _, player in Players:GetPlayers() do
+		local teamName = getPlayerTeam(Constants, player)
+		if teamName == Constants.Teams.Red then
+			redCount += 1
+		elseif teamName == Constants.Teams.Blue then
+			blueCount += 1
+		end
+	end
+
+	if redCount < blueCount then
+		return Constants.Teams.Red
+	end
+
+	if blueCount < redCount then
+		return Constants.Teams.Blue
+	end
+
+	return Constants.Teams.Blue
+end
+
+local function getEnemyHeroEnemyTeam(Constants, heroPart)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
+	if enemyHeroTeam == Constants.Teams.Red then
+		return Constants.Teams.Blue
+	end
+
+	if enemyHeroTeam == Constants.Teams.Blue then
+		return Constants.Teams.Red
+	end
+
+	return nil
+end
+
+getEnemyHeroAliveColor = function(Constants, teamName)
+	if teamName == Constants.Teams.Red then
+		return Constants.EnemyHero.RedColor or Color3.fromRGB(255, 110, 110)
+	end
+
+	return Constants.EnemyHero.BlueColor or Constants.EnemyHero.Color
 end
 
 local function getPlanarDistance(a, b)
@@ -63,19 +380,14 @@ local function getPlanarDirection(fromPosition, toPosition)
 	return planarOffset.Unit, distance
 end
 
-local function isWithinSpawnHealZone(position, spawnPart, extraRadius)
+local function isWithinSpawnHealZone(position, spawnPart)
 	if not position or not spawnPart then
 		return false
 	end
 
-	local planarDistance = getPlanarDistance(position, spawnPart.Position)
-	if planarDistance <= extraRadius then
-		return true
-	end
-
 	local localPoint = spawnPart.CFrame:PointToObjectSpace(position)
-	local halfX = (spawnPart.Size.X * 0.5) + extraRadius
-	local halfZ = (spawnPart.Size.Z * 0.5) + extraRadius
+	local halfX = spawnPart.Size.X * 0.5
+	local halfZ = spawnPart.Size.Z * 0.5
 	return math.abs(localPoint.X) <= halfX and math.abs(localPoint.Z) <= halfZ
 end
 
@@ -114,7 +426,7 @@ local function playAbilityProjectile(Constants, abilityRules, abilityKey, startP
 	end)
 end
 
-local function getHeroesFolder(Constants)
+getHeroesFolder = function(Constants)
 	local folder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
 	if folder then
 		return folder
@@ -153,13 +465,19 @@ local function playBasicAttackFx(Constants, heroPart, targetRootPart)
 	playCombatFx:FireAllClients("BasicAttack", startPosition, targetRootPart.Position, attackStyle)
 end
 
-local function getSpawnPart(Constants)
+local function getSpawnPart(Constants, heroPart)
 	local spawnFolder = Workspace:FindFirstChild(Constants.EnemyHero.SpawnFolderName)
 	if not spawnFolder then
 		return nil
 	end
 
-	return spawnFolder:FindFirstChild(Constants.EnemyHero.SpawnPartName)
+	local teamName = getEnemyHeroTeam(Constants, heroPart)
+	local spawnPartName = teamName == Constants.Teams.Red
+		and (Constants.Heroes.RedSpawnPartName or "RedSpawn")
+		or (Constants.Heroes.BlueSpawnPartName or Constants.EnemyHero.SpawnPartName)
+
+	return spawnFolder:FindFirstChild(spawnPartName)
+		or spawnFolder:FindFirstChild(Constants.EnemyHero.SpawnPartName)
 end
 
 local function getMinionFolder(Constants)
@@ -177,7 +495,14 @@ local function removeHealthBar()
 	healthGui = nil
 end
 
-local function getEnemyHeroArchetypeName(Constants)
+getEnemyHeroArchetypeName = function(Constants)
+	if matchServiceRef and matchServiceRef.GetAiEntry then
+		local aiEntry = matchServiceRef.GetAiEntry(Constants)
+		if aiEntry and aiEntry.HeroArchetype and Constants.HeroArchetypes[aiEntry.HeroArchetype] then
+			return aiEntry.HeroArchetype
+		end
+	end
+
 	local archetypeName = Constants.EnemyHero.ArchetypeName
 	if archetypeName and Constants.HeroArchetypes[archetypeName] then
 		return archetypeName
@@ -220,7 +545,7 @@ local function getCurrentLevel(Constants)
 	return enemyHeroLevel or Constants.EnemyHero.StartingLevel
 end
 
-local function getScaledMaxHealth(Constants)
+getScaledMaxHealth = function(Constants)
 	local heroConfig = getEnemyHeroConfig(Constants)
 	if heroConfig and heroConfig.MaxHealth then
 		return heroConfig.MaxHealth
@@ -400,6 +725,16 @@ local function initializeProgression(Constants)
 	end
 end
 
+local function syncEnemyHeroMatchStatsToWorkspace(Constants)
+	Workspace:SetAttribute("AiHeroTeamSide", activeEnemyHeroTeam or getEnemyHeroTeam(Constants))
+	Workspace:SetAttribute("AiHeroArchetype", getEnemyHeroArchetypeName(Constants))
+	Workspace:SetAttribute("AiHeroLevel", enemyHeroLevel or Constants.EnemyHero.StartingLevel)
+	Workspace:SetAttribute("AiHeroExperience", enemyHeroExperience or Constants.EnemyHero.StartingExperience)
+	Workspace:SetAttribute("AiHeroKills", Workspace:GetAttribute("AiHeroKills") or 0)
+	Workspace:SetAttribute("AiHeroDeaths", Workspace:GetAttribute("AiHeroDeaths") or 0)
+	Workspace:SetAttribute("AiHeroAssists", Workspace:GetAttribute("AiHeroAssists") or 0)
+end
+
 local function ensureHealthBar(Constants, heroPart)
 	if healthGui and healthGui.Parent == heroPart then
 		return healthGui
@@ -407,29 +742,46 @@ local function ensureHealthBar(Constants, heroPart)
 
 	removeHealthBar()
 
+	local labelHeight = 13
+	local barTop = (labelHeight * 2) + 2
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "EnemyHeroHealthBillboard"
-	gui.Size = UDim2.fromOffset(Constants.EnemyHero.HealthBarSize.X, Constants.EnemyHero.HealthBarSize.Y + 20)
+	gui.Size = UDim2.fromOffset(Constants.EnemyHero.HealthBarSize.X, Constants.EnemyHero.HealthBarSize.Y + barTop)
 	gui.StudsOffset = Constants.EnemyHero.HealthBarOffset
 	gui.AlwaysOnTop = true
 	gui.Parent = heroPart
 
 	local levelLabel = Instance.new("TextLabel")
 	levelLabel.Name = "LevelLabel"
-	levelLabel.Size = UDim2.new(1, 0, 0, 16)
+	levelLabel.Size = UDim2.new(1, 0, 0, labelHeight)
 	levelLabel.Position = UDim2.new(0, 0, 0, 0)
 	levelLabel.BackgroundTransparency = 1
 	levelLabel.TextColor3 = Color3.fromRGB(120, 210, 255)
 	levelLabel.TextStrokeTransparency = 0
-	levelLabel.TextScaled = true
+	levelLabel.TextScaled = false
+	levelLabel.TextSize = 12
 	levelLabel.Font = Enum.Font.GothamBold
 	levelLabel.Text = "Lv.1"
 	levelLabel.Parent = gui
 
+	local stunLabel = Instance.new("TextLabel")
+	stunLabel.Name = "StunLabel"
+	stunLabel.Size = UDim2.new(1, 0, 0, labelHeight)
+	stunLabel.Position = UDim2.new(0, 0, 0, labelHeight)
+	stunLabel.BackgroundTransparency = 1
+	stunLabel.TextColor3 = Color3.fromRGB(255, 170, 90)
+	stunLabel.TextStrokeTransparency = 0
+	stunLabel.TextScaled = false
+	stunLabel.TextSize = 11
+	stunLabel.Font = Enum.Font.GothamBold
+	stunLabel.Text = ""
+	stunLabel.Visible = false
+	stunLabel.Parent = gui
+
 	local background = Instance.new("Frame")
 	background.Name = "Background"
 	background.Size = UDim2.new(1, 0, 0, Constants.EnemyHero.HealthBarSize.Y)
-	background.Position = UDim2.new(0, 0, 0, 18)
+	background.Position = UDim2.new(0, 0, 0, barTop)
 	background.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 	background.BorderSizePixel = 0
 	background.Parent = gui
@@ -463,6 +815,26 @@ local function updateHealthBar(Constants, heroPart)
 	end
 end
 
+local function updateEnemyHeroStunLabel(heroPart)
+	if not healthGui or not healthGui.Parent or healthGui.Parent ~= heroPart then
+		return
+	end
+
+	local stunLabel = healthGui:FindFirstChild("StunLabel")
+	if not stunLabel then
+		return
+	end
+
+	local remaining = math.max((heroPart:GetAttribute("StunnedUntil") or 0) - Workspace:GetServerTimeNow(), 0)
+	if remaining > 0 then
+		stunLabel.Visible = true
+		stunLabel.Text = ("Dizzy %.1fs"):format(remaining)
+	else
+		stunLabel.Visible = false
+		stunLabel.Text = ""
+	end
+end
+
 local function awardExperience(Constants, amount)
 	if amount <= 0 then
 		return false
@@ -488,11 +860,13 @@ local function awardExperience(Constants, amount)
 		updateHealthBar(Constants, enemyHero)
 		print(("EnemyHero leveled up to %d"):format(enemyHeroLevel))
 	end
+	Workspace:SetAttribute("AiHeroLevel", enemyHeroLevel)
+	Workspace:SetAttribute("AiHeroExperience", enemyHeroExperience)
 
 	return leveledUp
 end
 
-local function getClosestLivingPlayer()
+local function getClosestLivingPlayer(Constants)
 	local bestPlayer = nil
 	local bestHumanoid = nil
 	local bestRootPart = nil
@@ -503,6 +877,7 @@ local function getClosestLivingPlayer()
 	end
 
 	for _, player in Players:GetPlayers() do
+		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, enemyHero) then
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local rootPart = character and character:FindFirstChild("HumanoidRootPart")
@@ -515,12 +890,13 @@ local function getClosestLivingPlayer()
 				bestRootPart = rootPart
 			end
 		end
+		end
 	end
 
 	return bestPlayer, bestHumanoid, bestRootPart
 end
 
-local function getClosestLivingPlayerWithinRange(range)
+local function getClosestLivingPlayerWithinRange(Constants, range)
 	local bestPlayer = nil
 	local bestHumanoid = nil
 	local bestRootPart = nil
@@ -531,6 +907,7 @@ local function getClosestLivingPlayerWithinRange(range)
 	end
 
 	for _, player in Players:GetPlayers() do
+		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, enemyHero) then
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local rootPart = character and character:FindFirstChild("HumanoidRootPart")
@@ -542,6 +919,7 @@ local function getClosestLivingPlayerWithinRange(range)
 				bestHumanoid = humanoid
 				bestRootPart = rootPart
 			end
+		end
 		end
 	end
 
@@ -598,6 +976,15 @@ local function getClosestLivingRedMinion(Constants, position, range)
 	return bestMinion
 end
 
+local function getClosestAlliedMinion(Constants, heroPart, range)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
+	if enemyHeroTeam == Constants.Teams.Red then
+		return getClosestLivingRedMinion(Constants, heroPart.Position, range)
+	end
+
+	return getClosestLivingBlueMinion(Constants, heroPart.Position, range)
+end
+
 local function getNamedAliveStructure(folder, orderedNames)
 	if not folder then
 		return nil
@@ -616,41 +1003,49 @@ local function getNamedAliveStructure(folder, orderedNames)
 	return nil
 end
 
-local function getBlueDefenseAnchor(Constants)
+local function getHomeDefenseAnchor(Constants, heroPart)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
 	local towerFolder = getTowerFolder(Constants)
-	local tower = getNamedAliveStructure(towerFolder, Constants.Towers.BlueTowerNames or {})
+	local towerNames = enemyHeroTeam == Constants.Teams.Red
+		and (Constants.Towers.RedTowerNames or {})
+		or (Constants.Towers.BlueTowerNames or {})
+	local tower = getNamedAliveStructure(towerFolder, towerNames)
 	if tower then
 		return tower
 	end
 
 	if BaseService then
-		return BaseService.GetEnemyBase(Constants, "Red")
+		return BaseService.GetEnemyBase(Constants, getEnemyHeroEnemyTeam(Constants, heroPart))
 	end
 
 	return nil
 end
 
-local function getBlueRetreatAnchor(Constants)
-	return getSpawnPart(Constants)
+function getBlueRetreatAnchor(Constants, heroPart)
+	return getSpawnPart(Constants, heroPart)
 end
 
-local function getRedPushObjective(Constants)
+local function getPushObjective(Constants, heroPart)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
 	local towerFolder = getTowerFolder(Constants)
-	local tower = getNamedAliveStructure(towerFolder, Constants.Towers.RedTowerNames or {})
+	local towerNames = enemyHeroTeam == Constants.Teams.Red
+		and (Constants.Towers.BlueTowerNames or {})
+		or (Constants.Towers.RedTowerNames or {})
+	local tower = getNamedAliveStructure(towerFolder, towerNames)
 	if tower then
 		return tower
 	end
 
 	if BaseService then
-		return BaseService.GetEnemyBase(Constants, "Blue")
+		return BaseService.GetEnemyBase(Constants, enemyHeroTeam)
 	end
 
 	return nil
 end
 
-local function getClosestThreatNearBlueDefense(Constants)
-	local blueDefenseAnchor = getBlueDefenseAnchor(Constants)
-	if not blueDefenseAnchor then
+local function getClosestThreatNearDefense(Constants, heroPart)
+	local defenseAnchor = getHomeDefenseAnchor(Constants, heroPart)
+	if not defenseAnchor then
 		return nil, nil, nil, math.huge
 	end
 
@@ -660,11 +1055,12 @@ local function getClosestThreatNearBlueDefense(Constants)
 	local bestDistance = math.huge
 
 	for _, player in Players:GetPlayers() do
+		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, heroPart) then
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 		if humanoid and rootPart and humanoid.Health > 0 then
-			local distanceToDefense = getPlanarDistance(rootPart.Position, blueDefenseAnchor.Position)
+			local distanceToDefense = getPlanarDistance(rootPart.Position, defenseAnchor.Position)
 			if distanceToDefense <= Constants.EnemyHero.AI.DefendObjectiveRange and distanceToDefense < bestDistance then
 				bestDistance = distanceToDefense
 				bestPlayer = player
@@ -672,15 +1068,217 @@ local function getClosestThreatNearBlueDefense(Constants)
 				bestRootPart = rootPart
 			end
 		end
+		end
 	end
 
 	return bestPlayer, bestHumanoid, bestRootPart, bestDistance
 end
 
-local function setState(stateName)
-	currentState = stateName
-	if enemyHero and enemyHero.Parent then
-		enemyHero:SetAttribute("AIState", stateName)
+local function getEnemyTowerNames(Constants, heroPart)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
+	if enemyHeroTeam == Constants.Teams.Red then
+		return Constants.Towers.BlueTowerNames or {}
+	end
+
+	return Constants.Towers.RedTowerNames or {}
+end
+
+local function getClosestEnemyTowerInRange(Constants, heroPart, range)
+	local towerFolder = getTowerFolder(Constants)
+	if not towerFolder then
+		return nil, math.huge
+	end
+
+	local bestTower = nil
+	local bestDistance = math.huge
+	for _, towerName in getEnemyTowerNames(Constants, heroPart) do
+		local tower = towerFolder:FindFirstChild(towerName)
+		if tower and tower:IsA("BasePart") and (tower:GetAttribute("Health") or 0) > 0 then
+			local distance = getPlanarDistance(heroPart.Position, tower.Position)
+			if distance <= range and distance < bestDistance then
+				bestTower = tower
+				bestDistance = distance
+			end
+		end
+	end
+
+	return bestTower, bestDistance
+end
+
+local function hasAlliedMinionNearTower(Constants, heroPart, tower)
+	local minionFolder = getMinionFolder(Constants)
+	if not minionFolder or not tower then
+		return false
+	end
+
+	local alliedMinionName = getEnemyHeroTeam(Constants, heroPart) == Constants.Teams.Red
+		and Constants.Minions.RedName
+		or Constants.Minions.Name
+
+	for _, candidate in minionFolder:GetChildren() do
+		if candidate:IsA("BasePart")
+			and candidate.Name == alliedMinionName
+			and (candidate:GetAttribute("Health") or 0) > 0
+			and getPlanarDistance(candidate.Position, tower.Position)
+				<= (Constants.Towers.AttackRange + (Constants.EnemyHero.AI.AlliedMinionTowerTankRadius or 10))
+		then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function hasAlliedMinionNearObjective(Constants, heroPart, objective)
+	if not objective then
+		return false
+	end
+
+	if objective:GetAttribute("IsTower") == true then
+		return hasAlliedMinionNearTower(Constants, heroPart, objective)
+	end
+
+	local minionFolder = getMinionFolder(Constants)
+	if not minionFolder then
+		return false
+	end
+
+	local alliedMinionName = getEnemyHeroTeam(Constants, heroPart) == Constants.Teams.Red
+		and Constants.Minions.RedName
+		or Constants.Minions.Name
+	local tankRange = (Constants.Bases.AttackRange or 38)
+		+ (Constants.EnemyHero.AI.AlliedMinionTowerTankRadius or 10)
+
+	for _, candidate in minionFolder:GetChildren() do
+		if candidate:IsA("BasePart")
+			and candidate.Name == alliedMinionName
+			and (candidate:GetAttribute("Health") or 0) > 0
+			and getPlanarDistance(candidate.Position, objective.Position) <= tankRange
+		then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function hasRecentSiegeSupport(Constants, heroPart)
+	local lastSupportTime = heroPart and (heroPart:GetAttribute("LastSiegeSupportTime") or 0) or 0
+	return (os.clock() - lastSupportTime) <= (Constants.EnemyHero.AI.SiegeSupportGraceTime or 1.0)
+end
+
+local function isTargetProtectedByEnemyTower(Constants, heroPart, targetPosition)
+	if not targetPosition then
+		return false, nil
+	end
+
+	local enemyTower, _ = getClosestEnemyTowerInRange(Constants, heroPart, Constants.Towers.AttackRange + 12)
+	if not enemyTower then
+		return false, nil
+	end
+
+	if getPlanarDistance(targetPosition, enemyTower.Position) <= Constants.Towers.AttackRange then
+		return true, enemyTower
+	end
+
+	return false, enemyTower
+end
+
+local function getRetreatAnchorAwayFromTower(Constants, heroPart, tower, retreatDistance)
+	local retreatAnchor = getBlueRetreatAnchor(Constants, heroPart)
+	if retreatAnchor and retreatAnchor.Position then
+		local direction, distance = getPlanarDirection(heroPart.Position, retreatAnchor.Position)
+		if distance <= 0 then
+			return retreatAnchor.Position
+		end
+
+		return heroPart.Position + direction * math.min(retreatDistance, distance)
+	end
+
+	if not tower then
+		return heroPart.Position
+	end
+
+	local direction, distance = getPlanarDirection(tower.Position, heroPart.Position)
+	if distance <= 0 then
+		direction = -heroPart.CFrame.RightVector
+	end
+
+	return heroPart.Position + direction * retreatDistance
+end
+
+local function decayDamagePressure(Constants, heroPart)
+	if not heroPart or not heroPart.Parent then
+		return
+	end
+	local minionWindow = Constants.EnemyHero.AI.MinionPressureWindow or 2
+	local recentMinionDamageTimeValue = heroPart:GetAttribute("RecentMinionDamageTime") or 0
+	if os.clock() - recentMinionDamageTimeValue > minionWindow then
+		heroPart:SetAttribute("RecentMinionDamage", 0)
+	end
+end
+
+local function evaluateLaneRisk(Constants, heroPart)
+	decayDamagePressure(Constants, heroPart)
+
+	local maxHealth = heroPart:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants)
+	local currentHealth = heroPart:GetAttribute("Health") or maxHealth
+	local healthRatio = maxHealth > 0 and (currentHealth / maxHealth) or 1
+	local enemyTower, towerDistance = getClosestEnemyTowerInRange(Constants, heroPart, Constants.Towers.AttackRange + 8)
+	local inEnemyTowerRange = enemyTower ~= nil and towerDistance <= Constants.Towers.AttackRange
+	local alliedMinionTank = enemyTower and hasAlliedMinionNearTower(Constants, heroPart, enemyTower) or false
+	local recentTowerDamageTimeValue = heroPart:GetAttribute("RecentTowerDamageTime") or 0
+	local recentMinionDamageValue = heroPart:GetAttribute("RecentMinionDamage") or 0
+	local tookTowerDamageRecently = (os.clock() - recentTowerDamageTimeValue)
+		<= (Constants.EnemyHero.AI.TowerDamageRetreatWindow or 3)
+	local tookHeavyMinionDamageRecently = recentMinionDamageValue
+		>= (Constants.EnemyHero.AI.MinionPressureRetreatDamage or 35)
+
+	if tookTowerDamageRecently then
+		return "HardRetreat", enemyTower, getRetreatAnchorAwayFromTower(
+			Constants,
+			heroPart,
+			enemyTower,
+			Constants.EnemyHero.AI.HardRetreatDistance or 18
+		)
+	end
+
+	if inEnemyTowerRange and not alliedMinionTank then
+		return "HardRetreat", enemyTower, getRetreatAnchorAwayFromTower(
+			Constants,
+			heroPart,
+			enemyTower,
+			Constants.EnemyHero.AI.HardRetreatDistance or 18
+		)
+	end
+
+	if inEnemyTowerRange and healthRatio < (Constants.EnemyHero.AI.TowerRespectHealthRatio or 0.55) then
+		return "HardRetreat", enemyTower, getRetreatAnchorAwayFromTower(
+			Constants,
+			heroPart,
+			enemyTower,
+			Constants.EnemyHero.AI.HardRetreatDistance or 18
+		)
+	end
+
+	if tookHeavyMinionDamageRecently then
+		return "SoftRetreat", enemyTower, getRetreatAnchorAwayFromTower(
+			Constants,
+			heroPart,
+			enemyTower,
+			Constants.EnemyHero.AI.SoftRetreatDistance or 10
+		)
+	end
+
+	return "Safe", enemyTower, nil
+end
+
+local function setState(heroPart, stateName)
+	if heroPart and heroPart.Parent then
+		heroPart:SetAttribute("AIState", stateName)
+	end
+	if heroPart == enemyHero then
+		currentState = stateName
 	end
 end
 
@@ -688,10 +1286,22 @@ local function isStunned(heroPart)
 	return (heroPart:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow()
 end
 
-local function cancelRecall()
-	recallToken = nil
-	if enemyHero and enemyHero.Parent and enemyHero:GetAttribute("AIState") == "Recall" then
-		enemyHero:SetAttribute("AIState", currentState)
+local function cancelRecall(heroPart)
+	if not heroPart or not heroPart.Parent then
+		return
+	end
+
+	heroPart:SetAttribute("RecallToken", nil)
+	if heroPart == enemyHero then
+		recallToken = nil
+	end
+
+	if heroPart:GetAttribute("AIState") == "Recall" then
+		local restoreState = heroPart:GetAttribute("LastStableAIState") or "Push"
+		heroPart:SetAttribute("AIState", restoreState)
+		if heroPart == enemyHero then
+			currentState = restoreState
+		end
 	end
 end
 
@@ -753,6 +1363,82 @@ local function moveToward(Constants, heroPart, targetPosition)
 	return distance
 end
 
+local function applyRoomAiSeparation(Constants, heroPart)
+	if not isRoomAiHeroPart(heroPart) then
+		return
+	end
+
+	local heroesFolder = heroPart.Parent
+	if not heroesFolder then
+		return
+	end
+
+	local myTeam = heroPart:GetAttribute("TeamSide")
+	if myTeam ~= Constants.Teams.Red and myTeam ~= Constants.Teams.Blue then
+		return
+	end
+
+	local repel = Vector3.zero
+	local desiredSpacing = 6
+	for _, candidate in heroesFolder:GetChildren() do
+		if candidate ~= heroPart
+			and candidate:IsA("BasePart")
+			and candidate:GetAttribute("IsEnemyHero") == true
+			and candidate:GetAttribute("TeamSide") == myTeam
+		then
+			local offset = heroPart.Position - candidate.Position
+			local planarOffset = Vector3.new(offset.X, 0, offset.Z)
+			local distance = planarOffset.Magnitude
+			if distance > 0 and distance < desiredSpacing then
+				repel += planarOffset.Unit * ((desiredSpacing - distance) / desiredSpacing)
+			end
+		end
+	end
+
+	if repel.Magnitude > 0 then
+		local separationStep = Constants.EnemyHero.MoveSpeed * Constants.EnemyHero.AI.StepTime * 0.45
+		heroPart.Position += repel.Unit * separationStep
+	end
+end
+
+local function getStructureEdgeDistance(heroPart, targetStructure)
+	if not heroPart or not targetStructure then
+		return math.huge
+	end
+
+	local centerDistance = getPlanarDistance(heroPart.Position, targetStructure.Position)
+	local structureRadius = math.max(targetStructure.Size.X, targetStructure.Size.Z) * 0.5
+	local heroRadius = math.max(heroPart.Size.X, heroPart.Size.Z) * 0.5
+	return math.max(centerDistance - structureRadius - heroRadius, 0)
+end
+
+local function getStructureSiegePosition(Constants, heroPart, targetStructure, desiredEdgeDistance)
+	if not heroPart or not targetStructure then
+		return heroPart and heroPart.Position or Vector3.zero
+	end
+
+	local heroRadius = math.max(heroPart.Size.X, heroPart.Size.Z) * 0.5
+	local structureRadius = math.max(targetStructure.Size.X, targetStructure.Size.Z) * 0.5
+	local desiredCenterDistance = structureRadius + heroRadius + math.max(desiredEdgeDistance, 0)
+	local outwardDirection, centerDistance = getPlanarDirection(targetStructure.Position, heroPart.Position)
+
+	if centerDistance <= 0 then
+		local retreatAnchor = getBlueRetreatAnchor(Constants, heroPart)
+		if retreatAnchor then
+			outwardDirection = heroPart.Position - retreatAnchor.Position
+		else
+			outwardDirection = Vector3.zero
+		end
+		if outwardDirection.Magnitude <= 0 then
+			outwardDirection = Vector3.new(1, 0, 0)
+		else
+			outwardDirection = Vector3.new(outwardDirection.X, 0, outwardDirection.Z).Unit
+		end
+	end
+
+	return targetStructure.Position + outwardDirection * desiredCenterDistance
+end
+
 local function tryUseAbility(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart, abilityKey)
 	local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
 	if not abilityRules then
@@ -791,17 +1477,24 @@ local function tryUseAbility(Constants, HeroService, TowerService, heroPart, tar
 
 	if willKill then
 		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience)
+		Workspace:SetAttribute("AiHeroKills", (Workspace:GetAttribute("AiHeroKills") or 0) + 1)
 	end
+	syncEnemyHeroMatchStatsToWorkspace(Constants)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
 	if TowerService then
-		TowerService.NotifyEnemyHeroAttackedHero(Constants, heroPart)
+		TowerService.NotifyEnemyHeroAttackedHero(Constants, heroPart, enemyHeroTeam)
 	end
 	if BaseService then
-		BaseService.NotifyEnemyHeroAttackedHero(Constants, heroPart)
+		BaseService.NotifyEnemyHeroAttackedHero(Constants, heroPart, enemyHeroTeam)
+	end
+	local minionService = getMinionService()
+	if minionService and minionService.NotifyHeroAggro then
+		minionService.NotifyHeroAggro(Constants, targetRootPart, enemyHeroTeam)
 	end
 	print(("EnemyHero used %s on player"):format(abilityKey))
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
-			heroPart.Color = Constants.EnemyHero.Color
+			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 		end
 	end)
 	return true
@@ -819,16 +1512,23 @@ local function tryUseBasicAttack(Constants, HeroService, TowerService, heroPart,
 	HeroService.ApplyDamage(Constants, targetHumanoid, getScaledAttackDamage(Constants))
 	if willKill then
 		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience)
+		Workspace:SetAttribute("AiHeroKills", (Workspace:GetAttribute("AiHeroKills") or 0) + 1)
 	end
+	syncEnemyHeroMatchStatsToWorkspace(Constants)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
 	if TowerService then
-		TowerService.NotifyEnemyHeroAttackedHero(Constants, heroPart)
+		TowerService.NotifyEnemyHeroAttackedHero(Constants, heroPart, enemyHeroTeam)
 	end
 	if BaseService then
-		BaseService.NotifyEnemyHeroAttackedHero(Constants, heroPart)
+		BaseService.NotifyEnemyHeroAttackedHero(Constants, heroPart, enemyHeroTeam)
+	end
+	local minionService = getMinionService()
+	if minionService and minionService.NotifyHeroAggro then
+		minionService.NotifyHeroAggro(Constants, targetRootPart, enemyHeroTeam)
 	end
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
-			heroPart.Color = Constants.EnemyHero.Color
+			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 		end
 	end)
 	return true
@@ -844,11 +1544,41 @@ local function tryUseBasicAttackAgainstMinion(Constants, heroPart, targetMinion)
 	playBasicAttackFx(Constants, heroPart, targetMinion)
 	local minionService = getMinionService()
 	if minionService then
-		minionService.ApplyDamage(Constants, targetMinion, getScaledAttackDamage(Constants))
+		minionService.ApplyDamage(Constants, targetMinion, getScaledAttackDamage(Constants), heroPart)
 	end
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
-			heroPart.Color = Constants.EnemyHero.Color
+			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
+		end
+	end)
+	return true
+end
+
+local function tryUseBasicAttackAgainstStructure(Constants, heroPart, targetStructure)
+	if not targetStructure or not targetStructure.Parent then
+		return false
+	end
+
+	local distance = getStructureEdgeDistance(heroPart, targetStructure)
+	if distance > getAttackRange(Constants) then
+		return false
+	end
+
+	heroPart.Color = Constants.EnemyHero.HitColor
+	playBasicAttackFx(Constants, heroPart, targetStructure)
+
+	local damage = getScaledAttackDamage(Constants)
+	if targetStructure:GetAttribute("IsTower") == true and towerServiceRef then
+		towerServiceRef.ApplyDamage(Constants, targetStructure, damage)
+	elseif targetStructure:GetAttribute("IsBase") == true and BaseService then
+		BaseService.ApplyDamage(Constants, targetStructure, damage)
+	else
+		return false
+	end
+
+	task.delay(0.15, function()
+		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
+			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 		end
 	end)
 	return true
@@ -874,25 +1604,73 @@ local function tryUseAbilityAgainstMinion(Constants, heroPart, targetMinion, abi
 		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
 		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
 		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
-		minionService.ApplyDamage(Constants, targetMinion, damage)
+		minionService.ApplyDamage(Constants, targetMinion, damage, heroPart)
 	elseif abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe then
 		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
 		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
 		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
-		minionService.ApplyDamage(Constants, targetMinion, damage)
+		minionService.ApplyDamage(Constants, targetMinion, damage, heroPart)
 	elseif abilityRules.Type == Constants.AbilityTypes.AoeStun then
 		if distance <= (abilityRules.Radius or 12) then
-			minionService.ApplyDamage(Constants, targetMinion, damage)
+			minionService.ApplyDamage(Constants, targetMinion, damage, heroPart)
 		end
 	else
-		minionService.ApplyDamage(Constants, targetMinion, damage)
+		minionService.ApplyDamage(Constants, targetMinion, damage, heroPart)
 	end
 
 	print(("EnemyHero used %s on minion %s"):format(abilityKey, targetMinion.Name))
 
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
-			heroPart.Color = Constants.EnemyHero.Color
+			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
+		end
+	end)
+	return true
+end
+
+local function tryUseAbilityAgainstStructure(Constants, heroPart, targetStructure, abilityKey)
+	local abilityRules = getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
+	if not abilityRules or not targetStructure or not targetStructure.Parent then
+		return false
+	end
+
+	if abilityRules.Type == Constants.AbilityTypes.Dash then
+		return false
+	end
+
+	local direction, _ = getPlanarDirection(heroPart.Position, targetStructure.Position)
+	local distance = getStructureEdgeDistance(heroPart, targetStructure)
+	local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+	if distance > abilityRange then
+		return false
+	end
+
+	heroPart.Color = Constants.EnemyHero.AbilityFlashColor
+	local damage = getScaledAbilityDamageForRules(Constants, abilityRules)
+
+	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle
+		or abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe
+	then
+		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
+		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
+		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
+	elseif abilityRules.Type == Constants.AbilityTypes.AoeStun then
+		if distance > (abilityRules.Radius or 12) then
+			return false
+		end
+	end
+
+	if targetStructure:GetAttribute("IsTower") == true and towerServiceRef then
+		towerServiceRef.ApplyDamage(Constants, targetStructure, damage)
+	elseif targetStructure:GetAttribute("IsBase") == true and BaseService then
+		BaseService.ApplyDamage(Constants, targetStructure, damage)
+	else
+		return false
+	end
+
+	task.delay(0.15, function()
+		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
+			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 		end
 	end)
 	return true
@@ -901,6 +1679,35 @@ end
 local function executePushCombatBehavior(Constants, heroPart, targetMinion, lastAttackTime, lastAbilityTimes)
 	if not targetMinion or not targetMinion.Parent or (targetMinion:GetAttribute("Health") or 0) <= 0 then
 		return lastAttackTime, lastAbilityTimes, false
+	end
+
+	local minionUnderEnemyTower, blockingTower = isTargetProtectedByEnemyTower(Constants, heroPart, targetMinion.Position)
+	if minionUnderEnemyTower then
+		moveToward(
+			Constants,
+			heroPart,
+			getRetreatAnchorAwayFromTower(Constants, heroPart, blockingTower, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
+		return lastAttackTime, lastAbilityTimes, true
+	end
+
+	local laneRisk, enemyTower, retreatPosition = evaluateLaneRisk(Constants, heroPart)
+	if laneRisk == "HardRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.HardRetreatDistance or 18)
+		)
+		return lastAttackTime, lastAbilityTimes, true
+	end
+
+	if laneRisk == "SoftRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
+		return lastAttackTime, lastAbilityTimes, true
 	end
 
 	local now = os.clock()
@@ -945,21 +1752,134 @@ local function executePushCombatBehavior(Constants, heroPart, targetMinion, last
 	return lastAttackTime, lastAbilityTimes, true
 end
 
-local function determineState(Constants)
-	if not enemyHero or not enemyHero.Parent then
+local function executeSiegeBehavior(Constants, heroPart, objective, lastAttackTime, lastAbilityTimes)
+	if not objective or not objective.Parent then
+		return lastAttackTime, lastAbilityTimes, false
+	end
+
+	local objectiveHealth = objective:GetAttribute("Health")
+	if objectiveHealth ~= nil and objectiveHealth <= 0 then
+		return lastAttackTime, lastAbilityTimes, false
+	end
+
+	local laneRisk, enemyTower, retreatPosition = evaluateLaneRisk(Constants, heroPart)
+	if laneRisk == "HardRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.HardRetreatDistance or 18)
+		)
+		return lastAttackTime, lastAbilityTimes, true
+	end
+
+	local hasLiveSupport = hasAlliedMinionNearObjective(Constants, heroPart, objective)
+		if hasLiveSupport then
+			heroPart:SetAttribute("LastSiegeSupportTime", os.clock())
+		end
+
+	debugSiegeLog("siege_state", ("state=Siege objective=%s support=%s recentSupport=%s laneRisk=%s tower=%s")
+		:format(
+			objective.Name,
+			tostring(hasLiveSupport),
+				tostring(hasRecentSiegeSupport(Constants, heroPart)),
+			tostring(laneRisk),
+			tostring(enemyTower and enemyTower.Name or "nil")
+		), 0.2)
+
+	if not hasLiveSupport and not hasRecentSiegeSupport(Constants, heroPart) then
+		debugSiegeLog("siege_nosupport", ("action=RetreatNoSupport objective=%s"):format(objective.Name), 0.15)
+		moveToward(
+			Constants,
+			heroPart,
+			getRetreatAnchorAwayFromTower(Constants, heroPart, objective, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
+		return lastAttackTime, lastAbilityTimes, true
+	end
+
+	if laneRisk == "SoftRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower or objective, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
+		return lastAttackTime, lastAbilityTimes, true
+	end
+
+	local now = os.clock()
+	local distance = getStructureEdgeDistance(heroPart, objective)
+	local planarTarget = Vector3.new(objective.Position.X, heroPart.Position.Y, objective.Position.Z)
+	debugSiegeLog(
+		"siege_eval",
+		("action=EvaluateAttack objective=%s distance=%.2f attackRange=%.2f attackCd=%.2f")
+			:format(objective.Name, distance, getAttackRange(Constants), getAttackCooldown(Constants)),
+		0.2
+	)
+	if (planarTarget - heroPart.Position).Magnitude > 0.05 then
+		heroPart.CFrame = CFrame.lookAt(heroPart.Position, planarTarget) * CFrame.Angles(0, 0, math.rad(90))
+	end
+
+	for _, abilityKey in getEnemyHeroCombatAbilityKeys(Constants) do
+		local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
+		local abilityCooldown = getAbilityCooldownForKey(Constants, abilityKey)
+		local lastAbilityTime = lastAbilityTimes[abilityKey] or 0
+		if distance <= abilityRange and now - lastAbilityTime >= abilityCooldown then
+			if tryUseAbilityAgainstStructure(Constants, heroPart, objective, abilityKey) then
+				debugSiegeLog("siege_use_ability", ("action=UseAbility objective=%s ability=%s"):format(objective.Name, abilityKey), 0.05)
+				lastAbilityTimes[abilityKey] = now
+				return lastAttackTime, lastAbilityTimes, true
+			end
+		end
+	end
+
+	if distance <= getAttackRange(Constants) and now - lastAttackTime >= getAttackCooldown(Constants) then
+		if tryUseBasicAttackAgainstStructure(Constants, heroPart, objective) then
+			debugSiegeLog("siege_basic_attack", ("action=BasicAttack objective=%s"):format(objective.Name), 0.05)
+			return now, lastAbilityTimes, true
+		end
+	end
+
+	local attackRange = getAttackRange(Constants)
+	if distance > attackRange then
+		local siegePosition = getStructureSiegePosition(Constants, heroPart, objective, attackRange - 0.25)
+		debugSiegeLog(
+			"siege_move_closer",
+			("action=MoveCloser objective=%s distance=%.2f hold=%.2f target=(%.1f,%.1f,%.1f)")
+				:format(objective.Name, distance, attackRange, siegePosition.X, siegePosition.Y, siegePosition.Z),
+			0.15
+		)
+		moveToward(Constants, heroPart, siegePosition)
+	else
+		debugSiegeLog(
+			"siege_idle_window",
+			("action=IdleInRange objective=%s distance=%.2f attackReady=%s")
+				:format(
+					objective.Name,
+					distance,
+					tostring(now - lastAttackTime >= getAttackCooldown(Constants))
+				),
+			0.15
+		)
+	end
+
+	return lastAttackTime, lastAbilityTimes, true
+end
+
+local function determineState(Constants, heroPart)
+	if not heroPart or not heroPart.Parent then
 		return "Push", nil, nil
 	end
 
-	local maxHealth = enemyHero:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants)
-	local currentHealth = enemyHero:GetAttribute("Health") or maxHealth
+	local maxHealth = heroPart:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants)
+	local currentHealth = heroPart:GetAttribute("Health") or maxHealth
 	local healthRatio = maxHealth > 0 and (currentHealth / maxHealth) or 1
+	local currentAiState = heroPart:GetAttribute("AIState") or "Push"
 
-	local _, defendHumanoid, defendRootPart = getClosestThreatNearBlueDefense(Constants)
+	local _, defendHumanoid, defendRootPart = getClosestThreatNearDefense(Constants, heroPart)
 	if healthRatio <= Constants.EnemyHero.AI.RetreatHealthRatio then
 		return "Retreat", defendHumanoid, defendRootPart
 	end
 
-	if currentState == "Retreat" and healthRatio < Constants.EnemyHero.AI.RetreatRecoverHealthRatio then
+	if currentAiState == "Retreat" and healthRatio < Constants.EnemyHero.AI.RetreatRecoverHealthRatio then
 		return "Retreat", defendHumanoid, defendRootPart
 	end
 
@@ -968,7 +1888,8 @@ local function determineState(Constants)
 	end
 
 	local _, fightHumanoid, fightRootPart = getClosestLivingPlayerWithinRange(
-		currentState == "Fight" and Constants.EnemyHero.AI.DisengageRange or Constants.EnemyHero.AI.EngageRange
+		Constants,
+		currentAiState == "Fight" and Constants.EnemyHero.AI.DisengageRange or Constants.EnemyHero.AI.EngageRange
 	)
 	if fightRootPart then
 		return "Fight", fightHumanoid, fightRootPart
@@ -979,6 +1900,34 @@ end
 
 local function executeFightBehavior(Constants, HeroService, TowerService, heroPart, targetHumanoid, targetRootPart, lastAttackTime, lastAbilityTimes)
 	if not targetHumanoid or not targetRootPart then
+		return lastAttackTime, lastAbilityTimes
+	end
+
+	local laneRisk, enemyTower, retreatPosition = evaluateLaneRisk(Constants, heroPart)
+	if laneRisk == "HardRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.HardRetreatDistance or 18)
+		)
+		return lastAttackTime, lastAbilityTimes
+	end
+
+	if enemyTower and getPlanarDistance(targetRootPart.Position, enemyTower.Position) <= Constants.Towers.AttackRange then
+		moveToward(
+			Constants,
+			heroPart,
+			getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
+		return lastAttackTime, lastAbilityTimes
+	end
+
+	if laneRisk == "SoftRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
 		return lastAttackTime, lastAbilityTimes
 	end
 
@@ -1015,20 +1964,21 @@ local function executeFightBehavior(Constants, HeroService, TowerService, heroPa
 end
 
 local function executeRetreatBehavior(Constants, heroPart)
-	local retreatAnchor = getBlueRetreatAnchor(Constants)
+	local retreatAnchor = getBlueRetreatAnchor(Constants, heroPart)
 	if not retreatAnchor then
 		return
 	end
 
-	local _, _, retreatTargetRootPart = getClosestLivingPlayer()
+	local _, _, retreatTargetRootPart = getClosestLivingPlayer(Constants)
 	local retreatTargetDistance = math.huge
 	if retreatTargetRootPart then
 		retreatTargetDistance = getPlanarDistance(heroPart.Position, retreatTargetRootPart.Position)
 	end
 
-	if recallToken then
+	local activeRecallToken = heroPart:GetAttribute("RecallToken")
+	if activeRecallToken then
 		if retreatTargetRootPart and retreatTargetDistance < Constants.EnemyHero.AI.RecallSafeDistance then
-			cancelRecall()
+			cancelRecall(heroPart)
 		else
 			return
 		end
@@ -1040,38 +1990,71 @@ local function executeRetreatBehavior(Constants, heroPart)
 	end
 
 	local token = tostring(os.clock())
-	recallToken = token
+	heroPart:SetAttribute("RecallToken", token)
+	heroPart:SetAttribute("LastStableAIState", "Retreat")
+	if heroPart == enemyHero then
+		recallToken = token
+	end
 	heroPart:SetAttribute("AIState", "Recall")
 
 	task.delay(Constants.EnemyHero.AI.RecallDuration, function()
-		if recallToken ~= token then
+		if not heroPart.Parent then
+			return
+		end
+		if heroPart:GetAttribute("RecallToken") ~= token then
 			return
 		end
 
-		recallToken = nil
-		if not heroPart.Parent then
-			return
+		heroPart:SetAttribute("RecallToken", nil)
+		if heroPart == enemyHero then
+			recallToken = nil
 		end
 
 		local maxHealth = getScaledMaxHealth(Constants)
 		heroPart:SetAttribute("MaxHealth", maxHealth)
 		heroPart.Position = retreatAnchor.Position + Vector3.new(0, (Constants.EnemyHero.Size.Y * 0.5), 0)
 		heroPart:SetAttribute("Health", maxHealth)
-		heroPart.Color = Constants.EnemyHero.Color
+		heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 		heroPart.Transparency = 0
 		updateHealthBar(Constants, heroPart)
-		setState("Push")
+		setState(heroPart, "Push")
 	end)
 end
 
 local function executePushBehavior(Constants, heroPart, lastAttackTime, lastAbilityTimes)
 	local now = os.clock()
+	local enemyHeroTeam = getEnemyHeroTeam(Constants, heroPart)
+	local laneRisk, enemyTower, retreatPosition = evaluateLaneRisk(Constants, heroPart)
+
+	if laneRisk == "HardRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.HardRetreatDistance or 18)
+		)
+		return lastAttackTime, lastAbilityTimes
+	end
+
+	if laneRisk == "SoftRetreat" then
+		moveToward(
+			Constants,
+			heroPart,
+			retreatPosition or getRetreatAnchorAwayFromTower(Constants, heroPart, enemyTower, Constants.EnemyHero.AI.SoftRetreatDistance or 10)
+		)
+		return lastAttackTime, lastAbilityTimes
+	end
+
 	for _, abilityKey in getEnemyHeroCombatAbilityKeys(Constants) do
 		local abilityCooldown = getAbilityCooldownForKey(Constants, abilityKey)
 		local lastAbilityTime = lastAbilityTimes[abilityKey] or 0
 		if now - lastAbilityTime >= abilityCooldown then
 			local abilityRange = getAbilityCastRangeForKey(Constants, abilityKey)
-			local inRangeMinion = getClosestLivingRedMinion(Constants, heroPart.Position, abilityRange)
+			local inRangeMinion = nil
+			if enemyHeroTeam == Constants.Teams.Red then
+				inRangeMinion = getClosestLivingBlueMinion(Constants, heroPart.Position, abilityRange)
+			else
+				inRangeMinion = getClosestLivingRedMinion(Constants, heroPart.Position, abilityRange)
+			end
 			if inRangeMinion and tryUseAbilityAgainstMinion(Constants, heroPart, inRangeMinion, abilityKey) then
 				lastAbilityTimes[abilityKey] = now
 				return lastAttackTime, lastAbilityTimes
@@ -1079,26 +2062,70 @@ local function executePushBehavior(Constants, heroPart, lastAttackTime, lastAbil
 		end
 	end
 
-	local pushSearchRange = Constants.EnemyHero.AI.FollowWaveRange + getMaxCombatRange(Constants)
-	local redMinion = getClosestLivingRedMinion(
-		Constants,
-		heroPart.Position,
-		pushSearchRange
-	)
-	if redMinion then
-		return executePushCombatBehavior(Constants, heroPart, redMinion, lastAttackTime, lastAbilityTimes)
+	local enemyMinion = nil
+	if enemyHeroTeam == Constants.Teams.Red then
+		enemyMinion = getClosestLivingBlueMinion(
+			Constants,
+			heroPart.Position,
+			Constants.EnemyHero.AI.FollowWaveRange + getMaxCombatRange(Constants)
+		)
+	else
+		enemyMinion = getClosestLivingRedMinion(
+			Constants,
+			heroPart.Position,
+			Constants.EnemyHero.AI.FollowWaveRange + getMaxCombatRange(Constants)
+		)
+	end
+	debugTeamLog(("PushBehavior team=%s enemyMinion=%s"):format(
+		tostring(enemyHeroTeam),
+		enemyMinion and enemyMinion.Name or "nil"
+	))
+	if enemyMinion then
+		return executePushCombatBehavior(Constants, heroPart, enemyMinion, lastAttackTime, lastAbilityTimes)
 	end
 
-	local followMinion = getClosestLivingBlueMinion(Constants, heroPart.Position, Constants.EnemyHero.AI.FollowWaveRange)
+	local objective = getPushObjective(Constants, heroPart)
+	if objective and (hasAlliedMinionNearObjective(Constants, heroPart, objective) or hasRecentSiegeSupport(Constants, heroPart)) then
+		debugSiegeLog(
+			"push_enter_siege",
+			("push=EnterSiege objective=%s recentSupport=%s")
+				:format(objective.Name, tostring(hasRecentSiegeSupport(Constants, heroPart))),
+			0.15
+		)
+		return executeSiegeBehavior(Constants, heroPart, objective, lastAttackTime, lastAbilityTimes)
+	end
+
+	local followMinion = nil
+	followMinion = getClosestAlliedMinion(Constants, heroPart, Constants.EnemyHero.AI.FollowWaveRange)
+	debugTeamLog(("PushBehavior team=%s followMinion=%s"):format(
+		tostring(enemyHeroTeam),
+		followMinion and followMinion.Name or "nil"
+	))
 	if followMinion then
 		moveToward(Constants, heroPart, followMinion.Position)
 		return lastAttackTime, lastAbilityTimes
 	end
 
-	local objective = getRedPushObjective(Constants)
+	local rallyMinion = getClosestAlliedMinion(Constants, heroPart, math.huge)
+	if rallyMinion then
+		moveToward(Constants, heroPart, rallyMinion.Position)
+		return lastAttackTime, lastAbilityTimes
+	end
+
 	if objective then
+		if not hasAlliedMinionNearObjective(Constants, heroPart, objective) then
+			debugSiegeLog("push_hold_no_support", ("push=HoldNoSupport objective=%s"):format(objective.Name), 0.15)
+			return lastAttackTime, lastAbilityTimes
+		end
+
 		local _, distance = getPlanarDirection(heroPart.Position, objective.Position)
 		if distance > Constants.EnemyHero.AI.ObjectiveArriveRange then
+			debugSiegeLog(
+				"push_move_objective",
+				("push=MoveObjective objective=%s distance=%.2f arrive=%.2f")
+					:format(objective.Name, distance, Constants.EnemyHero.AI.ObjectiveArriveRange),
+				0.15
+			)
 			moveToward(Constants, heroPart, objective.Position)
 		end
 	end
@@ -1106,21 +2133,21 @@ local function executePushBehavior(Constants, heroPart, lastAttackTime, lastAbil
 	return lastAttackTime, lastAbilityTimes
 end
 
-local function tryHealAtBlueSpawn(Constants, heroPart)
-	local spawnPart = getSpawnPart(Constants)
+local function tryHealAtHomeSpawn(Constants, heroPart)
+	local spawnPart = getSpawnPart(Constants, heroPart)
 	if not spawnPart or not heroPart or not heroPart.Parent then
 		return
 	end
 
 	local distanceToSpawn = getPlanarDistance(heroPart.Position, spawnPart.Position)
-	if not isWithinSpawnHealZone(heroPart.Position, spawnPart, Constants.EnemyHero.SpawnHealRadius or 12) then
+	if not isWithinSpawnHealZone(heroPart.Position, spawnPart) then
 		return
 	end
 
 	local maxHealth = getScaledMaxHealth(Constants)
 	heroPart:SetAttribute("MaxHealth", maxHealth)
 	heroPart:SetAttribute("Health", maxHealth)
-	heroPart.Color = Constants.EnemyHero.Color
+	heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 	heroPart.Transparency = 0
 	updateHealthBar(Constants, heroPart)
 end
@@ -1144,7 +2171,7 @@ local function scheduleRespawn(Constants, HeroService, TowerService)
 	end)
 end
 
-local function runBehaviorLoop(Constants, HeroService, TowerService, heroPart)
+runBehaviorLoop = function(Constants, HeroService, TowerService, heroPart)
 	task.spawn(function()
 		local lastAttackTime = 0
 		local lastAbilityTimes = {}
@@ -1159,23 +2186,26 @@ local function runBehaviorLoop(Constants, HeroService, TowerService, heroPart)
 				break
 			end
 
-			tryHealAtBlueSpawn(Constants, heroPart)
+			tryHealAtHomeSpawn(Constants, heroPart)
 
 			if isStunned(heroPart) then
-				cancelRecall()
+				cancelRecall(heroPart)
 				heroPart.Color = Constants.EnemyHero.HitColor
 				heroPart:SetAttribute("AIState", "Stunned")
 				task.wait(Constants.EnemyHero.AI.StepTime)
 				continue
 			elseif heroPart:GetAttribute("AIState") == "Stunned" then
-				heroPart.Color = Constants.EnemyHero.Color
+				heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 			end
 
-			local nextState, targetHumanoid, targetRootPart = determineState(Constants)
-			setState(nextState)
+				local nextState, targetHumanoid, targetRootPart = determineState(Constants, heroPart)
+				setState(heroPart, nextState)
+				if nextState ~= "Retreat" then
+					heroPart:SetAttribute("LastStableAIState", nextState)
+				end
 
 			if nextState == "Fight" or nextState == "Defend" then
-				cancelRecall()
+					cancelRecall(heroPart)
 				lastAttackTime, lastAbilityTimes = executeFightBehavior(
 					Constants,
 					HeroService,
@@ -1188,17 +2218,49 @@ local function runBehaviorLoop(Constants, HeroService, TowerService, heroPart)
 				)
 			elseif nextState == "Retreat" then
 				executeRetreatBehavior(Constants, heroPart)
-			else
-				cancelRecall()
-				lastAttackTime, lastAbilityTimes = executePushBehavior(Constants, heroPart, lastAttackTime, lastAbilityTimes)
-			end
+				else
+					cancelRecall(heroPart)
+					lastAttackTime, lastAbilityTimes = executePushBehavior(Constants, heroPart, lastAttackTime, lastAbilityTimes)
+				end
 
-			task.wait(Constants.EnemyHero.AI.StepTime)
-		end
-	end)
-end
+				applyRoomAiSeparation(Constants, heroPart)
+				task.wait(Constants.EnemyHero.AI.StepTime)
+			end
+		end)
+	end
 
 function EnemyHeroService.Start(Constants, HeroService, TowerService)
+	local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
+	if roomModeEnabled then
+		if enemyHero and enemyHero.Parent then
+			enemyHero:Destroy()
+		end
+		enemyHero = nil
+		activeEnemyHeroTeam = nil
+		removeHealthBar()
+		if not roomAiSyncLoopRunning then
+			roomAiSyncLoopRunning = true
+			task.spawn(function()
+				while roomAiSyncLoopRunning do
+					syncRoomAiHeroes(Constants)
+					task.wait(0.5)
+				end
+			end)
+		end
+		started = true
+		return
+	end
+
+	if (not roomModeEnabled) and matchServiceRef and matchServiceRef.IsAiEnabled and not matchServiceRef.IsAiEnabled(Constants) then
+		if enemyHero and enemyHero.Parent then
+			enemyHero:Destroy()
+		end
+		enemyHero = nil
+		activeEnemyHeroTeam = nil
+		removeHealthBar()
+		return
+	end
+
 	if enemyHero and enemyHero.Parent and (enemyHero:GetAttribute("Health") or 0) > 0 then
 		return
 	end
@@ -1207,19 +2269,37 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 	currentState = "Push"
 	recallToken = nil
 	table.clear(recentPlayerContributors)
+	recentMinionDamage = 0
+	recentMinionDamageTime = 0
+	recentTowerDamageTime = 0
+	lastSiegeSupportTime = 0
 
 	local spawnPart = getSpawnPart(Constants)
 	if not spawnPart then
-		error("Missing BlueSpawn for enemy hero.")
+		error("Missing team spawn for enemy hero.")
 	end
 
 	local heroesFolder = getHeroesFolder(Constants)
+	local enemyHeroTeam = getEnemyHeroTeam(Constants)
+	debugTeamLog(("Start enemy hero with team=%s activeTeam=%s aiRoster=%s"):format(
+		tostring(enemyHeroTeam),
+		tostring(activeEnemyHeroTeam),
+		tostring(matchServiceRef and matchServiceRef.GetAiTeam and matchServiceRef.GetAiTeam(Constants) or nil)
+	))
+	activeEnemyHeroTeam = enemyHeroTeam
+	Workspace:SetAttribute("AiHeroTeamSide", enemyHeroTeam)
+	Workspace:SetAttribute("AiHeroArchetype", getEnemyHeroArchetypeName(Constants))
+	Workspace:SetAttribute("AiHeroLevel", enemyHeroLevel or Constants.EnemyHero.StartingLevel)
+	Workspace:SetAttribute("AiHeroExperience", enemyHeroExperience or Constants.EnemyHero.StartingExperience)
+	Workspace:SetAttribute("AiHeroKills", Workspace:GetAttribute("AiHeroKills") or 0)
+	Workspace:SetAttribute("AiHeroDeaths", Workspace:GetAttribute("AiHeroDeaths") or 0)
+	Workspace:SetAttribute("AiHeroAssists", Workspace:GetAttribute("AiHeroAssists") or 0)
 
 	enemyHero = Instance.new("Part")
 	enemyHero.Name = Constants.EnemyHero.Name
 	enemyHero.Shape = Enum.PartType.Cylinder
 	enemyHero.Size = Constants.EnemyHero.Size
-	enemyHero.Color = Constants.EnemyHero.Color
+	enemyHero.Color = getEnemyHeroAliveColor(Constants, enemyHeroTeam)
 	enemyHero.Material = Enum.Material.SmoothPlastic
 	enemyHero.Anchored = true
 	enemyHero.CanCollide = true
@@ -1230,8 +2310,19 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 	enemyHero:SetAttribute("MaxHealth", getScaledMaxHealth(Constants))
 	enemyHero:SetAttribute("Health", getScaledMaxHealth(Constants))
 	enemyHero:SetAttribute("IsEnemyHero", true)
-	enemyHero:SetAttribute("AIState", currentState)
-	enemyHero:SetAttribute("StunnedUntil", 0)
+	enemyHero:SetAttribute("UnitId", matchServiceRef and matchServiceRef.GetAiEntry and matchServiceRef.GetAiEntry(Constants).UnitId or "AI_1")
+	enemyHero:SetAttribute("ControllerType", "AI")
+	enemyHero:SetAttribute("UnitHeroArchetype", getEnemyHeroArchetypeName(Constants))
+		enemyHero:SetAttribute("TeamSide", enemyHeroTeam)
+		debugTeamLog(("Spawned enemy hero at %s with TeamSide=%s"):format(spawnPart.Name, tostring(enemyHeroTeam)))
+		enemyHero:SetAttribute("AIState", currentState)
+		enemyHero:SetAttribute("LastStableAIState", currentState)
+		enemyHero:SetAttribute("RecallToken", nil)
+		enemyHero:SetAttribute("StunnedUntil", 0)
+		enemyHero:SetAttribute("RecentMinionDamage", 0)
+		enemyHero:SetAttribute("RecentMinionDamageTime", 0)
+		enemyHero:SetAttribute("RecentTowerDamageTime", 0)
+		enemyHero:SetAttribute("LastSiegeSupportTime", 0)
 
 	updateHealthBar(Constants, enemyHero)
 	runBehaviorLoop(Constants, HeroService, TowerService, enemyHero)
@@ -1239,7 +2330,35 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 end
 
 function EnemyHeroService.ApplyDamage(Constants, heroPart, damage)
+	local targetHeroPart = heroPart
+	local now = os.clock()
+	if targetHeroPart and targetHeroPart.Parent then
+		targetHeroPart:SetAttribute("RecentMinionDamage", (targetHeroPart:GetAttribute("RecentMinionDamage") or 0) + (damage or 0))
+		targetHeroPart:SetAttribute("RecentMinionDamageTime", now)
+	end
+	recentMinionDamage += damage
+	recentMinionDamageTime = now
 	return EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, nil)
+end
+
+function EnemyHeroService.NotifyDamagedByTower(heroPart)
+	local targetHeroPart = heroPart or enemyHero
+	local now = os.clock()
+	if targetHeroPart and targetHeroPart.Parent then
+		targetHeroPart:SetAttribute("RecentTowerDamageTime", now)
+	end
+	recentTowerDamageTime = now
+end
+
+function EnemyHeroService.NotifyDamagedByMinion(damage, heroPart)
+	local now = os.clock()
+	local targetHeroPart = heroPart or enemyHero
+	if targetHeroPart and targetHeroPart.Parent then
+		targetHeroPart:SetAttribute("RecentMinionDamage", (targetHeroPart:GetAttribute("RecentMinionDamage") or 0) + (damage or 0))
+		targetHeroPart:SetAttribute("RecentMinionDamageTime", now)
+	end
+	recentMinionDamage += damage or 0
+	recentMinionDamageTime = now
 end
 
 function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sourcePlayer)
@@ -1255,14 +2374,14 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 	local newHealth = math.max(currentHealth - damage, 0)
 	heroPart:SetAttribute("Health", newHealth)
 	updateHealthBar(Constants, heroPart)
-	cancelRecall()
+	cancelRecall(heroPart)
 	recordPlayerContribution(sourcePlayer)
 
 	if newHealth > 0 then
 		heroPart.Color = Constants.EnemyHero.HitColor
 		task.delay(0.2, function()
 			if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
-				heroPart.Color = Constants.EnemyHero.Color
+				heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 			end
 		end)
 		return true
@@ -1270,8 +2389,10 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 
 	heroPart.Color = Constants.EnemyHero.DeadColor
 	heroPart.Transparency = 0.3
-	setState("Dead")
+	setState(heroPart, "Dead")
 	awardPlayerCombatStatsOnDeath(Constants, sourcePlayer)
+	Workspace:SetAttribute("AiHeroDeaths", (Workspace:GetAttribute("AiHeroDeaths") or 0) + 1)
+	syncEnemyHeroMatchStatsToWorkspace(Constants)
 	if heroServiceRef then
 		heroServiceRef.AwardExperienceToNearbyHeroes(Constants, heroPart.Position, Constants.Heroes.EnemyHeroKillExperience)
 	end
@@ -1281,27 +2402,53 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 			heroPart:Destroy()
 		end
 	end)
+	activeEnemyHeroTeam = heroPart:GetAttribute("TeamSide") or activeEnemyHeroTeam
+
+	if isRoomAiHeroPart(heroPart) then
+		local unitId = heroPart:GetAttribute("UnitId")
+		local teamName = heroPart:GetAttribute("TeamSide")
+		if type(unitId) == "string" and (teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue) then
+			task.delay(Constants.EnemyHero.RespawnDelay or 5, function()
+				if Workspace:GetAttribute("RoomMatchActive") ~= true then
+					return
+				end
+				local existing = roomAiHeroesByUnitId[unitId]
+				if existing and existing.Part and existing.Part.Parent then
+					return
+				end
+				spawnRoomAiHero(Constants, unitId, teamName)
+			end)
+		end
+		return true
+	end
 
 	scheduleRespawn(Constants, heroServiceRef, towerServiceRef)
 	return true
 end
 
-function EnemyHeroService.GetClosestEnemyHero(Constants, position, range)
-	if not enemyHero or not enemyHero.Parent then
+function EnemyHeroService.GetClosestEnemyHero(Constants, position, range, requestingTeamName)
+	local heroesFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if not heroesFolder then
 		return nil
 	end
 
-	local health = enemyHero:GetAttribute("Health") or 0
-	if health <= 0 then
-		return nil
+	local bestTarget = nil
+	local bestDistance = math.huge
+	for _, candidate in heroesFolder:GetChildren() do
+		if candidate:IsA("BasePart") and candidate:GetAttribute("IsEnemyHero") == true then
+			local teamName = candidate:GetAttribute("TeamSide")
+			local health = candidate:GetAttribute("Health") or 0
+			if health > 0 and (not requestingTeamName or teamName ~= requestingTeamName) then
+				local distance = getPlanarDistance(candidate.Position, position)
+				if distance <= range and distance < bestDistance then
+					bestDistance = distance
+					bestTarget = candidate
+				end
+			end
+		end
 	end
 
-	local distance = getPlanarDistance(enemyHero.Position, position)
-	if distance > range then
-		return nil
-	end
-
-	return enemyHero
+	return bestTarget
 end
 
 function EnemyHeroService.ApplyStun(_Constants, heroPart, duration)
@@ -1314,16 +2461,28 @@ function EnemyHeroService.ApplyStun(_Constants, heroPart, duration)
 		return false
 	end
 
-	cancelRecall()
+	cancelRecall(heroPart)
 	heroPart:SetAttribute("StunnedUntil", Workspace:GetServerTimeNow() + duration)
 	heroPart:SetAttribute("AIState", "Stunned")
+	updateEnemyHeroStunLabel(heroPart)
+
+	task.spawn(function()
+		while heroPart.Parent and (heroPart:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateEnemyHeroStunLabel(heroPart)
+			task.wait(0.1)
+		end
+		if heroPart.Parent then
+			updateEnemyHeroStunLabel(heroPart)
+		end
+	end)
 	return true
 end
 
-function EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService)
+function EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService, MatchService)
 	heroServiceRef = HeroService
 	towerServiceRef = TowerService
 	minionServiceRef = MinionService
+	matchServiceRef = MatchService
 end
 
 function EnemyHeroService.AwardExperienceNearPosition(Constants, position, amount)
