@@ -531,8 +531,9 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 		local isRecalling = localPlayer:GetAttribute("IsRecalling") == true
 		recallButton.Text = "B"
 		if respawnCountdown > 0 then
-			respawnLabel.TextScaled = true
-			respawnLabel.Text = ("Respawn In %d"):format(respawnCountdown)
+			respawnLabel.TextScaled = false
+			respawnLabel.TextSize = 26
+			respawnLabel.Text = ("Respawn\n%ds"):format(respawnCountdown)
 		elseif isRecalling and recallCountdown > 0 then
 			respawnLabel.TextScaled = false
 			respawnLabel.TextSize = 26

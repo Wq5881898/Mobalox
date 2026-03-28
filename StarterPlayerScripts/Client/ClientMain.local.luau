@@ -301,8 +301,10 @@ matchLabel.Position = UDim2.new(0.5, 0, 0.16, 0)
 matchLabel.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
 matchLabel.BackgroundTransparency = 0.2
 matchLabel.BorderSizePixel = 0
+matchLabel.ZIndex = 30
 matchLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 matchLabel.TextStrokeTransparency = 0
+matchLabel.TextWrapped = true
 matchLabel.TextScaled = false
 matchLabel.TextSize = 20
 matchLabel.Font = Enum.Font.Code
@@ -461,6 +463,7 @@ local lastStartPointResolveKey = nil
 local lastNearStartPoint = nil
 local lastBattlePanelVisible = nil
 local battlePanelManuallyClosed = false
+local startRequirementHintRequested = false
 
 local battlePanel = Instance.new("Frame")
 battlePanel.Name = "BattleRoomPanel"
@@ -610,6 +613,20 @@ startRoomButton.TextScaled = true
 startRoomButton.Text = "Start"
 startRoomButton.Parent = battlePanel
 
+local startRequirementHint = Instance.new("TextLabel")
+startRequirementHint.Name = "StartRequirementHint"
+startRequirementHint.Size = UDim2.fromOffset(320, 20)
+startRequirementHint.Position = UDim2.fromOffset(120, 328)
+startRequirementHint.BackgroundTransparency = 1
+startRequirementHint.TextColor3 = Color3.fromRGB(255, 220, 140)
+startRequirementHint.Font = Enum.Font.Gotham
+startRequirementHint.TextScaled = false
+startRequirementHint.TextSize = 13
+startRequirementHint.TextXAlignment = Enum.TextXAlignment.Right
+startRequirementHint.Text = ""
+startRequirementHint.Visible = false
+startRequirementHint.Parent = battlePanel
+
 local refreshRoomsButton = Instance.new("TextButton")
 refreshRoomsButton.Size = UDim2.fromOffset(96, 30)
 refreshRoomsButton.Position = UDim2.fromOffset(432, 124)
@@ -717,13 +734,13 @@ updateWaitingHeroScrollCanvas()
 
 local claimAiButton = Instance.new("TextButton")
 claimAiButton.Size = UDim2.fromOffset(160, 24)
-claimAiButton.Position = UDim2.fromOffset(386, 140)
+claimAiButton.Position = UDim2.fromOffset(200, 132)
 claimAiButton.BackgroundColor3 = Color3.fromRGB(90, 80, 130)
 claimAiButton.BorderSizePixel = 0
 claimAiButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 claimAiButton.Font = Enum.Font.GothamBold
 claimAiButton.TextScaled = true
-claimAiButton.Text = "Claim AI Slot"
+claimAiButton.Text = "Join Battle"
 claimAiButton.Parent = battlePanel
 
 local slotActionsLabel = Instance.new("TextLabel")
@@ -1226,8 +1243,15 @@ local roomPanelController = RoomPanelBindings.CreateController({
 		battlePanelManuallyClosed = value
 	end,
 	battleStatus = battleStatus,
-	slotActionsLabel = slotActionsLabel,
-	startRoomButton = startRoomButton,
+		slotActionsLabel = slotActionsLabel,
+		startRequirementHint = startRequirementHint,
+		getStartRequirementHintRequested = function()
+			return startRequirementHintRequested
+		end,
+		setStartRequirementHintRequested = function(value)
+			startRequirementHintRequested = value == true
+		end,
+		startRoomButton = startRoomButton,
 	leaveRoomButton = leaveRoomButton,
 	joinRoomButton = joinRoomButton,
 	createBattleButton = createBattleButton,
@@ -1286,6 +1310,14 @@ RoomPanelBindings.BindCloseButton({
 	end,
 	refreshBattlePanel = function()
 		roomPanelController.RefreshBattlePanel()
+	end,
+	invokeRemote = invokeRemote,
+	requestLeaveBattle = requestLeaveBattle,
+	setCurrentBattleRoomState = function(value)
+		currentBattleRoomState = value
+	end,
+	refreshBattleRoomLists = function()
+		roomPanelController.RefreshBattleRoomLists()
 	end,
 })
 
@@ -1374,11 +1406,17 @@ RoomPanelBindings.Bind({
 	setSelectedWaitingHeroArchetype = function(nextHero)
 		selectedWaitingHeroArchetype = nextHero
 	end,
-	getSelectedWaitingHeroArchetype = function()
-		return selectedWaitingHeroArchetype
-	end,
-	updateWaitingSelectionButtons = function(inRoom, isPlaying, isPlayingSpectator)
-		RoomPanelBindings.UpdateWaitingSelectionButtons({
+		getSelectedWaitingHeroArchetype = function()
+			return selectedWaitingHeroArchetype
+		end,
+		getStartRequirementHintRequested = function()
+			return startRequirementHintRequested
+		end,
+		setStartRequirementHintRequested = function(value)
+			startRequirementHintRequested = value == true
+		end,
+		updateWaitingSelectionButtons = function(inRoom, isPlaying, isPlayingSpectator)
+			RoomPanelBindings.UpdateWaitingSelectionButtons({
 			constants = Constants,
 			selectedWaitingTeam = selectedWaitingTeam,
 			selectedWaitingHeroArchetype = selectedWaitingHeroArchetype,

@@ -38,6 +38,24 @@ local baseServiceModule = gameFolder and (
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
 
+function CombatService.BindDependencies(minionService, towerService, heroService, enemyHeroService, baseService)
+	if minionService ~= nil then
+		MinionService = minionService
+	end
+	if towerService ~= nil then
+		TowerService = towerService
+	end
+	if heroService ~= nil then
+		HeroService = heroService
+	end
+	if enemyHeroService ~= nil then
+		EnemyHeroService = enemyHeroService
+	end
+	if baseService ~= nil then
+		BaseService = baseService
+	end
+end
+
 local function getPlayerTeamName(Constants, player)
 	return HeroService and HeroService.GetPlayerTeam(Constants, player) or nil
 end
@@ -154,11 +172,16 @@ local function forEachEnemyHeroTarget(Constants, player, centerPosition, range, 
 
 	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
 	if enemyHeroFolder then
-		local enemyHero = enemyHeroFolder:FindFirstChild(Constants.EnemyHero.Name)
-		if enemyHero and isAliveCombatTarget(enemyHero) and isEnemyTargetForPlayer(Constants, player, enemyHero) then
-			local distance = (enemyHero.Position - centerPosition).Magnitude
-			if distance <= range then
-				callback(enemyHero)
+		for _, enemyHero in enemyHeroFolder:GetChildren() do
+			if enemyHero:IsA("BasePart")
+				and enemyHero:GetAttribute("IsEnemyHero") == true
+				and isAliveCombatTarget(enemyHero)
+				and isEnemyTargetForPlayer(Constants, player, enemyHero)
+			then
+				local distance = (enemyHero.Position - centerPosition).Magnitude
+				if distance <= range then
+					callback(enemyHero)
+				end
 			end
 		end
 	end
@@ -226,7 +249,13 @@ local function getDummyTargetConfig(Constants)
 end
 
 local function getRemainingCooldown(Constants, player, abilityKey)
-	local abilityRules = HeroService and HeroService.GetAbilityRules(Constants, player, abilityKey) or Constants.AbilityRules[abilityKey]
+	local abilityRules = HeroService and HeroService.GetAbilityRules(Constants, player, abilityKey)
+	if not abilityRules then
+		local defaultArchetypeName = Constants.Heroes and Constants.Heroes.DefaultArchetype
+		local defaultArchetype = defaultArchetypeName and Constants.HeroArchetypes and Constants.HeroArchetypes[defaultArchetypeName]
+		local defaultAbilities = defaultArchetype and defaultArchetype.Abilities or Constants.AbilityRules or {}
+		abilityRules = defaultAbilities[abilityKey]
+	end
 	if not abilityRules then
 		return 0
 	end
@@ -364,6 +393,7 @@ local function isValidLockedTarget(Constants, player, target)
 end
 
 local getEdgeAwareDistanceToTarget
+local applyStructureDamageWithContribution
 
 local function getLockedTargetInRange(Constants, player, rootPart)
 	local lockedTarget = playerLockedTargets[player.UserId]
@@ -497,11 +527,23 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 		end
 	elseif TowerService and target:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, target.Name, sourcePlayer) then
 		print(("%s skill hit: %s"):format(abilityKey, target.Name))
-		TowerService.ApplyDamage(Constants, target, damage)
+		if applyStructureDamageWithContribution then
+			applyStructureDamageWithContribution(Constants, sourcePlayer, target, damage, function()
+				return TowerService.ApplyDamage(Constants, target, damage)
+			end)
+		else
+			TowerService.ApplyDamage(Constants, target, damage)
+		end
 		TowerService.NotifyHeroAttackedTower(Constants, target, playerRootPart)
 	elseif BaseService and target:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, target.Name, sourcePlayer) then
 		print(("%s skill hit: %s"):format(abilityKey, target.Name))
-		BaseService.ApplyDamage(Constants, target, damage)
+		if applyStructureDamageWithContribution then
+			applyStructureDamageWithContribution(Constants, sourcePlayer, target, damage, function()
+				return BaseService.ApplyDamage(Constants, target, damage)
+			end)
+		else
+			BaseService.ApplyDamage(Constants, target, damage)
+		end
 		BaseService.NotifyHeroAttackedBase(Constants, target, playerRootPart)
 	else
 		print(("%s skill hit: DummyTarget"):format(abilityKey))
@@ -524,7 +566,15 @@ local function getLockedTargetInCastRange(Constants, player, rootPart, castRange
 end
 
 local function getAbilityRules(Constants, player, abilityKey)
-	return HeroService and HeroService.GetAbilityRules(Constants, player, abilityKey) or Constants.AbilityRules[abilityKey]
+	local abilityRules = HeroService and HeroService.GetAbilityRules(Constants, player, abilityKey)
+	if abilityRules then
+		return abilityRules
+	end
+
+	local defaultArchetypeName = Constants.Heroes and Constants.Heroes.DefaultArchetype
+	local defaultArchetype = defaultArchetypeName and Constants.HeroArchetypes and Constants.HeroArchetypes[defaultArchetypeName]
+	local defaultAbilities = defaultArchetype and defaultArchetype.Abilities or Constants.AbilityRules or {}
+	return defaultAbilities[abilityKey]
 end
 
 local function getAbilityVisual(Constants, player, abilityKey)
@@ -628,6 +678,27 @@ local function handleProjectilePierceAoeAbility(Constants, playAbilityFx, player
 
 		task.wait(visualConfig.StepTime)
 	end
+end
+
+applyStructureDamageWithContribution = function(Constants, player, structurePart, damage, applyFn)
+	if not player or not structurePart or not structurePart.Parent or not applyFn then
+		return false
+	end
+
+	local healthBefore = structurePart:GetAttribute("Health") or 0
+	if healthBefore <= 0 then
+		return false
+	end
+
+	local ok = applyFn()
+	if ok == true and HeroService and HeroService.RecordDestroy then
+		local dealt = math.max(math.min(damage, healthBefore), 0)
+		if dealt > 0 then
+			HeroService.RecordDestroy(player, dealt)
+		end
+	end
+
+	return ok == true
 end
 
 local function doesInstanceBlockDash(instance)
@@ -970,11 +1041,15 @@ local function handleBasicAttack(Constants, playCombatFx, player, rootPart)
 			end
 		elseif TowerService and targetToHit:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, targetToHit.Name, player) then
 			print(("Basic attack hit: %s"):format(targetToHit.Name))
-			TowerService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+			applyStructureDamageWithContribution(Constants, player, targetToHit, basicAttackDamage, function()
+				return TowerService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+			end)
 			TowerService.NotifyHeroAttackedTower(Constants, targetToHit, rootPart)
 		elseif BaseService and targetToHit:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, targetToHit.Name, player) then
 			print(("Basic attack hit: %s"):format(targetToHit.Name))
-			BaseService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+			applyStructureDamageWithContribution(Constants, player, targetToHit, basicAttackDamage, function()
+				return BaseService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+			end)
 			BaseService.NotifyHeroAttackedBase(Constants, targetToHit, rootPart)
 		end
 	end

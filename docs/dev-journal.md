@@ -19,6 +19,8 @@
   - Pre-match room layer, team assignment, roster display, and lock timing.
 - `MatchService / Unit Identity Slice`
   - Team lock and role identity foundation for later PvP and AI behavior.
+- `Respawn Timer Consistency Hotfix`
+  - Fixed double-respawn race between Roblox auto-respawn and custom countdown pipeline.
 
 ### PvP And Multi-Side Combat
 
@@ -54,6 +56,10 @@
   - Centralized unit identity and team ownership as the source of truth.
 - `Combat / Base Targeting Hotfix`
   - Explicit target-type validation in combat and base damage logic.
+- `Structure Push Contribution (Destroy) Slice`
+  - Track per-unit tower/base damage dealt and surface it in end-of-match stats as push contribution.
+- `CombatService Forward-Reference Nil Hotfix`
+  - Fixed Q/E structure-hit path calling a nil helper due to declaration order; added defensive fallback path.
 
 ### UI And UX
 
@@ -3015,5 +3021,358 @@ Lessons learned:
   1. Multi-entity rollout is a state-ownership migration, not only a spawn-count change.
   2. Any global runtime variable used by AI decision loops is suspect when scaling from 1 -> N units.
   3. `FindFirstChild(Name)` is a common multi-unit trap; prefer filtered enumeration.
-  4. During modularization, scope/factory mismatches can create runtime nils without obvious static breakage.
-  5. Preserve original behavior model first (risk, siege, retreat), then tune spacing and visuals.
+ 4. During modularization, scope/factory mismatches can create runtime nils without obvious static breakage.
+ 5. Preserve original behavior model first (risk, siege, retreat), then tune spacing and visuals.
+
+## Structure Push Contribution (Destroy) Slice
+
+Date:
+
+- 2026-03-27
+
+Requirement:
+
+- Add a new push contribution stat (`Destroy`) for each hero/unit.
+- Rule:
+  - count cumulative damage dealt to enemy towers and enemy base
+  - do not count hero or minion damage
+- Show `Destroy` together with Kills/Deaths/Assists in end-of-match panel.
+
+Design (End-to-End Data Path):
+
+- Player path:
+  - combat hit tower/base -> calculate effective structure damage -> `HeroService.RecordDestroy(player, dealt)`
+  - persisted on player attribute `HeroDestroy`
+- AI path:
+  - AI hit tower/base -> calculate effective structure damage
+  - room multi-AI mode:
+    - accumulate into per-unit combat map `roomAiCombatStatsByUnitId[unitId].Destroy`
+    - sync to workspace JSON `RoomAiCombatStatsJson`
+  - legacy single-AI fallback:
+    - accumulate on `Workspace.AiHeroDestroy`
+- UI path:
+  - match-end renderer reads:
+    - players: `HeroDestroy`
+    - room AI: `RoomAiCombatStatsJson[*].Destroy`
+    - single AI fallback: `AiHeroDestroy`
+  - panel line now includes `Kills / Deaths / Assists / Destroy`
+
+Implementation Focus:
+
+- Server player stat API:
+  - `HeroService.RecordDestroy(player, amount)` with numeric/positive guard.
+  - initialize `HeroDestroy` attribute in progression init.
+- Combat routing correctness:
+  - wrapped tower/base damage application with contribution helper:
+    - capture `healthBefore`
+    - apply damage through existing service (`TowerService.ApplyDamage` / `BaseService.ApplyDamage`)
+    - record `dealt = min(rawDamage, healthBefore)` only on successful apply.
+  - this avoids counting overflow above remaining structure HP.
+- AI routing correctness:
+  - added `recordRoomAiDestroyDamage(...)` and wired into:
+    - `tryUseBasicAttackAgainstStructure`
+    - `tryUseAbilityAgainstStructure`
+  - per-unit room AI stat map includes `Destroy`.
+  - workspace sync payload includes `Destroy`.
+
+Correctness Checks And Scope Safety:
+
+- Target type isolation:
+  - `Destroy` increments only in tower/base branches.
+  - hero/minion branches do not touch `Destroy`.
+- Enemy-side safety:
+  - existing team/target validation still gates tower/base hit branches.
+  - no cross-team extra counting path was added.
+- Backward compatibility:
+  - room multi-AI and single-AI legacy both covered.
+  - match-end UI already has fallback logic for both stat sources.
+
+Risks / Lessons:
+
+- Current effective-damage formula is tied to `healthBefore` and raw hit value.
+- If future tower/base systems add shield/reduction/mitigation layers inside `ApplyDamage`, contribution may overcount unless switched to:
+  - `actualDealt = healthBefore - healthAfter`.
+- Keep this as a follow-up rule whenever structure damage pipeline changes.
+
+Files Involved:
+
+- `ServerScriptService/game/HeroService.luau`
+- `ServerScriptService/game/CombatService.luau`
+- `ServerScriptService/game/EnemyHeroService.luau`
+- `StarterPlayerScripts/Client/HeroSelectionBindings.luau`
+
+## Respawn Timer Consistency Hotfix
+
+Date:
+
+- 2026-03-27
+
+Problem:
+
+- After setting respawn duration to 10s, runtime showed:
+  - player could respawn before 10s
+  - `RespawnCountdown` still continued
+  - when countdown finished, player was forced/teleported again unexpectedly
+
+Root cause:
+
+- Two respawn pipelines were active at the same time:
+  - Roblox engine auto-respawn (`CharacterAutoLoads` path)
+  - custom delayed respawn path in `HeroService.onHeroDied`
+- The custom timer did not stop when engine already replaced the character.
+
+Fix:
+
+- Bound engine respawn timer to game config:
+  - `Players.RespawnTime = Constants.Heroes.RespawnDelay`
+- In custom countdown and delayed callback, detect whether character was already replaced:
+  - if replaced, clear `RespawnCountdown`, clear dead-state flag, and exit.
+- Respect engine auto-load mode:
+  - only call `player:LoadCharacter()` when `Players.CharacterAutoLoads == false`.
+
+Result:
+
+- Respawn timing and countdown behavior are now consistent.
+- No second forced teleport after countdown completes.
+
+Files:
+
+- `ServerScriptService/game/HeroService.luau`
+
+## 2026-03-27 AI Recall Safety Gate Restore (Retreat Safety Before Channel)
+
+Date:
+
+- 2026-03-27
+
+Problem:
+
+- Room multi-AI battle runtime showed a retreat regression:
+  - AI sometimes started recall while still in practical enemy threat area
+  - then got interrupted/killed during channel
+- User-facing symptom:
+  - "still in enemy vision and standing to recall instead of retreating to safety first."
+
+Root Cause:
+
+- `executeRetreatBehavior(...)` used an overly weak recall gate:
+  - primarily checked nearest enemy-player distance (`RecallSafeDistance`)
+  - did not require lane-risk to be safe (`tower pressure / hard-retreat context`)
+  - did not require AI to be near retreat anchor before channel start
+- In multi-AI room mode, this produced "premature recall channel" behavior under tower/frontline pressure.
+
+Fix:
+
+- Strengthened recall start condition in `EnemyHeroService`:
+  - AI can start recall only when all conditions are true:
+    - enemy player is outside `RecallSafeDistance`
+    - `evaluateLaneRisk(...) == "Safe"`
+    - AI is near retreat anchor (`RecallAnchorDistance`, default fallback `12`)
+- While recall is channeling:
+  - if safety condition breaks again, recall is canceled immediately and AI continues retreat movement.
+- Also hardened player-distance query helpers for multi-AI context:
+  - `getClosestLivingPlayer(...)`
+  - `getClosestLivingPlayerWithinRange(...)`
+  - now accept `heroPart` observer input and avoid hidden single-global-hero assumptions.
+
+Design Notes:
+
+- This preserves original behavior intent:
+  - retreat first, recall second.
+- Added fallback tuning constant:
+  - `Constants.EnemyHero.AI.RecallAnchorDistance` (optional)
+  - if not configured, default keeps behavior safe without forcing a config migration.
+
+Files:
+
+- `ServerScriptService/Game/EnemyHeroService.luau`
+
+Verification Focus:
+
+- Low-health AI should move to safe retreat zone first, then channel recall.
+- If enemy hero re-enters pressure range during channel, recall should cancel and AI should keep retreating.
+- In `3v3/5v5`, each AI unit should evaluate safety using its own `heroPart` position (no cross-unit bleed).
+
+Lessons:
+
+- Recall logic is a safety-state decision, not only a distance decision.
+- Multi-unit AI migration must remove hidden singleton reads in target/range helpers.
+- For retreat/recall behaviors, always gate with:
+  - threat distance
+  - lane risk
+  - anchor proximity
+  instead of any single signal.
+
+## CombatService Forward-Reference Nil Hotfix
+
+Date:
+
+- 2026-03-27
+
+Problem:
+
+- Ability hits on tower/base (Q/E path) triggered:
+  - `attempt to call a nil value` at `CombatService.applyAbilityHit` structure branch
+- Basic attack on structure remained normal.
+
+Root cause:
+
+- `applyStructureDamageWithContribution` was referenced by ability branch before a safe local binding was guaranteed in that code path.
+- This is a Luau declaration-order/forward-reference hazard under the current function layout.
+
+Fix:
+
+- Added explicit forward declaration:
+  - `local applyStructureDamageWithContribution`
+- Assigned function later with:
+  - `applyStructureDamageWithContribution = function(...) ... end`
+- Added defensive fallback in ability structure branch:
+  - if helper is unavailable, directly call `TowerService.ApplyDamage` / `BaseService.ApplyDamage` so gameplay does not hard-fail.
+
+Result:
+
+- Q/E tower/base hit no longer crashes due to nil-call.
+- Structure damage path remains available even under partial helper regression.
+
+Lesson:
+
+- Any helper used by earlier hot combat path must be forward-declared explicitly.
+- For critical hit pipelines, keep a defensive degradation path instead of hard failure.
+
+Files:
+
+- `ServerScriptService/game/CombatService.luau`
+
+## 2026-03-27 Accepted Review Fixes (Critical-Only Batch)
+
+Date:
+
+- 2026-03-27
+
+Scope:
+
+- This batch only implements items that were marked as fully accepted in review triage.
+- Partial-accepted items were intentionally left unchanged for follow-up discussion.
+
+---
+
+### 1) EnemyHeroService.Start repeated trigger in room mode
+
+Problem:
+
+- `EnemyHeroService.Start(...)` was called once during server boot and then called again in room-mode listeners:
+  - `RoomMatchActive` attribute changed
+  - `RoomAiSlots` attribute changed
+  - deferred bootstrap callback
+- In room mode, `Start` is mostly idempotent but repeated calls still re-enter initialization paths and increase timing/race surface.
+
+Root Cause:
+
+- `Main.legacy.luau` had duplicate startup pathways for room AI service.
+- The room-mode listener callback executed the same `Start(...)` call in both branches.
+
+Change:
+
+- Removed the extra room-mode watcher block in `Main.legacy.luau`:
+  - removed `tryStartRoomAiHero()`
+  - removed room attribute listeners
+  - removed deferred room-mode re-trigger
+- Kept the single bootstrap call:
+  - `EnemyHeroService.Start(Constants, HeroService, TowerService)`
+
+Why this is safe:
+
+- `EnemyHeroService.Start` already starts the room sync loop internally in room mode.
+- One bootstrap call is sufficient to activate room AI synchronization.
+- Non-room AI delayed start logic remains unchanged.
+
+Files:
+
+- `ServerScriptService/Game/Main.legacy.luau`
+
+---
+
+### 2) Remove hard Mage binding from AbilityRules / AbilityVisuals fallback path
+
+Problem:
+
+- Legacy aliases in `Constants` were hard-coded to Mage:
+  - `Constants.AbilityRules = Constants.HeroArchetypes.Mage.Abilities`
+  - `Constants.AbilityVisuals` copied from Mage Q/E
+- Several runtime fallbacks (server/client) still read these aliases.
+- With multiple archetypes, this can silently apply Mage-oriented fallback behavior.
+
+Root Cause:
+
+- Legacy compatibility fields were never generalized after multi-archetype architecture landed.
+
+Changes:
+
+1. `Constants` alias generalized:
+- Added default-archetype resolution:
+  - use `Constants.Heroes.DefaultArchetype`
+  - fallback to Mage only if default archetype is missing
+- `Constants.AbilityRules` now points to default archetype abilities (not hard-coded Mage).
+- `Constants.AbilityVisuals` now auto-builds from default archetype abilities that actually contain `Visual` config.
+
+2. `CombatService` fallback generalized:
+- Replaced direct `Constants.AbilityRules[abilityKey]` fallback with:
+  - first try `HeroService.GetAbilityRules(...)`
+  - if unavailable, resolve default archetype abilities dynamically
+- Applied this to:
+  - cooldown read path (`getRemainingCooldown`)
+  - generic ability rules resolver (`getAbilityRules`)
+
+3. Client `SkillInputBindings` fallback generalized:
+- Added `getDefaultAbilityRules(abilityKey)` helper.
+- `playProjectileFx` now resolves visuals by current hero rules first, then default-archetype fallback.
+- `playGroundImpactFx` removed hard-coded `HeroArchetypes.Mage` fallback and uses default-archetype resolver.
+
+Why this is safe:
+
+- Keeps compatibility for modules still referencing legacy aliases.
+- Avoids hard-coded Mage assumption while preserving fallback behavior.
+- Does not change primary per-hero resolution path where hero config is already available.
+
+Files:
+
+- `ReplicatedStorage/Shared/Constants.luau`
+- `ServerScriptService/Game/CombatService.luau`
+- `StarterPlayerScripts/Client/SkillInputBindings.luau`
+
+---
+
+### 3) Recall movement threshold too strict (false cancel risk)
+
+Problem:
+
+- Recall movement cancel check used `movedDistance > 0.75`.
+- Under server-side replication jitter / tiny physics drift, standing players could be canceled unexpectedly.
+
+Change:
+
+- Increased cancel threshold from `0.75` to `1.5` in `HeroService.StartRecall`.
+
+Why this is safe:
+
+- Maintains anti-movement interruption behavior.
+- Reduces false positives caused by tiny positional drift.
+- Does not change recall duration/timer logic.
+
+Files:
+
+- `ServerScriptService/Game/HeroService.luau`
+
+---
+
+Verification Checklist (recommended):
+
+- Room mode:
+  - Confirm enemy AI room sync starts once after server boot.
+  - Confirm no repeated room-mode start spam on `RoomMatchActive` / `RoomAiSlots` toggles.
+- Multi-archetype fallback:
+  - Confirm ability cooldown/read paths still work for default archetype and non-default archetypes.
+  - Confirm no hard-coded Mage-only fallback remains in modified files.
+- Recall:
+  - Stand still and start recall repeatedly; verify no random cancel from tiny drift.
+  - Move intentionally > 1.5 studs during recall; verify cancel still triggers.

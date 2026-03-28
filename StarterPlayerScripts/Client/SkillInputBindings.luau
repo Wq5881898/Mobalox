@@ -13,6 +13,7 @@ function SkillInputBindings.BuildSkillButtons(config)
 		button.Position = UDim2.new(1, -(16 + ((3 - index) * 94)), 1, -16)
 		button.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 		button.BorderSizePixel = 0
+		button.ZIndex = 5
 		button.TextColor3 = Color3.fromRGB(255, 255, 255)
 		button.TextScaled = true
 		button.Font = Enum.Font.GothamBold
@@ -35,8 +36,19 @@ function SkillInputBindings.CreateFxHelpers(config)
 
 	local helpers = {}
 
+	local function getDefaultAbilityRules(abilityKey)
+		local defaultArchetypeName = constants.Heroes and constants.Heroes.DefaultArchetype
+		local defaultArchetype = defaultArchetypeName
+			and constants.HeroArchetypes
+			and constants.HeroArchetypes[defaultArchetypeName]
+		local defaultAbilities = defaultArchetype and defaultArchetype.Abilities or constants.AbilityRules or {}
+		return defaultAbilities[abilityKey]
+	end
+
 	function helpers.playProjectileFx(abilityKey, startPosition, direction)
-		local visualConfig = constants.AbilityVisuals[abilityKey]
+		local abilityRules = getCurrentAbilityRules(abilityKey) or getDefaultAbilityRules(abilityKey)
+		local visualConfig = (abilityRules and abilityRules.Visual)
+			or (constants.AbilityVisuals and constants.AbilityVisuals[abilityKey])
 		if not visualConfig then
 			return
 		end
@@ -68,7 +80,7 @@ function SkillInputBindings.CreateFxHelpers(config)
 	end
 
 	function helpers.playGroundImpactFx(abilityKey, targetPosition)
-		local abilityRules = getCurrentAbilityRules(abilityKey) or constants.HeroArchetypes.Mage.Abilities[abilityKey]
+		local abilityRules = getCurrentAbilityRules(abilityKey) or getDefaultAbilityRules(abilityKey)
 		if not abilityRules then
 			return
 		end

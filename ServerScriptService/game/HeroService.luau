@@ -270,6 +270,10 @@ local function initializeProgressionAttributes(Constants, player)
 		player:SetAttribute("HeroAssists", 0)
 	end
 
+	if player:GetAttribute("HeroDestroy") == nil then
+		player:SetAttribute("HeroDestroy", 0)
+	end
+
 	for _, abilityKey in Constants.AbilityKeys do
 		local attributeName = "AbilityLevel_" .. abilityKey
 		if player:GetAttribute(attributeName) == nil then
@@ -636,6 +640,7 @@ local function onHeroDied(Constants, player)
 	end
 
 	deadPlayers[player] = true
+	local deadCharacter = player.Character
 	print(player.Name .. " died")
 	HeroService.CancelRecall(player)
 	HeroService.RecordDeath(player)
@@ -644,6 +649,12 @@ local function onHeroDied(Constants, player)
 	task.spawn(function()
 		for remaining = Constants.Heroes.RespawnDelay - 1, 0, -1 do
 			task.wait(1)
+			-- If Roblox auto-respawned this player already, stop this death-cycle countdown.
+			if player.Character and player.Character ~= deadCharacter then
+				player:SetAttribute("RespawnCountdown", 0)
+				deadPlayers[player] = nil
+				return
+			end
 			if not player.Parent or not deadPlayers[player] then
 				return
 			end
@@ -657,6 +668,13 @@ local function onHeroDied(Constants, player)
 			return
 		end
 
+		-- Character already replaced means respawn happened via engine auto-respawn path.
+		if player.Character and player.Character ~= deadCharacter then
+			player:SetAttribute("RespawnCountdown", 0)
+			deadPlayers[player] = nil
+			return
+		end
+
 		if BaseService and BaseService.IsMatchEnded() then
 			player:SetAttribute("RespawnCountdown", 0)
 			deadPlayers[player] = nil
@@ -664,7 +682,10 @@ local function onHeroDied(Constants, player)
 		end
 
 		player:SetAttribute("RespawnCountdown", 0)
-		player:LoadCharacter()
+		-- Respect Roblox CharacterAutoLoads to avoid duplicate respawn/teleport races.
+		if Players.CharacterAutoLoads == false then
+			player:LoadCharacter()
+		end
 		deadPlayers[player] = nil
 	end)
 end
@@ -736,6 +757,7 @@ function HeroService.Start(Constants)
 	end
 
 	started = true
+	Players.RespawnTime = Constants.Heroes.RespawnDelay
 
 	Players.PlayerAdded:Connect(function(player)
 		initializeProgressionAttributes(Constants, player)
@@ -916,7 +938,6 @@ function HeroService.ApplyStun(Constants, player, duration)
 		return false
 	end
 
-	local heroConfig = getHeroConfig(Constants, player)
 	local stunEndTime = Workspace:GetServerTimeNow() + duration
 	player:SetAttribute("StunnedUntil", stunEndTime)
 	HeroService.CancelRecall(player)
@@ -959,7 +980,8 @@ function HeroService.ApplyStun(Constants, player, duration)
 			return
 		end
 
-		currentHumanoid.WalkSpeed = heroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
+		local currentHeroConfig = getHeroConfig(Constants, player)
+		currentHumanoid.WalkSpeed = currentHeroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
 		local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
 		if currentRootPart then
 			updateHeroStunLabel(currentRootPart, player)
@@ -1010,7 +1032,7 @@ function HeroService.StartRecall(Constants, player)
 			end
 
 			local movedDistance = (activeRootPart.Position - recallStartPosition).Magnitude
-			if activeHumanoid.MoveDirection.Magnitude > 0.05 or movedDistance > 0.75 then
+			if activeHumanoid.MoveDirection.Magnitude > 0.05 or movedDistance > 1.5 then
 				HeroService.CancelRecall(player)
 				return
 			end
@@ -1205,6 +1227,19 @@ function HeroService.RecordAssist(player)
 	end
 
 	player:SetAttribute("HeroAssists", (player:GetAttribute("HeroAssists") or 0) + 1)
+end
+
+function HeroService.RecordDestroy(player, amount)
+	if not player then
+		return
+	end
+
+	local value = tonumber(amount) or 0
+	if value <= 0 then
+		return
+	end
+
+	player:SetAttribute("HeroDestroy", (player:GetAttribute("HeroDestroy") or 0) + value)
 end
 
 function HeroService.GetBasicAttackTarget(Constants, rootPart)

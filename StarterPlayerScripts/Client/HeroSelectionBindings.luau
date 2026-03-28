@@ -1,4 +1,5 @@
 local HeroSelectionBindings = {}
+local HttpService = game:GetService("HttpService")
 
 function HeroSelectionBindings.BuildHeroSelectButtons(config)
 	local constants = config.constants
@@ -118,22 +119,53 @@ function HeroSelectionBindings.CreateHelpers(config)
 					kills = player:GetAttribute("HeroKills") or 0,
 					deaths = player:GetAttribute("HeroDeaths") or 0,
 					assists = player:GetAttribute("HeroAssists") or 0,
+					destroy = player:GetAttribute("HeroDestroy") or 0,
 				})
 			end
 		end
 
-		local aiTeam = workspaceService:GetAttribute("AiHeroTeamSide")
-		if aiTeam == teamName then
-			local aiArchetype = workspaceService:GetAttribute("AiHeroArchetype") or "EnemyHero"
-			local aiDisplayName = constants.HeroArchetypes[aiArchetype]
-				and constants.HeroArchetypes[aiArchetype].DisplayName
-				or tostring(aiArchetype)
-			table.insert(roster, {
-				name = "AI - " .. aiDisplayName,
-				kills = workspaceService:GetAttribute("AiHeroKills") or 0,
-				deaths = workspaceService:GetAttribute("AiHeroDeaths") or 0,
-				assists = workspaceService:GetAttribute("AiHeroAssists") or 0,
-			})
+		local hasRoomAiRoster = false
+		local roomAiStatsJson = workspaceService:GetAttribute("RoomAiCombatStatsJson")
+		if type(roomAiStatsJson) == "string" and roomAiStatsJson ~= "" then
+			local ok, decoded = pcall(HttpService.JSONDecode, HttpService, roomAiStatsJson)
+			if ok and type(decoded) == "table" then
+				for _, entry in decoded do
+					if type(entry) == "table" and entry.Team == teamName then
+						hasRoomAiRoster = true
+						local archetypeName = tostring(entry.HeroArchetype or "EnemyHero")
+						local aiDisplayName = constants.HeroArchetypes[archetypeName]
+							and constants.HeroArchetypes[archetypeName].DisplayName
+							or archetypeName
+						local unitId = tostring(entry.UnitId or "")
+						local slotIndex = tonumber(string.match(unitId, "_(%d+)$")) or 0
+						local slotSuffix = slotIndex > 0 and (" #" .. tostring(slotIndex)) or ""
+						table.insert(roster, {
+							name = "AI - " .. aiDisplayName .. slotSuffix,
+							kills = tonumber(entry.Kills) or 0,
+							deaths = tonumber(entry.Deaths) or 0,
+							assists = tonumber(entry.Assists) or 0,
+							destroy = tonumber(entry.Destroy) or 0,
+						})
+					end
+				end
+			end
+		end
+
+		if not hasRoomAiRoster then
+			local aiTeam = workspaceService:GetAttribute("AiHeroTeamSide")
+			if aiTeam == teamName then
+				local aiArchetype = workspaceService:GetAttribute("AiHeroArchetype") or "EnemyHero"
+				local aiDisplayName = constants.HeroArchetypes[aiArchetype]
+					and constants.HeroArchetypes[aiArchetype].DisplayName
+					or tostring(aiArchetype)
+				table.insert(roster, {
+					name = "AI - " .. aiDisplayName,
+					kills = workspaceService:GetAttribute("AiHeroKills") or 0,
+					deaths = workspaceService:GetAttribute("AiHeroDeaths") or 0,
+					assists = workspaceService:GetAttribute("AiHeroAssists") or 0,
+					destroy = workspaceService:GetAttribute("AiHeroDestroy") or 0,
+				})
+			end
 		end
 
 		table.sort(roster, function(a, b)
@@ -144,11 +176,18 @@ function HeroSelectionBindings.CreateHelpers(config)
 			return teamName .. " Team\n  No players"
 		end
 
-		local lines = { teamName .. " Team", "  Player               K / D / A" }
+		local lines = { teamName .. " Team", "  Player               Kills / Deaths / Assists / Destroy" }
 		for _, entry in roster do
 			table.insert(
 				lines,
-				string.format("  %-18s %2d / %2d / %2d", entry.name, entry.kills, entry.deaths, entry.assists)
+				string.format(
+					"  %-18s %5d / %6d / %7d / %7d",
+					entry.name,
+					entry.kills,
+					entry.deaths,
+					entry.assists,
+					entry.destroy or 0
+				)
 			)
 		end
 

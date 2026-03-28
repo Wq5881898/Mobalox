@@ -56,7 +56,7 @@ Constants.DummyTarget = {
 Constants.Heroes = {
 	DefaultArchetype = "Mage",
 	MaxHealth = 1000,
-	RespawnDelay = 4,
+	RespawnDelay = 10,
 	SpawnFolderName = "Spawns",
 	NeutralSpawnPartName = "NeutralSpawn",
 	RedSpawnPartName = "RedSpawn",
@@ -80,7 +80,7 @@ Constants.Heroes = {
 	SkillPointsPerLevel = 1,
 	HealthRegenPerSecond = 6,
 	HealthRegenDelay = 4,
-	RecallDuration = 3,
+	RecallDuration = 5,
 	AssistWindow = 10,
 	HeroSelectionDuration = 10,
 	SpawnHealRadius = 12,
@@ -223,12 +223,19 @@ Constants.HeroArchetypes = {
 	},
 }
 
-Constants.AbilityRules = Constants.HeroArchetypes.Mage.Abilities
+local defaultArchetypeName = Constants.Heroes.DefaultArchetype
+local defaultArchetype = Constants.HeroArchetypes[defaultArchetypeName] or Constants.HeroArchetypes.Mage
+local defaultAbilities = (defaultArchetype and defaultArchetype.Abilities) or {}
 
-Constants.AbilityVisuals = {
-	Q = Constants.HeroArchetypes.Mage.Abilities.Q.Visual,
-	E = Constants.HeroArchetypes.Mage.Abilities.E.Visual,
-}
+-- Legacy compatibility alias: points to configured default archetype, not hard-coded Mage.
+Constants.AbilityRules = defaultAbilities
+
+Constants.AbilityVisuals = {}
+for abilityKey, abilityRules in defaultAbilities do
+	if abilityRules and abilityRules.Visual then
+		Constants.AbilityVisuals[abilityKey] = abilityRules.Visual
+	end
+end
 
 Constants.EnemyHero = {
 	Name = "EnemyHero",
@@ -238,7 +245,7 @@ Constants.EnemyHero = {
 	ArchetypeName = "Mage",
 	PrimaryAbilityKey = "Q",
 	MaxHealth = 500,
-	RespawnDelay = 5,
+	RespawnDelay = 10,
 	Size = Vector3.new(4, 6, 4),
 	Color = Color3.fromRGB(90, 170, 255),
 	BlueColor = Color3.fromRGB(90, 170, 255),
@@ -277,7 +284,7 @@ Constants.EnemyHero = {
 		DefendObjectiveRange = 40,
 		FollowWaveRange = 26,
 		ObjectiveArriveRange = 10,
-		RecallDuration = 2.5,
+		RecallDuration = 5,
 		RecallSafeDistance = 80,
 		RecallMaxMoveDistance = 28,
 		TowerRespectHealthRatio = 0.55,

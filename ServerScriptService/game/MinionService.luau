@@ -33,6 +33,21 @@ local getClosestEnemyMinion
 local getMinionAttackRange
 local getNextObjective
 
+function MinionService.BindDependencies(towerService, heroService, enemyHeroService, baseService)
+	if towerService ~= nil then
+		TowerService = towerService
+	end
+	if heroService ~= nil then
+		HeroService = heroService
+	end
+	if enemyHeroService ~= nil then
+		EnemyHeroService = enemyHeroService
+	end
+	if baseService ~= nil then
+		BaseService = baseService
+	end
+end
+
 local function getPlanarDistance(a, b)
 	local planarA = Vector2.new(a.X, a.Z)
 	local planarB = Vector2.new(b.X, b.Z)

@@ -213,9 +213,22 @@ normalizeRoomOwnerMapping = function(room)
 			return
 		end
 	end
+
+	-- Deterministic spectator fallback to avoid non-deterministic owner assignment.
+	local chosenSpectatorUserId = nil
 	for spectatorUserId in room.Spectators do
-		room.OwnerUserId = spectatorUserId
-		roomByOwnerUserId[spectatorUserId] = room.RoomId
+		local numericUserId = tonumber(spectatorUserId)
+		if numericUserId then
+			if not chosenSpectatorUserId or numericUserId < chosenSpectatorUserId then
+				chosenSpectatorUserId = numericUserId
+			end
+		elseif not chosenSpectatorUserId then
+			chosenSpectatorUserId = spectatorUserId
+		end
+	end
+	if chosenSpectatorUserId then
+		room.OwnerUserId = chosenSpectatorUserId
+		roomByOwnerUserId[chosenSpectatorUserId] = room.RoomId
 		return
 	end
 end
@@ -625,13 +638,7 @@ local function removePlayerFromCurrentRoom(Constants, player)
 	if room.OwnerUserId == player.UserId then
 		roomByOwnerUserId[player.UserId] = nil
 		room.OwnerUserId = nil
-		for _, candidateSlot in room.Slots do
-			if candidateSlot.ControllerType == "Player" and candidateSlot.PlayerUserId then
-				room.OwnerUserId = candidateSlot.PlayerUserId
-				roomByOwnerUserId[candidateSlot.PlayerUserId] = room.RoomId
-				break
-			end
-		end
+		normalizeRoomOwnerMapping(room)
 	end
 
 	return room
@@ -772,6 +779,7 @@ function RoomService.JoinRoom(Constants, player, roomId)
 	end
 	playerRoomByUserId[player.UserId] = room.RoomId
 	room.Spectators[player.UserId] = true
+	normalizeRoomOwnerMapping(room)
 	cancelEmptyRoomDestroy(room)
 	broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
 	return true, room
@@ -827,6 +835,7 @@ function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetyp
 	selectedSlot.Experience = player:GetAttribute("HeroExperience") or (Constants.Heroes.StartingExperience or 0)
 	selectedSlot.Joinable = false
 	room.Spectators[player.UserId] = nil
+	normalizeRoomOwnerMapping(room)
 	cancelEmptyRoomDestroy(room)
 
 	maybeAutoStartCountdown(Constants, room)
@@ -844,6 +853,16 @@ function RoomService.StartRoom(Constants, player)
 	end
 	if room.OwnerUserId and room.OwnerUserId ~= player.UserId then
 		return false, "not_owner"
+	end
+
+	local ownerSlot = findSlotByUserId(room, player.UserId)
+	local hasValidOwnerSlot = ownerSlot
+		and ownerSlot.ControllerType == "Player"
+		and (ownerSlot.Team == Constants.Teams.Red or ownerSlot.Team == Constants.Teams.Blue)
+		and ownerSlot.HeroArchetype
+		and Constants.HeroArchetypes[ownerSlot.HeroArchetype] ~= nil
+	if not hasValidOwnerSlot then
+		return false, "select_team_and_hero_first"
 	end
 
 	ensureRoomSlotIntegrity(Constants, room)
@@ -944,6 +963,7 @@ function RoomService.ClaimAiSlot(Constants, player, roomId, slotId)
 		targetSlot.LastKnownHeroArchetype = liveAiArchetype
 	end
 	cancelEmptyRoomDestroy(room)
+	normalizeRoomOwnerMapping(room)
 	applySlotToPlayer(Constants, player, targetSlot)
 	updateGlobalRoomMatchActive()
 

@@ -395,6 +395,10 @@ function RoomPanelBindings.CreateController(config)
 			config.roomTrace("panel", "visible but remotes unavailable")
 			config.battleStatus.Text = "Room service not ready (missing remotes)."
 			config.slotActionsLabel.Text = ""
+			if config.startRequirementHint then
+				config.startRequirementHint.Visible = false
+				config.startRequirementHint.Text = ""
+			end
 			config.startRoomButton.Visible = false
 			config.leaveRoomButton.Visible = false
 			config.joinRoomButton.Visible = false
@@ -420,34 +424,53 @@ function RoomPanelBindings.CreateController(config)
 			return
 		end
 
-		if inRoom then
-			config.battleStatus.Text = ("In %s (%s)"):format(
-				tostring(summary.RoomName or summary.RoomId or "?"),
-				tostring(summary.Status or "?")
-			)
-			if isPlayingSpectator then
-				config.battleStatus.Text = config.battleStatus.Text .. " - Select team then claim AI slot to join."
+			if inRoom then
+				config.battleStatus.Text = ("In %s (%s)"):format(
+					tostring(summary.RoomName or summary.RoomId or "?"),
+					tostring(summary.Status or "?")
+				)
+				if roomStatus == "waiting" and not hasOwnedPlayerSlot then
+					config.battleStatus.Text = config.battleStatus.Text .. " - Please select a hero and team then click Start."
+				elseif isPlayingSpectator then
+					config.battleStatus.Text = config.battleStatus.Text .. " - Select an available slot and click Join Battle."
+				end
+			else
+				config.battleStatus.Text = ""
 			end
-		else
-			config.battleStatus.Text = ""
-		end
 
 		config.slotActionsLabel.Text = buildSlotSummaryText(currentBattleRoomState)
 
 		local canStart = inRoom and (currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status == "waiting")
 		local isPlaying = inRoom and (currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status == "playing")
 		local isOwner = inRoom and summary and localUserId and summary.OwnerUserId == localUserId
+		local shouldShowStartRequirementHint = canStart
+			and isOwner == true
+			and not hasOwnedPlayerSlot
+			and config.getStartRequirementHintRequested
+			and config.getStartRequirementHintRequested() == true
 		if not inRoom then
 			config.setSelectedWaitingTeam(nil)
 			config.setSelectedWaitingHeroArchetype(nil)
+			if config.setStartRequirementHintRequested then
+				config.setStartRequirementHintRequested(false)
+			end
 			if config.setSelectedClaimSlotId then
 				config.setSelectedClaimSlotId(nil)
 			end
+		end
+		if hasOwnedPlayerSlot and config.setStartRequirementHintRequested then
+			config.setStartRequirementHintRequested(false)
 		end
 		if isPlaying and not isPlayingSpectator and config.setSelectedClaimSlotId then
 			config.setSelectedClaimSlotId(nil)
 		end
 		config.startRoomButton.Visible = canStart and isOwner == true
+		if config.startRequirementHint then
+			config.startRequirementHint.Visible = shouldShowStartRequirementHint == true
+			config.startRequirementHint.Text = shouldShowStartRequirementHint
+				and "Please select a hero and team then click Start."
+				or ""
+		end
 		config.leaveRoomButton.Visible = inRoom
 		config.joinRoomButton.Visible = not inRoom
 		config.createBattleButton.Visible = not inRoom
@@ -510,6 +533,7 @@ function RoomPanelBindings.Bind(config)
 	local setSelectedClaimSlotId = config.setSelectedClaimSlotId
 	local setSelectedWaitingHeroArchetype = config.setSelectedWaitingHeroArchetype
 	local getSelectedWaitingHeroArchetype = config.getSelectedWaitingHeroArchetype
+	local setStartRequirementHintRequested = config.setStartRequirementHintRequested
 	local updateWaitingSelectionButtons = config.updateWaitingSelectionButtons
 	local waitingHeroButtons = config.waitingHeroButtons
 	local redWaitingSlots = config.redWaitingSlots or {}
@@ -533,6 +557,9 @@ function RoomPanelBindings.Bind(config)
 		local ok, payload = invokeRemote(requestSelectBattleTeam, selectedTeam, selectedHero)
 		if ok == true then
 			setCurrentBattleRoomState(payload)
+			if setStartRequirementHintRequested then
+				setStartRequirementHintRequested(false)
+			end
 			battleStatus.Text = ("Selected %s | %s"):format(selectedHero, selectedTeam)
 		else
 			battleStatus.Text = ("Select failed: %s"):format(tostring(payload))
@@ -630,9 +657,22 @@ function RoomPanelBindings.Bind(config)
 		local ok, payload = invokeRemote(requestStartBattle)
 		if ok == true then
 			setCurrentBattleRoomState(payload)
+			if setStartRequirementHintRequested then
+				setStartRequirementHintRequested(false)
+			end
 			battleStatus.Text = "Battle started."
 		else
-			battleStatus.Text = ("Start failed: %s"):format(tostring(payload))
+			if payload == "select_team_and_hero_first" then
+				if setStartRequirementHintRequested then
+					setStartRequirementHintRequested(true)
+				end
+				battleStatus.Text = "Please select team and hero before starting."
+			else
+				if setStartRequirementHintRequested then
+					setStartRequirementHintRequested(false)
+				end
+				battleStatus.Text = ("Start failed: %s"):format(tostring(payload))
+			end
 		end
 		refreshBattlePanel()
 	end)
@@ -782,6 +822,10 @@ function RoomPanelBindings.BindCloseButton(config)
 	local battleStatus = config.battleStatus
 	local setBattlePanelManuallyClosed = config.setBattlePanelManuallyClosed
 	local refreshBattlePanel = config.refreshBattlePanel
+	local invokeRemote = config.invokeRemote
+	local requestLeaveBattle = config.requestLeaveBattle
+	local setCurrentBattleRoomState = config.setCurrentBattleRoomState
+	local refreshBattleRoomLists = config.refreshBattleRoomLists
 
 	closeBattlePanelButton.MouseButton1Click:Connect(function()
 		local currentBattleRoomState = getCurrentBattleRoomState()
@@ -790,7 +834,21 @@ function RoomPanelBindings.BindCloseButton(config)
 		local roomStatus = summary and summary.Status or nil
 		roomTrace("panel_close_click", "inRoom", inRoom, "status", tostring(roomStatus))
 		if inRoom and roomStatus == "waiting" then
-			battleStatus.Text = "Panel closed. You are still in room."
+			-- Waiting-room close should behave like Back: leave room first, then close panel.
+			if invokeRemote and requestLeaveBattle and setCurrentBattleRoomState then
+				local ok, err = invokeRemote(requestLeaveBattle)
+				if ok == true then
+					setCurrentBattleRoomState(nil)
+					if refreshBattleRoomLists then
+						refreshBattleRoomLists()
+					end
+					battleStatus.Text = "Left room."
+				else
+					battleStatus.Text = ("Leave failed: %s"):format(tostring(err))
+				end
+			else
+				battleStatus.Text = "Panel closed. You are still in room."
+			end
 		end
 
 		setBattlePanelManuallyClosed(true)

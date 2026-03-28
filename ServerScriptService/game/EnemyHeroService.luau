@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local ServerScriptService = game:GetService("ServerScriptService")
+local HttpService = game:GetService("HttpService")
 
 local EnemyHeroService = {}
 
@@ -25,7 +26,10 @@ local recentMinionDamageTime = 0
 local recentTowerDamageTime = 0
 local lastSiegeSupportTime = 0
 local roomAiHeroesByUnitId = {}
+local roomAiCombatStatsByUnitId = {}
+local roomAiProgressByUnitId = {}
 local roomAiSyncLoopRunning = false
+local lastRoomMatchActive = false
 local gameFolder = ServerScriptService:FindFirstChild("Game")
 	or ServerScriptService:FindFirstChild("game")
 local baseServiceModule = gameFolder and (
@@ -46,6 +50,8 @@ local getEnemyHeroArchetypeName
 local getScaledMaxHealth
 local getEnemyHeroAliveColor
 local runBehaviorLoop
+local initializeRoomAiProgression
+local syncRoomAiCombatStatsToWorkspace
 
 local function debugTeamLog(message)
 	if ENABLE_TEAM_DEBUG then
@@ -137,6 +143,90 @@ local function getRoomAiIndex(unitId)
 	return tonumber(indexText) or 1
 end
 
+local function ensureRoomAiStatEntry(unitId, teamName, heroArchetype)
+	if type(unitId) ~= "string" then
+		return nil
+	end
+
+	local entry = roomAiCombatStatsByUnitId[unitId]
+	if not entry then
+		entry = {
+			UnitId = unitId,
+			Team = teamName,
+			HeroArchetype = heroArchetype,
+			Kills = 0,
+			Deaths = 0,
+			Assists = 0,
+			Destroy = 0,
+		}
+		roomAiCombatStatsByUnitId[unitId] = entry
+	else
+		entry.Team = teamName or entry.Team
+		entry.HeroArchetype = heroArchetype or entry.HeroArchetype
+	end
+
+	return entry
+end
+
+local function saveRoomAiProgress(unitId, heroPart)
+	if type(unitId) ~= "string" or not heroPart then
+		return
+	end
+
+	roomAiProgressByUnitId[unitId] = {
+		Level = heroPart:GetAttribute("UnitLevel"),
+		Experience = heroPart:GetAttribute("UnitExperience"),
+		ExperienceToNextLevel = heroPart:GetAttribute("UnitExperienceToNextLevel"),
+	}
+end
+
+local function applyRoomAiProgress(Constants, unitId, heroPart)
+	if not heroPart then
+		return
+	end
+
+	local progress = type(unitId) == "string" and roomAiProgressByUnitId[unitId] or nil
+	if type(progress) == "table" then
+		heroPart:SetAttribute("UnitLevel", tonumber(progress.Level) or Constants.EnemyHero.StartingLevel)
+		heroPart:SetAttribute("UnitExperience", tonumber(progress.Experience) or Constants.EnemyHero.StartingExperience)
+		heroPart:SetAttribute(
+			"UnitExperienceToNextLevel",
+			tonumber(progress.ExperienceToNextLevel) or Constants.EnemyHero.ExperienceToNextLevel
+		)
+		return
+	end
+
+	initializeRoomAiProgression(Constants, heroPart)
+end
+
+syncRoomAiCombatStatsToWorkspace = function()
+	local packed = {}
+	for unitId, entry in roomAiCombatStatsByUnitId do
+		if type(unitId) == "string" and type(entry) == "table" then
+			table.insert(packed, {
+				UnitId = unitId,
+				Team = entry.Team,
+				HeroArchetype = entry.HeroArchetype,
+				Kills = tonumber(entry.Kills) or 0,
+				Deaths = tonumber(entry.Deaths) or 0,
+				Assists = tonumber(entry.Assists) or 0,
+				Destroy = tonumber(entry.Destroy) or 0,
+			})
+		end
+	end
+
+	table.sort(packed, function(a, b)
+		return tostring(a.UnitId) < tostring(b.UnitId)
+	end)
+
+	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, packed)
+	if ok then
+		Workspace:SetAttribute("RoomAiCombatStatsJson", encoded)
+	else
+		Workspace:SetAttribute("RoomAiCombatStatsJson", "[]")
+	end
+end
+
 local function getRoomAiSpawnOffset(unitId)
 	-- Deterministic fan-out around spawn so multiple AI do not stack.
 	local index = math.max(getRoomAiIndex(unitId), 1)
@@ -201,7 +291,8 @@ local function spawnRoomAiHero(Constants, unitId, teamName)
 	heroPart.CFrame = resolveRoomAiSpawnCFrame(Constants, heroesFolder, spawnPart, unitId, teamName)
 	heroPart.Parent = heroesFolder
 
-	local maxHealth = getScaledMaxHealth and getScaledMaxHealth(Constants) or (Constants.EnemyHero.MaxHealth or 300)
+	applyRoomAiProgress(Constants, unitId, heroPart)
+	local maxHealth = getScaledMaxHealth and getScaledMaxHealth(Constants, heroPart) or (Constants.EnemyHero.MaxHealth or 300)
 	local roomAiArchetype = getEnemyHeroArchetypeName and getEnemyHeroArchetypeName(Constants) or Constants.EnemyHero.ArchetypeName
 	heroPart:SetAttribute("MaxHealth", maxHealth)
 	heroPart:SetAttribute("Health", maxHealth)
@@ -223,6 +314,8 @@ local function spawnRoomAiHero(Constants, unitId, teamName)
 		Part = heroPart,
 		Team = teamName,
 	}
+	ensureRoomAiStatEntry(unitId, teamName, roomAiArchetype)
+	syncRoomAiCombatStatsToWorkspace()
 	if runBehaviorLoop then
 		runBehaviorLoop(Constants, heroServiceRef, towerServiceRef, heroPart)
 	end
@@ -238,12 +331,22 @@ local function destroyRoomAiHero(unitId)
 		entry.Part:Destroy()
 	end
 	roomAiHeroesByUnitId[unitId] = nil
+	roomAiProgressByUnitId[unitId] = nil
+	syncRoomAiCombatStatsToWorkspace()
 end
 
 local function syncRoomAiHeroes(Constants)
+	local roomMatchActive = Workspace:GetAttribute("RoomMatchActive") == true
+	if roomMatchActive and not lastRoomMatchActive then
+		table.clear(roomAiCombatStatsByUnitId)
+		table.clear(roomAiProgressByUnitId)
+		syncRoomAiCombatStatsToWorkspace()
+	end
+	lastRoomMatchActive = roomMatchActive
+
 	local desiredRed = tonumber(Workspace:GetAttribute("RoomAiRedSlots")) or 0
 	local desiredBlue = tonumber(Workspace:GetAttribute("RoomAiBlueSlots")) or 0
-	if Workspace:GetAttribute("RoomMatchActive") ~= true then
+	if not roomMatchActive then
 		desiredRed = 0
 		desiredBlue = 0
 	end
@@ -541,50 +644,74 @@ local function getEnemyHeroAbilityRules(Constants)
 	return getEnemyHeroAbilityRulesByKey(Constants, abilityKey), abilityKey
 end
 
-local function getCurrentLevel(Constants)
+local function getCurrentLevelForHeroPart(Constants, heroPart)
+	if heroPart and heroPart.Parent and isRoomAiHeroPart(heroPart) then
+		return heroPart:GetAttribute("UnitLevel") or Constants.EnemyHero.StartingLevel
+	end
+
 	return enemyHeroLevel or Constants.EnemyHero.StartingLevel
 end
 
-getScaledMaxHealth = function(Constants)
+initializeRoomAiProgression = function(Constants, heroPart)
+	if not heroPart or not heroPart.Parent or not isRoomAiHeroPart(heroPart) then
+		return
+	end
+
+	if heroPart:GetAttribute("UnitLevel") == nil then
+		heroPart:SetAttribute("UnitLevel", Constants.EnemyHero.StartingLevel)
+	end
+	if heroPart:GetAttribute("UnitExperience") == nil then
+		heroPart:SetAttribute("UnitExperience", Constants.EnemyHero.StartingExperience)
+	end
+	if heroPart:GetAttribute("UnitExperienceToNextLevel") == nil then
+		heroPart:SetAttribute("UnitExperienceToNextLevel", Constants.EnemyHero.ExperienceToNextLevel)
+	end
+end
+
+getScaledMaxHealth = function(Constants, heroPart)
 	local heroConfig = getEnemyHeroConfig(Constants)
+	local level = getCurrentLevelForHeroPart(Constants, heroPart)
 	if heroConfig and heroConfig.MaxHealth then
 		return heroConfig.MaxHealth
-			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.MaxHealthPerLevel
+			+ math.max(level - 1, 0) * Constants.Heroes.MaxHealthPerLevel
 	end
 
 	return Constants.EnemyHero.MaxHealth
-		+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.EnemyHero.MaxHealthPerLevel
+		+ math.max(level - 1, 0) * Constants.EnemyHero.MaxHealthPerLevel
 end
 
-local function getScaledAttackDamage(Constants)
+local function getScaledAttackDamage(Constants, heroPart)
 	local heroConfig = getEnemyHeroConfig(Constants)
+	local level = getCurrentLevelForHeroPart(Constants, heroPart)
 	if heroConfig and heroConfig.BasicAttackDamage then
 		return heroConfig.BasicAttackDamage
-			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.BasicAttackDamagePerLevel
+			+ math.max(level - 1, 0) * Constants.Heroes.BasicAttackDamagePerLevel
 	end
 
 	return Constants.EnemyHero.AttackDamage
-		+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.EnemyHero.AttackDamagePerLevel
+		+ math.max(level - 1, 0) * Constants.EnemyHero.AttackDamagePerLevel
 end
 
-local function getScaledAbilityDamage(Constants)
+local function getScaledAbilityDamage(Constants, heroPart)
 	local abilityRules = getEnemyHeroAbilityRules(Constants)
+	local level = getCurrentLevelForHeroPart(Constants, heroPart)
 	if abilityRules and abilityRules.Damage then
 		return abilityRules.Damage
-			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
+			+ math.max(level - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
 	end
 
 	return Constants.EnemyHero.AbilityDamage
-		+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.EnemyHero.AbilityDamagePerLevel
+		+ math.max(level - 1, 0) * Constants.EnemyHero.AbilityDamagePerLevel
 end
 
-local function getScaledAbilityDamageForRules(Constants, abilityRules)
+local function getScaledAbilityDamageForRules(Constants, abilityRules, heroPart)
+	local level = getCurrentLevelForHeroPart(Constants, heroPart)
 	if abilityRules and abilityRules.Damage then
 		return abilityRules.Damage
-			+ math.max(getCurrentLevel(Constants) - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
+			+ math.max(level - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
 	end
 
-	return getScaledAbilityDamage(Constants)
+	return getScaledAbilityDamage(Constants, heroPart)
 end
 
 local function getAttackRange(Constants)
@@ -733,6 +860,7 @@ local function syncEnemyHeroMatchStatsToWorkspace(Constants)
 	Workspace:SetAttribute("AiHeroKills", Workspace:GetAttribute("AiHeroKills") or 0)
 	Workspace:SetAttribute("AiHeroDeaths", Workspace:GetAttribute("AiHeroDeaths") or 0)
 	Workspace:SetAttribute("AiHeroAssists", Workspace:GetAttribute("AiHeroAssists") or 0)
+	Workspace:SetAttribute("AiHeroDestroy", Workspace:GetAttribute("AiHeroDestroy") or 0)
 end
 
 local function ensureHealthBar(Constants, heroPart)
@@ -808,7 +936,7 @@ local function updateHealthBar(Constants, heroPart)
 	if levelLabel then
 		local heroConfig = getEnemyHeroConfig(Constants)
 		local displayName = heroConfig and heroConfig.DisplayName or "EnemyHero"
-		levelLabel.Text = ("%s Lv.%d"):format(displayName, getCurrentLevel(Constants))
+		levelLabel.Text = ("%s Lv.%d"):format(displayName, getCurrentLevelForHeroPart(Constants, heroPart))
 	end
 	if fill then
 		fill.Size = UDim2.fromScale(ratio, 1)
@@ -835,9 +963,36 @@ local function updateEnemyHeroStunLabel(heroPart)
 	end
 end
 
-local function awardExperience(Constants, amount)
+local function awardExperience(Constants, amount, heroPart)
 	if amount <= 0 then
 		return false
+	end
+
+	if heroPart and heroPart.Parent and isRoomAiHeroPart(heroPart) then
+		initializeRoomAiProgression(Constants, heroPart)
+		local currentExperience = heroPart:GetAttribute("UnitExperience") or Constants.EnemyHero.StartingExperience
+		local currentLevel = heroPart:GetAttribute("UnitLevel") or Constants.EnemyHero.StartingLevel
+		local toNext = heroPart:GetAttribute("UnitExperienceToNextLevel") or Constants.EnemyHero.ExperienceToNextLevel
+		currentExperience += amount
+		local leveledUp = false
+		while currentExperience >= toNext do
+			currentExperience -= toNext
+			currentLevel += 1
+			toNext = math.floor(toNext * 1.25)
+			leveledUp = true
+		end
+		heroPart:SetAttribute("UnitExperience", currentExperience)
+		heroPart:SetAttribute("UnitLevel", currentLevel)
+		heroPart:SetAttribute("UnitExperienceToNextLevel", toNext)
+		saveRoomAiProgress(heroPart:GetAttribute("UnitId"), heroPart)
+		if leveledUp then
+			local scaledMaxHealth = getScaledMaxHealth(Constants, heroPart)
+			local currentHealth = heroPart:GetAttribute("Health") or scaledMaxHealth
+			heroPart:SetAttribute("MaxHealth", scaledMaxHealth)
+			heroPart:SetAttribute("Health", math.min(currentHealth, scaledMaxHealth))
+			updateHealthBar(Constants, heroPart)
+		end
+		return leveledUp
 	end
 
 	initializeProgression(Constants)
@@ -853,7 +1008,7 @@ local function awardExperience(Constants, amount)
 	end
 
 	if leveledUp and enemyHero and enemyHero.Parent then
-		local scaledMaxHealth = getScaledMaxHealth(Constants)
+		local scaledMaxHealth = getScaledMaxHealth(Constants, enemyHero)
 		local currentHealth = enemyHero:GetAttribute("Health") or scaledMaxHealth
 		enemyHero:SetAttribute("MaxHealth", scaledMaxHealth)
 		enemyHero:SetAttribute("Health", math.min(currentHealth, scaledMaxHealth))
@@ -866,23 +1021,27 @@ local function awardExperience(Constants, amount)
 	return leveledUp
 end
 
-local function getClosestLivingPlayer(Constants)
+local function getClosestLivingPlayer(Constants, heroPart)
 	local bestPlayer = nil
 	local bestHumanoid = nil
 	local bestRootPart = nil
 	local bestDistance = math.huge
 
-	if not enemyHero or not enemyHero.Parent then
+	local observerHero = heroPart
+	if not observerHero or not observerHero.Parent then
+		observerHero = enemyHero
+	end
+	if not observerHero or not observerHero.Parent then
 		return nil, nil, nil
 	end
 
 	for _, player in Players:GetPlayers() do
-		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, enemyHero) then
+		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, observerHero) then
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 		if humanoid and rootPart and humanoid.Health > 0 then
-			local distance = getPlanarDistance(enemyHero.Position, rootPart.Position)
+			local distance = getPlanarDistance(observerHero.Position, rootPart.Position)
 			if distance < bestDistance then
 				bestDistance = distance
 				bestPlayer = player
@@ -896,23 +1055,27 @@ local function getClosestLivingPlayer(Constants)
 	return bestPlayer, bestHumanoid, bestRootPart
 end
 
-local function getClosestLivingPlayerWithinRange(Constants, range)
+local function getClosestLivingPlayerWithinRange(Constants, range, heroPart)
 	local bestPlayer = nil
 	local bestHumanoid = nil
 	local bestRootPart = nil
 	local bestDistance = math.huge
 
-	if not enemyHero or not enemyHero.Parent then
+	local observerHero = heroPart
+	if not observerHero or not observerHero.Parent then
+		observerHero = enemyHero
+	end
+	if not observerHero or not observerHero.Parent then
 		return nil, nil, nil, math.huge
 	end
 
 	for _, player in Players:GetPlayers() do
-		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, enemyHero) then
+		if getPlayerTeam(Constants, player) == getEnemyHeroEnemyTeam(Constants, observerHero) then
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 		if humanoid and rootPart and humanoid.Health > 0 then
-			local distance = getPlanarDistance(enemyHero.Position, rootPart.Position)
+			local distance = getPlanarDistance(observerHero.Position, rootPart.Position)
 			if distance <= range and distance < bestDistance then
 				bestDistance = distance
 				bestPlayer = player
@@ -1221,7 +1384,7 @@ end
 local function evaluateLaneRisk(Constants, heroPart)
 	decayDamagePressure(Constants, heroPart)
 
-	local maxHealth = heroPart:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants)
+	local maxHealth = heroPart:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants, heroPart)
 	local currentHealth = heroPart:GetAttribute("Health") or maxHealth
 	local healthRatio = maxHealth > 0 and (currentHealth / maxHealth) or 1
 	local enemyTower, towerDistance = getClosestEnemyTowerInRange(Constants, heroPart, Constants.Towers.AttackRange + 8)
@@ -1351,6 +1514,63 @@ local function awardPlayerCombatStatsOnDeath(Constants, sourcePlayer)
 	table.clear(recentPlayerContributors)
 end
 
+local function recordRoomAiKill(heroPart)
+	if not isRoomAiHeroPart(heroPart) then
+		return
+	end
+
+	local unitId = heroPart:GetAttribute("UnitId")
+	local teamName = heroPart:GetAttribute("TeamSide")
+	local heroArchetype = heroPart:GetAttribute("UnitHeroArchetype")
+	local entry = ensureRoomAiStatEntry(unitId, teamName, heroArchetype)
+	if not entry then
+		return
+	end
+	entry.Kills = (tonumber(entry.Kills) or 0) + 1
+	syncRoomAiCombatStatsToWorkspace()
+end
+
+local function recordRoomAiDeath(heroPart)
+	if not isRoomAiHeroPart(heroPart) then
+		return
+	end
+
+	local unitId = heroPart:GetAttribute("UnitId")
+	local teamName = heroPart:GetAttribute("TeamSide")
+	local heroArchetype = heroPart:GetAttribute("UnitHeroArchetype")
+	local entry = ensureRoomAiStatEntry(unitId, teamName, heroArchetype)
+	if not entry then
+		return
+	end
+	entry.Deaths = (tonumber(entry.Deaths) or 0) + 1
+	syncRoomAiCombatStatsToWorkspace()
+end
+
+local function recordRoomAiDestroyDamage(Constants, heroPart, damageAmount)
+	if not isRoomAiHeroPart(heroPart) then
+		local value = tonumber(damageAmount) or 0
+		if value > 0 then
+			Workspace:SetAttribute("AiHeroDestroy", (Workspace:GetAttribute("AiHeroDestroy") or 0) + value)
+		end
+		return
+	end
+
+	local value = tonumber(damageAmount) or 0
+	if value <= 0 then
+		return
+	end
+
+	local unitId = heroPart:GetAttribute("UnitId")
+	local teamName = heroPart:GetAttribute("TeamSide")
+	local heroArchetype = heroPart:GetAttribute("UnitHeroArchetype")
+	local entry = ensureRoomAiStatEntry(unitId, teamName, heroArchetype)
+	if not entry then
+		return
+	end
+	entry.Destroy = (tonumber(entry.Destroy) or 0) + value
+	syncRoomAiCombatStatsToWorkspace()
+end
+
 local function moveToward(Constants, heroPart, targetPosition)
 	local direction, distance = getPlanarDirection(heroPart.Position, targetPosition)
 	if distance <= 0 then
@@ -1452,7 +1672,7 @@ local function tryUseAbility(Constants, HeroService, TowerService, heroPart, tar
 	end
 
 	heroPart.Color = Constants.EnemyHero.AbilityFlashColor
-	local damage = getScaledAbilityDamageForRules(Constants, abilityRules)
+	local damage = getScaledAbilityDamageForRules(Constants, abilityRules, heroPart)
 	local willKill = targetHumanoid.Health <= damage
 
 	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle then
@@ -1476,7 +1696,8 @@ local function tryUseAbility(Constants, HeroService, TowerService, heroPart, tar
 	end
 
 	if willKill then
-		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience)
+		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience, heroPart)
+		recordRoomAiKill(heroPart)
 		Workspace:SetAttribute("AiHeroKills", (Workspace:GetAttribute("AiHeroKills") or 0) + 1)
 	end
 	syncEnemyHeroMatchStatsToWorkspace(Constants)
@@ -1508,10 +1729,12 @@ local function tryUseBasicAttack(Constants, HeroService, TowerService, heroPart,
 
 	heroPart.Color = Constants.EnemyHero.HitColor
 	playBasicAttackFx(Constants, heroPart, targetRootPart)
-	local willKill = targetHumanoid.Health <= getScaledAttackDamage(Constants)
-	HeroService.ApplyDamage(Constants, targetHumanoid, getScaledAttackDamage(Constants))
+	local attackDamage = getScaledAttackDamage(Constants, heroPart)
+	local willKill = targetHumanoid.Health <= attackDamage
+	HeroService.ApplyDamage(Constants, targetHumanoid, attackDamage)
 	if willKill then
-		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience)
+		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience, heroPart)
+		recordRoomAiKill(heroPart)
 		Workspace:SetAttribute("AiHeroKills", (Workspace:GetAttribute("AiHeroKills") or 0) + 1)
 	end
 	syncEnemyHeroMatchStatsToWorkspace(Constants)
@@ -1544,7 +1767,7 @@ local function tryUseBasicAttackAgainstMinion(Constants, heroPart, targetMinion)
 	playBasicAttackFx(Constants, heroPart, targetMinion)
 	local minionService = getMinionService()
 	if minionService then
-		minionService.ApplyDamage(Constants, targetMinion, getScaledAttackDamage(Constants), heroPart)
+		minionService.ApplyDamage(Constants, targetMinion, getScaledAttackDamage(Constants, heroPart), heroPart)
 	end
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
@@ -1567,13 +1790,18 @@ local function tryUseBasicAttackAgainstStructure(Constants, heroPart, targetStru
 	heroPart.Color = Constants.EnemyHero.HitColor
 	playBasicAttackFx(Constants, heroPart, targetStructure)
 
-	local damage = getScaledAttackDamage(Constants)
+	local damage = getScaledAttackDamage(Constants, heroPart)
+	local healthBefore = targetStructure:GetAttribute("Health") or 0
+	local didDamage = false
 	if targetStructure:GetAttribute("IsTower") == true and towerServiceRef then
-		towerServiceRef.ApplyDamage(Constants, targetStructure, damage)
+		didDamage = towerServiceRef.ApplyDamage(Constants, targetStructure, damage) == true
 	elseif targetStructure:GetAttribute("IsBase") == true and BaseService then
-		BaseService.ApplyDamage(Constants, targetStructure, damage)
+		didDamage = BaseService.ApplyDamage(Constants, targetStructure, damage) == true
 	else
 		return false
+	end
+	if didDamage then
+		recordRoomAiDestroyDamage(Constants, heroPart, math.max(math.min(damage, healthBefore), 0))
 	end
 
 	task.delay(0.15, function()
@@ -1598,7 +1826,7 @@ local function tryUseAbilityAgainstMinion(Constants, heroPart, targetMinion, abi
 	end
 
 	heroPart.Color = Constants.EnemyHero.AbilityFlashColor
-	local damage = getScaledAbilityDamageForRules(Constants, abilityRules)
+	local damage = getScaledAbilityDamageForRules(Constants, abilityRules, heroPart)
 
 	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle then
 		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
@@ -1646,7 +1874,7 @@ local function tryUseAbilityAgainstStructure(Constants, heroPart, targetStructur
 	end
 
 	heroPart.Color = Constants.EnemyHero.AbilityFlashColor
-	local damage = getScaledAbilityDamageForRules(Constants, abilityRules)
+	local damage = getScaledAbilityDamageForRules(Constants, abilityRules, heroPart)
 
 	if abilityRules.Type == Constants.AbilityTypes.TargetedSingle
 		or abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe
@@ -1660,12 +1888,17 @@ local function tryUseAbilityAgainstStructure(Constants, heroPart, targetStructur
 		end
 	end
 
+	local healthBefore = targetStructure:GetAttribute("Health") or 0
+	local didDamage = false
 	if targetStructure:GetAttribute("IsTower") == true and towerServiceRef then
-		towerServiceRef.ApplyDamage(Constants, targetStructure, damage)
+		didDamage = towerServiceRef.ApplyDamage(Constants, targetStructure, damage) == true
 	elseif targetStructure:GetAttribute("IsBase") == true and BaseService then
-		BaseService.ApplyDamage(Constants, targetStructure, damage)
+		didDamage = BaseService.ApplyDamage(Constants, targetStructure, damage) == true
 	else
 		return false
+	end
+	if didDamage then
+		recordRoomAiDestroyDamage(Constants, heroPart, math.max(math.min(damage, healthBefore), 0))
 	end
 
 	task.delay(0.15, function()
@@ -1869,7 +2102,7 @@ local function determineState(Constants, heroPart)
 		return "Push", nil, nil
 	end
 
-	local maxHealth = heroPart:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants)
+	local maxHealth = heroPart:GetAttribute("MaxHealth") or getScaledMaxHealth(Constants, heroPart)
 	local currentHealth = heroPart:GetAttribute("Health") or maxHealth
 	local healthRatio = maxHealth > 0 and (currentHealth / maxHealth) or 1
 	local currentAiState = heroPart:GetAttribute("AIState") or "Push"
@@ -1889,7 +2122,8 @@ local function determineState(Constants, heroPart)
 
 	local _, fightHumanoid, fightRootPart = getClosestLivingPlayerWithinRange(
 		Constants,
-		currentAiState == "Fight" and Constants.EnemyHero.AI.DisengageRange or Constants.EnemyHero.AI.EngageRange
+		currentAiState == "Fight" and Constants.EnemyHero.AI.DisengageRange or Constants.EnemyHero.AI.EngageRange,
+		heroPart
 	)
 	if fightRootPart then
 		return "Fight", fightHumanoid, fightRootPart
@@ -1969,22 +2203,28 @@ local function executeRetreatBehavior(Constants, heroPart)
 		return
 	end
 
-	local _, _, retreatTargetRootPart = getClosestLivingPlayer(Constants)
+	local _, _, retreatTargetRootPart = getClosestLivingPlayer(Constants, heroPart)
 	local retreatTargetDistance = math.huge
 	if retreatTargetRootPart then
 		retreatTargetDistance = getPlanarDistance(heroPart.Position, retreatTargetRootPart.Position)
 	end
+	local recallSafeDistance = Constants.EnemyHero.AI.RecallSafeDistance or 28
+	local recallAnchorDistance = Constants.EnemyHero.AI.RecallAnchorDistance or 12
+	local retreatAnchorDistance = getPlanarDistance(heroPart.Position, retreatAnchor.Position)
+	local laneRisk = evaluateLaneRisk(Constants, heroPart)
+	local enemyTooClose = retreatTargetRootPart and retreatTargetDistance < recallSafeDistance
+	local isSafeToRecall = (not enemyTooClose) and laneRisk == "Safe" and retreatAnchorDistance <= recallAnchorDistance
 
 	local activeRecallToken = heroPart:GetAttribute("RecallToken")
 	if activeRecallToken then
-		if retreatTargetRootPart and retreatTargetDistance < Constants.EnemyHero.AI.RecallSafeDistance then
+		if not isSafeToRecall then
 			cancelRecall(heroPart)
 		else
 			return
 		end
 	end
 
-	if retreatTargetRootPart and retreatTargetDistance < Constants.EnemyHero.AI.RecallSafeDistance then
+	if not isSafeToRecall then
 		moveToward(Constants, heroPart, retreatAnchor.Position)
 		return
 	end
@@ -2010,7 +2250,7 @@ local function executeRetreatBehavior(Constants, heroPart)
 			recallToken = nil
 		end
 
-		local maxHealth = getScaledMaxHealth(Constants)
+		local maxHealth = getScaledMaxHealth(Constants, heroPart)
 		heroPart:SetAttribute("MaxHealth", maxHealth)
 		heroPart.Position = retreatAnchor.Position + Vector3.new(0, (Constants.EnemyHero.Size.Y * 0.5), 0)
 		heroPart:SetAttribute("Health", maxHealth)
@@ -2144,7 +2384,7 @@ local function tryHealAtHomeSpawn(Constants, heroPart)
 		return
 	end
 
-	local maxHealth = getScaledMaxHealth(Constants)
+	local maxHealth = getScaledMaxHealth(Constants, heroPart)
 	heroPart:SetAttribute("MaxHealth", maxHealth)
 	heroPart:SetAttribute("Health", maxHealth)
 	heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
@@ -2247,6 +2487,7 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 				end
 			end)
 		end
+		syncRoomAiCombatStatsToWorkspace()
 		started = true
 		return
 	end
@@ -2258,6 +2499,7 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 		enemyHero = nil
 		activeEnemyHeroTeam = nil
 		removeHealthBar()
+		Workspace:SetAttribute("RoomAiCombatStatsJson", "[]")
 		return
 	end
 
@@ -2294,6 +2536,7 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 	Workspace:SetAttribute("AiHeroKills", Workspace:GetAttribute("AiHeroKills") or 0)
 	Workspace:SetAttribute("AiHeroDeaths", Workspace:GetAttribute("AiHeroDeaths") or 0)
 	Workspace:SetAttribute("AiHeroAssists", Workspace:GetAttribute("AiHeroAssists") or 0)
+	Workspace:SetAttribute("AiHeroDestroy", Workspace:GetAttribute("AiHeroDestroy") or 0)
 
 	enemyHero = Instance.new("Part")
 	enemyHero.Name = Constants.EnemyHero.Name
@@ -2390,6 +2633,7 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 	heroPart.Color = Constants.EnemyHero.DeadColor
 	heroPart.Transparency = 0.3
 	setState(heroPart, "Dead")
+	recordRoomAiDeath(heroPart)
 	awardPlayerCombatStatsOnDeath(Constants, sourcePlayer)
 	Workspace:SetAttribute("AiHeroDeaths", (Workspace:GetAttribute("AiHeroDeaths") or 0) + 1)
 	syncEnemyHeroMatchStatsToWorkspace(Constants)
@@ -2407,6 +2651,7 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 	if isRoomAiHeroPart(heroPart) then
 		local unitId = heroPart:GetAttribute("UnitId")
 		local teamName = heroPart:GetAttribute("TeamSide")
+		saveRoomAiProgress(unitId, heroPart)
 		if type(unitId) == "string" and (teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue) then
 			task.delay(Constants.EnemyHero.RespawnDelay or 5, function()
 				if Workspace:GetAttribute("RoomMatchActive") ~= true then
@@ -2486,17 +2731,21 @@ function EnemyHeroService.BindDependencies(HeroService, TowerService, MinionServ
 end
 
 function EnemyHeroService.AwardExperienceNearPosition(Constants, position, amount)
-	if not position or not enemyHero or not enemyHero.Parent then
+	if not position then
+		return
+	end
+	local heroesFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if not heroesFolder then
 		return
 	end
 
-	local health = enemyHero:GetAttribute("Health") or 0
-	if health <= 0 then
-		return
-	end
-
-	if getPlanarDistance(enemyHero.Position, position) <= Constants.EnemyHero.ExperienceShareRange then
-		awardExperience(Constants, amount)
+	for _, candidate in heroesFolder:GetChildren() do
+		if candidate:IsA("BasePart") and candidate:GetAttribute("IsEnemyHero") == true then
+			local health = candidate:GetAttribute("Health") or 0
+			if health > 0 and getPlanarDistance(candidate.Position, position) <= Constants.EnemyHero.ExperienceShareRange then
+				awardExperience(Constants, amount, candidate)
+			end
+		end
 	end
 end
 

@@ -104,6 +104,12 @@ if not baseServiceModule or not baseServiceModule:IsA("ModuleScript") then
 end
 
 local BaseService = require(baseServiceModule)
+if MinionService.BindDependencies then
+	MinionService.BindDependencies(TowerService, HeroService, EnemyHeroService, BaseService)
+end
+if CombatService.BindDependencies then
+	CombatService.BindDependencies(MinionService, TowerService, HeroService, EnemyHeroService, BaseService)
+end
 local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
 print("[Main] roomModeEnabled =", roomModeEnabled)
 
@@ -121,20 +127,6 @@ TowerService.Start(Constants, MinionService, HeroService, EnemyHeroService)
 EnemyHeroService.Start(Constants, HeroService, TowerService)
 CombatService.Start(Constants)
 MinionService.Start(Constants)
-
-if roomModeEnabled then
-	local function tryStartRoomAiHero()
-		if workspace:GetAttribute("RoomMatchActive") == true and (workspace:GetAttribute("RoomAiSlots") or 0) > 0 then
-			EnemyHeroService.Start(Constants, HeroService, TowerService)
-		else
-			EnemyHeroService.Start(Constants, HeroService, TowerService)
-		end
-	end
-
-	workspace:GetAttributeChangedSignal("RoomMatchActive"):Connect(tryStartRoomAiHero)
-	workspace:GetAttributeChangedSignal("RoomAiSlots"):Connect(tryStartRoomAiHero)
-	task.defer(tryStartRoomAiHero)
-end
 
 if not roomModeEnabled then
 	task.spawn(function()
