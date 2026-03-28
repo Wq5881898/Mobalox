@@ -10,33 +10,11 @@ local playerAbilityCooldowns = {}
 local playerBasicAttackTimes = {}
 local playerLockedTargets = {}
 local respawningTargets = {}
-local gameFolder = ServerScriptService:FindFirstChild("Game")
-	or ServerScriptService:FindFirstChild("game")
-local minionServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("MinionService")
-	or gameFolder:FindFirstChild("MinionService.legacy")
-)
-local MinionService = minionServiceModule and require(minionServiceModule) or nil
-local towerServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("TowerService")
-	or gameFolder:FindFirstChild("TowerService.legacy")
-)
-local TowerService = towerServiceModule and require(towerServiceModule) or nil
-local heroServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("HeroService")
-	or gameFolder:FindFirstChild("HeroService.legacy")
-)
-local HeroService = heroServiceModule and require(heroServiceModule) or nil
-local enemyHeroServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("EnemyHeroService")
-	or gameFolder:FindFirstChild("EnemyHeroService.legacy")
-)
-local EnemyHeroService = enemyHeroServiceModule and require(enemyHeroServiceModule) or nil
-local baseServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("BaseService")
-	or gameFolder:FindFirstChild("BaseService.legacy")
-)
-local BaseService = baseServiceModule and require(baseServiceModule) or nil
+local MinionService = nil
+local TowerService = nil
+local HeroService = nil
+local EnemyHeroService = nil
+local BaseService = nil
 
 function CombatService.BindDependencies(minionService, towerService, heroService, enemyHeroService, baseService)
 	if minionService ~= nil then
@@ -1089,6 +1067,11 @@ function CombatService.Start(Constants)
 		return
 	end
 
+	assert(MinionService ~= nil, "[CombatService] Missing MinionService dependency. Call CombatService.BindDependencies() before Start().")
+	assert(TowerService ~= nil, "[CombatService] Missing TowerService dependency. Call CombatService.BindDependencies() before Start().")
+	assert(HeroService ~= nil, "[CombatService] Missing HeroService dependency. Call CombatService.BindDependencies() before Start().")
+	assert(EnemyHeroService ~= nil, "[CombatService] Missing EnemyHeroService dependency. Call CombatService.BindDependencies() before Start().")
+	assert(BaseService ~= nil, "[CombatService] Missing BaseService dependency. Call CombatService.BindDependencies() before Start().")
 	started = true
 
 	local remotes = getOrCreateRemotesFolder(Constants.Remotes.FolderName)

@@ -3376,3 +3376,85 @@ Verification Checklist (recommended):
 - Recall:
   - Stand still and start recall repeatedly; verify no random cancel from tiny drift.
   - Move intentionally > 1.5 studs during recall; verify cancel still triggers.
+
+## 2026-03-28 Dependency Injection Migration (Stage: Deferred Fallback Require)
+
+Date:
+
+- 2026-03-28
+
+Goal:
+
+- Continue #1 migration without breaking runtime behavior.
+- Reduce module-load-time circular require risk by removing cross-service require execution from module top-level.
+
+Changes:
+
+1. `CombatService`:
+- Replaced top-level cross-service `require(...)` bindings with nil placeholders.
+- Added `ensureDependencyFallbacks()`:
+  - resolves service modules via `require(...)` only at `CombatService.Start(...)` time if dependencies were not injected.
+- Existing `CombatService.BindDependencies(...)` remains the primary path.
+
+2. `MinionService`:
+- Replaced top-level cross-service `require(...)` bindings with nil placeholders.
+- Added `ensureDependencyFallbacks()`:
+  - resolves service modules via `require(...)` only at `MinionService.Start(...)` time if dependencies were not injected.
+- Existing `MinionService.BindDependencies(...)` remains the primary path.
+
+Why this is safe:
+
+- Main bootstrap already injects dependencies before starting services.
+- If any non-standard bootstrap path skips injection, Start-time fallback still preserves old behavior.
+- This keeps runtime behavior compatible while reducing top-level load coupling.
+
+Files:
+
+- `ServerScriptService/game/CombatService.luau`
+- `ServerScriptService/game/MinionService.luau`
+
+Next stage suggestion:
+
+- After stability verification, remove Start-time fallback `require(...)` and enforce explicit injection with startup assertions.
+
+## 2026-03-28 Dependency Injection Migration (Stage: Enforced Injection)
+
+Date:
+
+- 2026-03-28
+
+Goal:
+
+- Move from compatibility mode to explicit dependency injection mode.
+- Remove deferred fallback `require(...)` path and fail-fast on missing wiring.
+
+Changes:
+
+1. `CombatService`:
+- Removed all cross-service module lookup/require fallback state from top-level.
+- Kept only injected references (`MinionService`, `TowerService`, `HeroService`, `EnemyHeroService`, `BaseService`).
+- Added `Start(...)` assertions for all required injected dependencies.
+
+2. `MinionService`:
+- Removed all cross-service module lookup/require fallback state from top-level.
+- Kept only injected references (`TowerService`, `HeroService`, `EnemyHeroService`, `BaseService`).
+- Added `Start(...)` assertions for all required injected dependencies.
+
+3. `Main.legacy` bootstrap:
+- Replaced optional `if service.BindDependencies then ... end` with hard assertions.
+- Enforced explicit injection calls before service `Start(...)`.
+
+Why this is safe:
+
+- Bootstrap already wires dependencies from `Main.legacy` before start calls.
+- Missing wiring now fails immediately with clear errors, preventing hidden nil-behavior at runtime.
+
+Files:
+
+- `ServerScriptService/game/Main.legacy.luau`
+- `ServerScriptService/game/CombatService.luau`
+- `ServerScriptService/game/MinionService.luau`
+
+Follow-up:
+
+- If desired, apply the same enforced-injection pattern to other services that still contain optional/fallback dependency wiring.

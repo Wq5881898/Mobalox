@@ -7,28 +7,10 @@ local started = false
 local activeMinions = {}
 local minionStates = {}
 local respawningTargets = {}
-local gameFolder = ServerScriptService:FindFirstChild("Game")
-	or ServerScriptService:FindFirstChild("game")
-local towerServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("TowerService")
-	or gameFolder:FindFirstChild("TowerService.legacy")
-)
-local TowerService = towerServiceModule and require(towerServiceModule) or nil
-local heroServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("HeroService")
-	or gameFolder:FindFirstChild("HeroService.legacy")
-)
-local HeroService = heroServiceModule and require(heroServiceModule) or nil
-local enemyHeroServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("EnemyHeroService")
-	or gameFolder:FindFirstChild("EnemyHeroService.legacy")
-)
-local EnemyHeroService = enemyHeroServiceModule and require(enemyHeroServiceModule) or nil
-local baseServiceModule = gameFolder and (
-	gameFolder:FindFirstChild("BaseService")
-	or gameFolder:FindFirstChild("BaseService.legacy")
-)
-local BaseService = baseServiceModule and require(baseServiceModule) or nil
+local TowerService = nil
+local HeroService = nil
+local EnemyHeroService = nil
+local BaseService = nil
 local getClosestEnemyMinion
 local getMinionAttackRange
 local getNextObjective
@@ -965,6 +947,10 @@ function MinionService.Start(Constants)
 		return
 	end
 
+	assert(TowerService ~= nil, "[MinionService] Missing TowerService dependency. Call MinionService.BindDependencies() before Start().")
+	assert(HeroService ~= nil, "[MinionService] Missing HeroService dependency. Call MinionService.BindDependencies() before Start().")
+	assert(EnemyHeroService ~= nil, "[MinionService] Missing EnemyHeroService dependency. Call MinionService.BindDependencies() before Start().")
+	assert(BaseService ~= nil, "[MinionService] Missing BaseService dependency. Call MinionService.BindDependencies() before Start().")
 	started = true
 
 	if Constants.Rooms and Constants.Rooms.Enabled == true then

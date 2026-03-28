@@ -104,12 +104,16 @@ if not baseServiceModule or not baseServiceModule:IsA("ModuleScript") then
 end
 
 local BaseService = require(baseServiceModule)
-if MinionService.BindDependencies then
-	MinionService.BindDependencies(TowerService, HeroService, EnemyHeroService, BaseService)
-end
-if CombatService.BindDependencies then
-	CombatService.BindDependencies(MinionService, TowerService, HeroService, EnemyHeroService, BaseService)
-end
+assert(
+	type(MinionService.BindDependencies) == "function",
+	"[Main] MinionService.BindDependencies is required for explicit dependency injection."
+)
+assert(
+	type(CombatService.BindDependencies) == "function",
+	"[Main] CombatService.BindDependencies is required for explicit dependency injection."
+)
+MinionService.BindDependencies(TowerService, HeroService, EnemyHeroService, BaseService)
+CombatService.BindDependencies(MinionService, TowerService, HeroService, EnemyHeroService, BaseService)
 local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
 print("[Main] roomModeEnabled =", roomModeEnabled)
 
