@@ -55,6 +55,20 @@ if not matchServiceModule or not matchServiceModule:IsA("ModuleScript") then
 end
 
 local MatchService = require(matchServiceModule)
+local statusServiceModule = gameFolder:FindFirstChild("StatusService")
+	or gameFolder:FindFirstChild("StatusService.legacy")
+local StatusService = nil
+if statusServiceModule and statusServiceModule:IsA("ModuleScript") then
+	StatusService = require(statusServiceModule)
+end
+
+local matchStatsServiceModule = gameFolder:FindFirstChild("MatchStatsService")
+	or gameFolder:FindFirstChild("MatchStatsService.legacy")
+local MatchStatsService = nil
+if matchStatsServiceModule and matchStatsServiceModule:IsA("ModuleScript") then
+	MatchStatsService = require(matchStatsServiceModule)
+end
+
 local roomServiceModule = gameFolder:FindFirstChild("RoomService")
 	or gameFolder:FindFirstChild("RoomService.legacy")
 local RoomService = nil
@@ -113,7 +127,16 @@ assert(
 	"[Main] CombatService.BindDependencies is required for explicit dependency injection."
 )
 MinionService.BindDependencies(TowerService, HeroService, EnemyHeroService, BaseService)
-CombatService.BindDependencies(MinionService, TowerService, HeroService, EnemyHeroService, BaseService)
+CombatService.BindDependencies(
+	MinionService,
+	TowerService,
+	HeroService,
+	EnemyHeroService,
+	BaseService,
+	StatusService,
+	MatchStatsService
+)
+print("[Main] DI wired: MinionService + CombatService")
 local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
 print("[Main] roomModeEnabled =", roomModeEnabled)
 
@@ -124,6 +147,16 @@ else
 end
 if not roomModeEnabled then
 	MatchService.Start(Constants)
+end
+if StatusService and StatusService.Start then
+	StatusService.Start(Constants)
+else
+	print("[Main] StatusService missing or invalid")
+end
+if MatchStatsService and MatchStatsService.Start then
+	MatchStatsService.Start(Constants)
+else
+	print("[Main] MatchStatsService missing or invalid")
 end
 HeroService.Start(Constants)
 BaseService.Start(Constants, MinionService, HeroService, EnemyHeroService)

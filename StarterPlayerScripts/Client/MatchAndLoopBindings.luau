@@ -337,11 +337,6 @@ function MatchAndLoopBindings.CreateVisionHelpers(config)
 		return orderedTargets
 	end
 
-	local function getAutoLockTargetFromVisibleEnemies()
-		local orderedTargets = getPrioritizedVisibleTargets(true, false)
-		return orderedTargets[1]
-	end
-
 	function helpers.cycleVisiblePriorityTarget()
 		if getMatchEnded() or getActiveGroundTargetAbilityKey() then
 			return
@@ -369,10 +364,6 @@ function MatchAndLoopBindings.CreateVisionHelpers(config)
 		if currentTarget and not isTargetAliveForSelection(currentTarget) then
 			clearTargetAndSync()
 		end
-		local autoTarget = getAutoLockTargetFromVisibleEnemies()
-		if autoTarget then
-			setTargetAndSync(autoTarget)
-		end
 		requestBasicAttack:FireServer()
 		preserveMovementIfRecent()
 	end
@@ -381,21 +372,31 @@ function MatchAndLoopBindings.CreateVisionHelpers(config)
 		if not target or not target:IsA("BasePart") then
 			return
 		end
-		target.LocalTransparencyModifier = isVisible and 0 or 1
-		if target.Name == "HumanoidRootPart" then
-			for _, child in target.Parent:GetDescendants() do
-				if child:IsA("BasePart") then
-					child.LocalTransparencyModifier = isVisible and 0 or 1
-				elseif child:IsA("Decal") or child:IsA("Texture") then
-					child.Transparency = isVisible and 0 or 1
-				elseif child:IsA("BillboardGui") or child:IsA("Highlight") then
-					child.Enabled = isVisible
+
+		local function applyVisibilityToDescendants(container)
+			if not container or not container.Parent then
+				return
+			end
+			for _, descendant in container:GetDescendants() do
+				if descendant:IsA("BasePart") then
+					descendant.LocalTransparencyModifier = isVisible and 0 or 1
+				elseif descendant:IsA("Decal") or descendant:IsA("Texture") then
+					descendant.Transparency = isVisible and 0 or 1
+				elseif descendant:IsA("BillboardGui") or descendant:IsA("Highlight") then
+					descendant.Enabled = isVisible
 				end
 			end
+		end
+
+		target.LocalTransparencyModifier = isVisible and 0 or 1
+		if target.Name == "HumanoidRootPart" then
+			applyVisibilityToDescendants(target.Parent)
 		end
 		for _, child in target:GetChildren() do
 			if child:IsA("BillboardGui") or child:IsA("Highlight") then
 				child.Enabled = isVisible
+			elseif child:IsA("Model") then
+				applyVisibilityToDescendants(child)
 			end
 		end
 		if not isVisible then
@@ -411,21 +412,30 @@ function MatchAndLoopBindings.CreateVisionHelpers(config)
 	local function clearAllVisionHiding()
 		for target in hiddenVisionTargets do
 			if target and target.Parent and target:IsA("BasePart") then
-				target.LocalTransparencyModifier = 0
-				if target.Name == "HumanoidRootPart" then
-					for _, child in target.Parent:GetDescendants() do
-						if child:IsA("BasePart") then
-							child.LocalTransparencyModifier = 0
-						elseif child:IsA("Decal") or child:IsA("Texture") then
-							child.Transparency = 0
-						elseif child:IsA("BillboardGui") or child:IsA("Highlight") then
-							child.Enabled = true
+				local function clearVisibilityOnDescendants(container)
+					if not container or not container.Parent then
+						return
+					end
+					for _, descendant in container:GetDescendants() do
+						if descendant:IsA("BasePart") then
+							descendant.LocalTransparencyModifier = 0
+						elseif descendant:IsA("Decal") or descendant:IsA("Texture") then
+							descendant.Transparency = 0
+						elseif descendant:IsA("BillboardGui") or descendant:IsA("Highlight") then
+							descendant.Enabled = true
 						end
 					end
+				end
+
+				target.LocalTransparencyModifier = 0
+				if target.Name == "HumanoidRootPart" then
+					clearVisibilityOnDescendants(target.Parent)
 				end
 				for _, child in target:GetChildren() do
 					if child:IsA("BillboardGui") or child:IsA("Highlight") then
 						child.Enabled = true
+					elseif child:IsA("Model") then
+						clearVisibilityOnDescendants(child)
 					end
 				end
 			end
@@ -493,6 +503,12 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 	local recallButton = config.recallButton
 	local skillButtons = config.skillButtons
 	local matchTimerLabel = config.matchTimerLabel
+	local healthBarFrame = config.healthBarFrame
+	local healthBarFill = config.healthBarFill
+	local healthBarLabel = config.healthBarLabel
+	local manaBarFrame = config.manaBarFrame
+	local manaBarFill = config.manaBarFill
+	local manaBarLabel = config.manaBarLabel
 
 	local helpers = {}
 
@@ -510,9 +526,17 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 		local kills = localPlayer:GetAttribute("HeroKills") or 0
 		local deaths = localPlayer:GetAttribute("HeroDeaths") or 0
 		local assists = localPlayer:GetAttribute("HeroAssists") or 0
+		local character = localPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local maxHealth = humanoid and math.max(humanoid.MaxHealth, 1) or 1
+		local health = humanoid and math.max(humanoid.Health, 0) or 0
+		local healthRatio = math.clamp(health / maxHealth, 0, 1)
+		local mana = math.max(tonumber(localPlayer:GetAttribute("Mana")) or 0, 0)
+		local maxMana = math.max(tonumber(localPlayer:GetAttribute("MaxMana")) or 0, 0)
+		local manaRatio = maxMana > 0 and math.clamp(mana / maxMana, 0, 1) or 0
 
 		statsLabel.Text = string.format(
-			"Hero: %s\nLevel: %d\nXP: %d / %d\nK / D / A: %d / %d / %d\nSkill Points: %d\nQ Level: %d  [1]\nE Level: %d  [2]\nR Level: %s  [3]\nRecall: [B]",
+			"Hero: %s\nLevel: %d\nXP: %d / %d\nK / D / A: %d / %d / %d\nHealth: %d / %d\nMana: %d / %d\nSkill Points: %d\nQ Level: %d  [1]\nE Level: %d  [2]\nR Level: %s  [3]\nRecall: [B]",
 			heroConfig.DisplayName or getCurrentHeroArchetypeName(),
 			level,
 			xp,
@@ -520,20 +544,43 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 			kills,
 			deaths,
 			assists,
+			math.floor(health + 0.5),
+			math.floor(maxHealth + 0.5),
+			math.floor(mana + 0.5),
+			math.floor(maxMana + 0.5),
 			skillPoints,
 			qLevel,
 			eLevel,
 			(not isAbilityUnlockedLocally(constants.AbilityKeys.R)) and "Locked<5" or tostring(math.max(rLevel, 0))
 		)
 
+		if healthBarFrame and healthBarFill and healthBarLabel then
+			healthBarFrame.Visible = true
+			healthBarFill.Size = UDim2.fromScale(healthRatio, 1)
+			healthBarLabel.Text = ("HP %d / %d"):format(math.floor(health + 0.5), math.floor(maxHealth + 0.5))
+		end
+
+		if manaBarFrame and manaBarFill and manaBarLabel then
+			manaBarFrame.Visible = maxMana > 0
+			manaBarFill.Size = UDim2.fromScale(manaRatio, 1)
+			manaBarLabel.Text = ("MP %d / %d"):format(math.floor(mana + 0.5), math.floor(maxMana + 0.5))
+		end
+
 		local respawnCountdown = localPlayer:GetAttribute("RespawnCountdown") or 0
 		local recallCountdown = localPlayer:GetAttribute("RecallCountdown") or 0
 		local isRecalling = localPlayer:GetAttribute("IsRecalling") == true
-		recallButton.Text = "B"
+		local channelingEndsAt = tonumber(localPlayer:GetAttribute("ChannelingEndsAt")) or 0
+		local channelingCountdown = math.max(channelingEndsAt - workspaceService:GetServerTimeNow(), 0)
+		local isChanneling = localPlayer:GetAttribute("IsChanneling") == true and channelingCountdown > 0
+		recallButton.Text = "B\nRecall"
 		if respawnCountdown > 0 then
 			respawnLabel.TextScaled = false
 			respawnLabel.TextSize = 26
 			respawnLabel.Text = ("Respawn\n%ds"):format(respawnCountdown)
+		elseif isChanneling then
+			respawnLabel.TextScaled = false
+			respawnLabel.TextSize = 26
+			respawnLabel.Text = ("Channeling\n%.1fs"):format(channelingCountdown)
 		elseif isRecalling and recallCountdown > 0 then
 			respawnLabel.TextScaled = false
 			respawnLabel.TextSize = 26
@@ -599,6 +646,7 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 		local currentBattleRoomState = getCurrentBattleRoomState()
 		local roomStatus = currentBattleRoomState and currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status
 		local blockCombatHudByRoomState = roomModeEnabled and roomStatus ~= "playing"
+		local currentMana = math.max(tonumber(localPlayer:GetAttribute("Mana")) or 0, 0)
 
 		basicAttackButton.Visible = (not selectionOpen) and (not blockCombatHudByRoomState)
 		cycleTargetButton.Visible = (not selectionOpen) and (not blockCombatHudByRoomState)
@@ -612,28 +660,45 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 			local remaining = math.max(cooldownEnd - workspaceService:GetServerTimeNow(), 0)
 			local level = localPlayer:GetAttribute("AbilityLevel_" .. abilityKey) or 0
 			local unlocked = isAbilityUnlockedLocally(abilityKey)
+			local manaCost = math.max(tonumber(abilityRules and abilityRules.ManaCost) or 0, 0)
+			local hasEnoughMana = currentMana >= manaCost
 
 			if selectionOpen or blockCombatHudByRoomState or not abilityRules or not unlocked then
 				button.Visible = false
 			else
 				button.Visible = true
-				button.BackgroundColor3 = buttonColor
+				button.BackgroundColor3 = hasEnoughMana and buttonColor or Color3.fromRGB(70, 70, 70)
 				button.AutoButtonColor = not isMatchEnded()
 				button.Active = not isMatchEnded()
-				local bottomLine = remaining > 0 and ("%.1f"):format(remaining) or (level > 0 and "Ready" or "Learn")
-				button.Text = string.format("%s\nLv.%d\n%s", abilityKey, math.max(level, 0), bottomLine)
+				local bottomLine = remaining > 0 and ("%.1f"):format(remaining) or (hasEnoughMana and (level > 0 and "Ready" or "Learn") or "NoMana")
+				button.Text = string.format("%s\nLv.%d\n%s\nM:%d", abilityKey, math.max(level, 0), bottomLine, manaCost)
 			end
 		end
 	end
 
 	function helpers.refreshMatchTimer()
-		local selectionEndTime = localPlayer:GetAttribute("HeroSelectionEndsAt") or 0
 		local now = workspaceService:GetServerTimeNow()
-		if selectionEndTime <= 0 or now < selectionEndTime then
+		local timerStartTime = nil
+
+		local currentBattleRoomState = getCurrentBattleRoomState()
+		local roomSummary = currentBattleRoomState and currentBattleRoomState.Summary or nil
+		local roomStatus = roomSummary and roomSummary.Status or nil
+		local roomStartedAt = roomSummary and tonumber(roomSummary.StartedAt) or nil
+		if roomModeEnabled and roomStatus == "playing" and roomStartedAt and roomStartedAt > 0 then
+			timerStartTime = roomStartedAt
+		else
+			local selectionEndTime = localPlayer:GetAttribute("HeroSelectionEndsAt") or 0
+			if selectionEndTime > 0 and now >= selectionEndTime then
+				timerStartTime = selectionEndTime
+			end
+		end
+
+		if not timerStartTime then
 			matchTimerLabel.Text = "00:00"
 			return
 		end
-		local elapsed = math.max(math.floor(now - selectionEndTime), 0)
+
+		local elapsed = math.max(math.floor(now - timerStartTime), 0)
 		local minutes = math.floor(elapsed / 60)
 		local seconds = elapsed % 60
 		matchTimerLabel.Text = string.format("%02d:%02d", minutes, seconds)
@@ -671,6 +736,10 @@ function MatchAndLoopBindings.BindPlayerAttributeWatches(config)
 		"RespawnCountdown",
 		"RecallCountdown",
 		"IsRecalling",
+		"Mana",
+		"MaxMana",
+		"IsChanneling",
+		"ChannelingEndsAt",
 	}
 	for _, attributeName in watchedAttributes do
 		bindAttributeWatch(attributeName)
@@ -696,6 +765,7 @@ function MatchAndLoopBindings.Bind(config)
 	local refreshSkillButtons = config.refreshSkillButtons
 	local hudGui = config.hudGui
 	local refreshVisionState = config.refreshVisionState
+	local refreshHud = config.refreshHud
 	local refreshHeroSelectionUi = config.refreshHeroSelectionUi
 	local refreshMatchTimer = config.refreshMatchTimer
 	local roomModeEnabled = config.roomModeEnabled
@@ -732,6 +802,9 @@ function MatchAndLoopBindings.Bind(config)
 	task.spawn(function()
 		local lastRoomPollTime = 0
 		while hudGui.Parent do
+			if refreshHud then
+				refreshHud()
+			end
 			refreshVisionState()
 			refreshSkillButtons()
 			refreshHeroSelectionUi()

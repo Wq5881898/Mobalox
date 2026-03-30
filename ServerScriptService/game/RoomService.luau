@@ -280,6 +280,7 @@ local function getRoomSummary(room)
 		OccupiedCount = waitingCount,
 		Capacity = room.TeamSize * 2,
 		CountdownEndsAt = room.CountdownEndsAt,
+		StartedAt = room.StartedAt,
 	}
 end
 
@@ -596,6 +597,7 @@ local function maybeAutoStartCountdown(Constants, room)
 
 		room.Status = "playing"
 		room.CountdownEndsAt = nil
+		room.StartedAt = Workspace:GetServerTimeNow()
 		updateGlobalRoomMatchActive()
 		broadcastRoomEvent(Constants, "room_started", getRoomDetails(room))
 	end)
@@ -714,6 +716,7 @@ function RoomService.CreateRoom(Constants, ownerPlayer, modeKey, groupedPlayers)
 		OwnerUserId = nil,
 		CreatedAt = Workspace:GetServerTimeNow(),
 		CountdownEndsAt = nil,
+		StartedAt = nil,
 		Slots = buildEmptySlots(Constants, mode.TeamSize),
 		Spectators = {},
 	}
@@ -901,6 +904,7 @@ function RoomService.StartRoom(Constants, player)
 
 	room.Status = "playing"
 	cancelCountdown(room)
+	room.StartedAt = Workspace:GetServerTimeNow()
 	cancelEmptyRoomDestroy(room)
 	for _, slot in room.Slots do
 		if slot.ControllerType == "Player" and slot.PlayerUserId then

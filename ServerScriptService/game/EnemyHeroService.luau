@@ -9,7 +9,7 @@ local EnemyHeroService = {}
 local started = false
 local enemyHero = nil
 local respawning = false
-local healthGui = nil
+local healthGuiByHero = {}
 local heroServiceRef = nil
 local towerServiceRef = nil
 local minionServiceRef = nil
@@ -41,6 +41,15 @@ local ENABLE_TEAM_DEBUG = false
 local ENABLE_SIEGE_DEBUG = false
 local lastSiegeDebugByKey = {}
 
+local function shouldUseUnifiedAbilityConfig(Constants)
+	local featureFlags = Constants and Constants.FeatureFlags
+	if featureFlags == nil then
+		return true
+	end
+
+	return featureFlags.UseUnifiedAbilityConfig ~= false
+end
+
 local getEnemyHeroConfig
 local getEnemyHeroCombatAbilityKeys
 local getAbilityCastRangeForKey
@@ -48,6 +57,7 @@ local getBlueRetreatAnchor
 local getHeroesFolder
 local getEnemyHeroArchetypeName
 local getScaledMaxHealth
+local getScaledMaxMana
 local getEnemyHeroAliveColor
 local runBehaviorLoop
 local initializeRoomAiProgression
@@ -293,9 +303,12 @@ local function spawnRoomAiHero(Constants, unitId, teamName)
 
 	applyRoomAiProgress(Constants, unitId, heroPart)
 	local maxHealth = getScaledMaxHealth and getScaledMaxHealth(Constants, heroPart) or (Constants.EnemyHero.MaxHealth or 300)
+	local maxMana = getScaledMaxMana and getScaledMaxMana(Constants, heroPart) or (Constants.Heroes.MaxMana or 100)
 	local roomAiArchetype = getEnemyHeroArchetypeName and getEnemyHeroArchetypeName(Constants) or Constants.EnemyHero.ArchetypeName
 	heroPart:SetAttribute("MaxHealth", maxHealth)
 	heroPart:SetAttribute("Health", maxHealth)
+	heroPart:SetAttribute("MaxMana", maxMana)
+	heroPart:SetAttribute("Mana", maxMana)
 	heroPart:SetAttribute("IsEnemyHero", true)
 	heroPart:SetAttribute("UnitId", unitId)
 	heroPart:SetAttribute("ControllerType", "AI")
@@ -305,6 +318,10 @@ local function spawnRoomAiHero(Constants, unitId, teamName)
 	heroPart:SetAttribute("LastStableAIState", "Push")
 	heroPart:SetAttribute("RecallToken", nil)
 	heroPart:SetAttribute("StunnedUntil", 0)
+	heroPart:SetAttribute("RootedUntil", 0)
+	heroPart:SetAttribute("DotUntil", 0)
+	heroPart:SetAttribute("SlowUntil", 0)
+	heroPart:SetAttribute("SlowFactor", 0)
 	heroPart:SetAttribute("RecentMinionDamage", 0)
 	heroPart:SetAttribute("RecentMinionDamageTime", 0)
 	heroPart:SetAttribute("RecentTowerDamageTime", 0)
@@ -565,7 +582,8 @@ local function playBasicAttackFx(Constants, heroPart, targetRootPart)
 	local startPosition = heroPart.Position + direction * (Constants.CombatFx.BasicAttack.StartOffset or 2.5)
 	local heroConfig = getEnemyHeroConfig(Constants)
 	local attackStyle = heroConfig and heroConfig.AttackStyle or Constants.AttackStyles.Melee
-	playCombatFx:FireAllClients("BasicAttack", startPosition, targetRootPart.Position, attackStyle)
+	local sourceArchetype = getEnemyHeroArchetypeName(Constants)
+	playCombatFx:FireAllClients("BasicAttack", startPosition, targetRootPart.Position, attackStyle, sourceArchetype)
 end
 
 local function getSpawnPart(Constants, heroPart)
@@ -591,11 +609,27 @@ local function getTowerFolder(Constants)
 	return Workspace:FindFirstChild(Constants.Towers.TowerFolderName)
 end
 
-local function removeHealthBar()
-	if healthGui and healthGui.Parent then
-		healthGui:Destroy()
+local function removeHealthBar(heroPart)
+	if heroPart then
+		local existingGui = healthGuiByHero[heroPart]
+		if existingGui and existingGui.Parent then
+			existingGui:Destroy()
+		else
+			local attachedGui = heroPart:FindFirstChild("EnemyHeroHealthBillboard")
+			if attachedGui then
+				attachedGui:Destroy()
+			end
+		end
+		healthGuiByHero[heroPart] = nil
+		return
 	end
-	healthGui = nil
+
+	for trackedHeroPart, existingGui in healthGuiByHero do
+		if existingGui and existingGui.Parent then
+			existingGui:Destroy()
+		end
+		healthGuiByHero[trackedHeroPart] = nil
+	end
 end
 
 getEnemyHeroArchetypeName = function(Constants)
@@ -636,6 +670,13 @@ end
 
 local function getEnemyHeroAbilityRulesByKey(Constants, abilityKey)
 	local heroConfig = getEnemyHeroConfig(Constants)
+	if shouldUseUnifiedAbilityConfig(Constants) and Constants and type(Constants.ResolveHeroAbilityConfig) == "function" then
+		local resolved = Constants.ResolveHeroAbilityConfig(heroConfig, abilityKey)
+		if resolved then
+			return resolved
+		end
+	end
+
 	return heroConfig and heroConfig.Abilities and heroConfig.Abilities[abilityKey] or nil
 end
 
@@ -680,6 +721,15 @@ getScaledMaxHealth = function(Constants, heroPart)
 		+ math.max(level - 1, 0) * Constants.EnemyHero.MaxHealthPerLevel
 end
 
+getScaledMaxMana = function(Constants, _heroPart)
+	local heroConfig = getEnemyHeroConfig(Constants)
+	if heroConfig and heroConfig.MaxMana ~= nil then
+		return math.max(tonumber(heroConfig.MaxMana) or 0, 0)
+	end
+
+	return math.max(tonumber(Constants.Heroes.MaxMana) or 0, 0)
+end
+
 local function getScaledAttackDamage(Constants, heroPart)
 	local heroConfig = getEnemyHeroConfig(Constants)
 	local level = getCurrentLevelForHeroPart(Constants, heroPart)
@@ -717,7 +767,7 @@ end
 local function getAttackRange(Constants)
 	local heroConfig = getEnemyHeroConfig(Constants)
 	if heroConfig and heroConfig.AttackStyle == Constants.AttackStyles.Ranged then
-		local qRules = heroConfig.Abilities and heroConfig.Abilities[Constants.AbilityKeys.Q]
+		local qRules = getEnemyHeroAbilityRulesByKey(Constants, Constants.AbilityKeys.Q)
 		if qRules and qRules.CastRange then
 			return qRules.CastRange
 		end
@@ -864,17 +914,25 @@ local function syncEnemyHeroMatchStatsToWorkspace(Constants)
 end
 
 local function ensureHealthBar(Constants, heroPart)
-	if healthGui and healthGui.Parent == heroPart then
-		return healthGui
+	local existingGui = healthGuiByHero[heroPart]
+	if existingGui and existingGui.Parent == heroPart then
+		return existingGui
 	end
 
-	removeHealthBar()
+	local attachedGui = heroPart:FindFirstChild("EnemyHeroHealthBillboard")
+	if attachedGui and attachedGui:IsA("BillboardGui") then
+		healthGuiByHero[heroPart] = attachedGui
+		return attachedGui
+	end
 
 	local labelHeight = 13
 	local barTop = (labelHeight * 2) + 2
+	local healthBarHeight = Constants.EnemyHero.HealthBarSize.Y
+	local manaBarHeight = math.max(math.floor(healthBarHeight * 0.7), 4)
+	local manaTop = barTop + healthBarHeight + 2
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "EnemyHeroHealthBillboard"
-	gui.Size = UDim2.fromOffset(Constants.EnemyHero.HealthBarSize.X, Constants.EnemyHero.HealthBarSize.Y + barTop)
+	gui.Size = UDim2.fromOffset(Constants.EnemyHero.HealthBarSize.X, manaTop + manaBarHeight)
 	gui.StudsOffset = Constants.EnemyHero.HealthBarOffset
 	gui.AlwaysOnTop = true
 	gui.Parent = heroPart
@@ -908,7 +966,7 @@ local function ensureHealthBar(Constants, heroPart)
 
 	local background = Instance.new("Frame")
 	background.Name = "Background"
-	background.Size = UDim2.new(1, 0, 0, Constants.EnemyHero.HealthBarSize.Y)
+	background.Size = UDim2.new(1, 0, 0, healthBarHeight)
 	background.Position = UDim2.new(0, 0, 0, barTop)
 	background.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 	background.BorderSizePixel = 0
@@ -921,7 +979,22 @@ local function ensureHealthBar(Constants, heroPart)
 	fill.BorderSizePixel = 0
 	fill.Parent = background
 
-	healthGui = gui
+	local manaBackground = Instance.new("Frame")
+	manaBackground.Name = "ManaBackground"
+	manaBackground.Size = UDim2.new(1, 0, 0, manaBarHeight)
+	manaBackground.Position = UDim2.new(0, 0, 0, manaTop)
+	manaBackground.BackgroundColor3 = Color3.fromRGB(24, 24, 36)
+	manaBackground.BorderSizePixel = 0
+	manaBackground.Parent = gui
+
+	local manaFill = Instance.new("Frame")
+	manaFill.Name = "ManaFill"
+	manaFill.Size = UDim2.fromScale(1, 1)
+	manaFill.BackgroundColor3 = Color3.fromRGB(70, 150, 255)
+	manaFill.BorderSizePixel = 0
+	manaFill.Parent = manaBackground
+
+	healthGuiByHero[heroPart] = gui
 	return gui
 end
 
@@ -933,6 +1006,8 @@ local function updateHealthBar(Constants, heroPart)
 	local levelLabel = gui:FindFirstChild("LevelLabel")
 	local background = gui:FindFirstChild("Background")
 	local fill = background and background:FindFirstChild("Fill")
+	local manaBackground = gui:FindFirstChild("ManaBackground")
+	local manaFill = manaBackground and manaBackground:FindFirstChild("ManaFill")
 	if levelLabel then
 		local heroConfig = getEnemyHeroConfig(Constants)
 		local displayName = heroConfig and heroConfig.DisplayName or "EnemyHero"
@@ -941,26 +1016,63 @@ local function updateHealthBar(Constants, heroPart)
 	if fill then
 		fill.Size = UDim2.fromScale(ratio, 1)
 	end
+	local defaultMaxMana = getScaledMaxMana and getScaledMaxMana(Constants, heroPart) or (Constants.Heroes.MaxMana or 0)
+	local maxMana = math.max(tonumber(heroPart:GetAttribute("MaxMana")) or defaultMaxMana or 0, 0)
+	local currentMana = math.max(tonumber(heroPart:GetAttribute("Mana")) or maxMana, 0)
+	if heroPart:GetAttribute("MaxMana") == nil then
+		heroPart:SetAttribute("MaxMana", maxMana)
+	end
+	if heroPart:GetAttribute("Mana") == nil then
+		heroPart:SetAttribute("Mana", currentMana)
+	end
+	if manaBackground then
+		manaBackground.Visible = maxMana > 0
+	end
+	if manaFill then
+		local manaRatio = maxMana > 0 and math.clamp(currentMana / maxMana, 0, 1) or 0
+		manaFill.Size = UDim2.fromScale(manaRatio, 1)
+	end
 end
 
 local function updateEnemyHeroStunLabel(heroPart)
-	if not healthGui or not healthGui.Parent or healthGui.Parent ~= heroPart then
+	local gui = healthGuiByHero[heroPart]
+	if (not gui or not gui.Parent or gui.Parent ~= heroPart) and heroPart then
+		local attachedGui = heroPart:FindFirstChild("EnemyHeroHealthBillboard")
+		if attachedGui and attachedGui:IsA("BillboardGui") then
+			gui = attachedGui
+			healthGuiByHero[heroPart] = attachedGui
+		end
+	end
+	if not gui or not gui.Parent or gui.Parent ~= heroPart then
 		return
 	end
 
-	local stunLabel = healthGui:FindFirstChild("StunLabel")
+	local stunLabel = gui:FindFirstChild("StunLabel")
 	if not stunLabel then
 		return
 	end
 
-	local remaining = math.max((heroPart:GetAttribute("StunnedUntil") or 0) - Workspace:GetServerTimeNow(), 0)
-	if remaining > 0 then
-		stunLabel.Visible = true
-		stunLabel.Text = ("Dizzy %.1fs"):format(remaining)
-	else
-		stunLabel.Visible = false
-		stunLabel.Text = ""
+	local nowTime = Workspace:GetServerTimeNow()
+	local lines = {}
+	local stunnedRemaining = math.max((heroPart:GetAttribute("StunnedUntil") or 0) - nowTime, 0)
+	local rootedRemaining = math.max((heroPart:GetAttribute("RootedUntil") or 0) - nowTime, 0)
+	local dotRemaining = math.max((heroPart:GetAttribute("DotUntil") or 0) - nowTime, 0)
+	local slowRemaining = math.max((heroPart:GetAttribute("SlowUntil") or 0) - nowTime, 0)
+	local slowFactor = math.max(tonumber(heroPart:GetAttribute("SlowFactor")) or 0, 0)
+	if stunnedRemaining > 0 then
+		table.insert(lines, ("Dizzy %.1fs"):format(stunnedRemaining))
 	end
+	if rootedRemaining > 0 then
+		table.insert(lines, ("Root %.1fs"):format(rootedRemaining))
+	end
+	if slowRemaining > 0 and slowFactor > 0 then
+		table.insert(lines, ("Debuff Slow %.1fs"):format(slowRemaining))
+	end
+	if dotRemaining > 0 then
+		table.insert(lines, ("DoT %.1fs"):format(dotRemaining))
+	end
+	stunLabel.Visible = #lines > 0
+	stunLabel.Text = table.concat(lines, "\n")
 end
 
 local function awardExperience(Constants, amount, heroPart)
@@ -1449,6 +1561,23 @@ local function isStunned(heroPart)
 	return (heroPart:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow()
 end
 
+local function isRooted(heroPart)
+	return (heroPart:GetAttribute("RootedUntil") or 0) > Workspace:GetServerTimeNow()
+end
+
+local function getSlowMultiplier(heroPart)
+	if not heroPart or not heroPart.Parent then
+		return 1
+	end
+
+	if (heroPart:GetAttribute("SlowUntil") or 0) <= Workspace:GetServerTimeNow() then
+		return 1
+	end
+
+	local slowFactor = math.clamp(tonumber(heroPart:GetAttribute("SlowFactor")) or 0, 0, 0.95)
+	return 1 - slowFactor
+end
+
 local function cancelRecall(heroPart)
 	if not heroPart or not heroPart.Parent then
 		return
@@ -1572,12 +1701,16 @@ local function recordRoomAiDestroyDamage(Constants, heroPart, damageAmount)
 end
 
 local function moveToward(Constants, heroPart, targetPosition)
+	if isStunned(heroPart) or isRooted(heroPart) then
+		return 0
+	end
+
 	local direction, distance = getPlanarDirection(heroPart.Position, targetPosition)
 	if distance <= 0 then
 		return 0
 	end
 
-	local step = Constants.EnemyHero.MoveSpeed * Constants.EnemyHero.AI.StepTime
+	local step = Constants.EnemyHero.MoveSpeed * Constants.EnemyHero.AI.StepTime * getSlowMultiplier(heroPart)
 	local moveDistance = math.min(step, distance)
 	heroPart.Position += direction * moveDistance
 	return distance
@@ -1616,7 +1749,7 @@ local function applyRoomAiSeparation(Constants, heroPart)
 	end
 
 	if repel.Magnitude > 0 then
-		local separationStep = Constants.EnemyHero.MoveSpeed * Constants.EnemyHero.AI.StepTime * 0.45
+		local separationStep = Constants.EnemyHero.MoveSpeed * Constants.EnemyHero.AI.StepTime * 0.45 * getSlowMultiplier(heroPart)
 		heroPart.Position += repel.Unit * separationStep
 	end
 end
@@ -2251,9 +2384,12 @@ local function executeRetreatBehavior(Constants, heroPart)
 		end
 
 		local maxHealth = getScaledMaxHealth(Constants, heroPart)
+		local maxMana = getScaledMaxMana(Constants, heroPart)
 		heroPart:SetAttribute("MaxHealth", maxHealth)
+		heroPart:SetAttribute("MaxMana", maxMana)
 		heroPart.Position = retreatAnchor.Position + Vector3.new(0, (Constants.EnemyHero.Size.Y * 0.5), 0)
 		heroPart:SetAttribute("Health", maxHealth)
+		heroPart:SetAttribute("Mana", maxMana)
 		heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 		heroPart.Transparency = 0
 		updateHealthBar(Constants, heroPart)
@@ -2385,8 +2521,11 @@ local function tryHealAtHomeSpawn(Constants, heroPart)
 	end
 
 	local maxHealth = getScaledMaxHealth(Constants, heroPart)
+	local maxMana = getScaledMaxMana(Constants, heroPart)
 	heroPart:SetAttribute("MaxHealth", maxHealth)
 	heroPart:SetAttribute("Health", maxHealth)
+	heroPart:SetAttribute("MaxMana", maxMana)
+	heroPart:SetAttribute("Mana", maxMana)
 	heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
 	heroPart.Transparency = 0
 	updateHealthBar(Constants, heroPart)
@@ -2552,6 +2691,8 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 
 	enemyHero:SetAttribute("MaxHealth", getScaledMaxHealth(Constants))
 	enemyHero:SetAttribute("Health", getScaledMaxHealth(Constants))
+	enemyHero:SetAttribute("MaxMana", getScaledMaxMana(Constants))
+	enemyHero:SetAttribute("Mana", getScaledMaxMana(Constants))
 	enemyHero:SetAttribute("IsEnemyHero", true)
 	enemyHero:SetAttribute("UnitId", matchServiceRef and matchServiceRef.GetAiEntry and matchServiceRef.GetAiEntry(Constants).UnitId or "AI_1")
 	enemyHero:SetAttribute("ControllerType", "AI")
@@ -2562,6 +2703,10 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 		enemyHero:SetAttribute("LastStableAIState", currentState)
 		enemyHero:SetAttribute("RecallToken", nil)
 		enemyHero:SetAttribute("StunnedUntil", 0)
+		enemyHero:SetAttribute("RootedUntil", 0)
+		enemyHero:SetAttribute("DotUntil", 0)
+		enemyHero:SetAttribute("SlowUntil", 0)
+		enemyHero:SetAttribute("SlowFactor", 0)
 		enemyHero:SetAttribute("RecentMinionDamage", 0)
 		enemyHero:SetAttribute("RecentMinionDamageTime", 0)
 		enemyHero:SetAttribute("RecentTowerDamageTime", 0)
@@ -2640,7 +2785,7 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 	if heroServiceRef then
 		heroServiceRef.AwardExperienceToNearbyHeroes(Constants, heroPart.Position, Constants.Heroes.EnemyHeroKillExperience)
 	end
-	removeHealthBar()
+	removeHealthBar(heroPart)
 	task.delay(0.1, function()
 		if heroPart.Parent then
 			heroPart:Destroy()
@@ -2721,6 +2866,77 @@ function EnemyHeroService.ApplyStun(_Constants, heroPart, duration)
 		end
 	end)
 	return true
+end
+
+function EnemyHeroService.ApplyRoot(_Constants, heroPart, duration)
+	if not heroPart or not heroPart.Parent or duration <= 0 then
+		return false
+	end
+
+	local health = heroPart:GetAttribute("Health") or 0
+	if health <= 0 then
+		return false
+	end
+
+	cancelRecall(heroPart)
+	local rootEndTime = Workspace:GetServerTimeNow() + duration
+	heroPart:SetAttribute("RootedUntil", rootEndTime)
+	updateEnemyHeroStunLabel(heroPart)
+	task.spawn(function()
+		while heroPart.Parent and (heroPart:GetAttribute("RootedUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateEnemyHeroStunLabel(heroPart)
+			task.wait(0.1)
+		end
+		if heroPart.Parent then
+			heroPart:SetAttribute("RootedUntil", 0)
+			updateEnemyHeroStunLabel(heroPart)
+		end
+	end)
+	return true
+end
+
+function EnemyHeroService.ApplySlow(_Constants, heroPart, duration, slowFactor)
+	if not heroPart or not heroPart.Parent or duration <= 0 then
+		return false
+	end
+
+	if (heroPart:GetAttribute("Health") or 0) <= 0 then
+		return false
+	end
+
+	local appliedSlowFactor = math.clamp(tonumber(slowFactor) or 0, 0, 0.95)
+	if appliedSlowFactor <= 0 then
+		return false
+	end
+
+	local nowTime = Workspace:GetServerTimeNow()
+	local slowEndTime = nowTime + duration
+	local currentSlowUntil = heroPart:GetAttribute("SlowUntil") or 0
+	local currentSlowFactor = tonumber(heroPart:GetAttribute("SlowFactor")) or 0
+	heroPart:SetAttribute("SlowUntil", math.max(currentSlowUntil, slowEndTime))
+	heroPart:SetAttribute("SlowFactor", math.max(currentSlowFactor, appliedSlowFactor))
+	updateEnemyHeroStunLabel(heroPart)
+
+	task.spawn(function()
+		while heroPart.Parent and (heroPart:GetAttribute("SlowUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateEnemyHeroStunLabel(heroPart)
+			task.wait(0.1)
+		end
+
+		if heroPart.Parent then
+			heroPart:SetAttribute("SlowUntil", 0)
+			heroPart:SetAttribute("SlowFactor", 0)
+			updateEnemyHeroStunLabel(heroPart)
+		end
+	end)
+
+	return true
+end
+
+function EnemyHeroService.RefreshStatusLabel(heroPart)
+	if heroPart and heroPart.Parent then
+		updateEnemyHeroStunLabel(heroPart)
+	end
 end
 
 function EnemyHeroService.BindDependencies(HeroService, TowerService, MinionService, MatchService)

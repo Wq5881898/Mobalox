@@ -144,8 +144,24 @@ local function getHeroConfig(Constants, player)
 		or Constants.HeroArchetypes[Constants.Heroes.DefaultArchetype]
 end
 
+local function shouldUseUnifiedAbilityConfig(Constants)
+	local featureFlags = Constants and Constants.FeatureFlags
+	if featureFlags == nil then
+		return true
+	end
+
+	return featureFlags.UseUnifiedAbilityConfig ~= false
+end
+
 local function getAbilityRules(Constants, player, abilityKey)
 	local heroConfig = getHeroConfig(Constants, player)
+	if shouldUseUnifiedAbilityConfig(Constants) and Constants and type(Constants.ResolveHeroAbilityConfig) == "function" then
+		local resolved = Constants.ResolveHeroAbilityConfig(heroConfig, abilityKey)
+		if resolved then
+			return resolved
+		end
+	end
+
 	return heroConfig and heroConfig.Abilities and heroConfig.Abilities[abilityKey] or nil
 end
 
@@ -167,6 +183,10 @@ end
 
 local function isAbilityUnlocked(Constants, player, abilityKey)
 	if abilityKey ~= Constants.AbilityKeys.R then
+		return true
+	end
+	local heroArchetype = getHeroArchetypeName(player, Constants)
+	if heroArchetype == "DeadMage" then
 		return true
 	end
 
@@ -206,6 +226,80 @@ local function getScaledAbilityDamage(Constants, baseDamage, level)
 	return baseDamage + math.max(level - 1, 0) * Constants.Heroes.AbilityDamagePerLevel
 end
 
+local function isMovementLocked(player)
+	if not player then
+		return false
+	end
+
+	local nowTime = Workspace:GetServerTimeNow()
+	return (player:GetAttribute("StunnedUntil") or 0) > nowTime
+		or (player:GetAttribute("RootedUntil") or 0) > nowTime
+end
+
+local function getPlayerSlowFactor(player)
+	if not player then
+		return 0
+	end
+
+	local nowTime = Workspace:GetServerTimeNow()
+	if (player:GetAttribute("SlowUntil") or 0) <= nowTime then
+		return 0
+	end
+
+	return math.clamp(tonumber(player:GetAttribute("SlowFactor")) or 0, 0, 0.95)
+end
+
+local function applyHeroMovementState(Constants, player)
+	if not player or not player.Parent then
+		return
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return
+	end
+
+	if isMovementLocked(player) then
+		humanoid.WalkSpeed = 0
+		return
+	end
+
+	local heroConfig = getHeroConfig(Constants, player)
+	local baseWalkSpeed = heroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
+	local slowFactor = getPlayerSlowFactor(player)
+	humanoid.WalkSpeed = baseWalkSpeed * (1 - slowFactor)
+end
+
+local function getHeroManaStats(Constants, player)
+	local heroConfig = getHeroConfig(Constants, player)
+	local maxMana = (heroConfig and heroConfig.MaxMana) or Constants.Heroes.MaxMana or 100
+	local manaRegen = (heroConfig and heroConfig.ManaRegen) or Constants.Heroes.ManaRegenPerSecond or 5
+	local regenMultiplier = math.max(tonumber(Constants.Heroes.ManaRegenGlobalMultiplier) or 1, 0)
+	manaRegen = manaRegen * regenMultiplier
+	return math.max(tonumber(maxMana) or 0, 0), math.max(tonumber(manaRegen) or 0, 0)
+end
+
+local function syncPlayerManaAttributes(Constants, player, refillToMax)
+	if not player then
+		return
+	end
+
+	local maxMana, manaRegen = getHeroManaStats(Constants, player)
+	local currentMana = player:GetAttribute("Mana")
+	local resolvedMana = tonumber(currentMana)
+
+	player:SetAttribute("MaxMana", maxMana)
+	player:SetAttribute("ManaRegen", manaRegen)
+
+	if refillToMax or resolvedMana == nil then
+		player:SetAttribute("Mana", maxMana)
+		return
+	end
+
+	player:SetAttribute("Mana", math.clamp(resolvedMana, 0, maxMana))
+end
+
 local function getResolvedBasicAttackRange(Constants, player)
 	local heroConfig = getHeroConfig(Constants, player)
 	if not heroConfig then
@@ -213,7 +307,7 @@ local function getResolvedBasicAttackRange(Constants, player)
 	end
 
 	if heroConfig.AttackStyle == Constants.AttackStyles.Ranged then
-		local qRules = heroConfig.Abilities and heroConfig.Abilities[Constants.AbilityKeys.Q]
+		local qRules = getAbilityRules(Constants, player, Constants.AbilityKeys.Q)
 		if qRules and qRules.CastRange then
 			return qRules.CastRange
 		end
@@ -309,6 +403,20 @@ local function initializeProgressionAttributes(Constants, player)
 	if player:GetAttribute("StunnedUntil") == nil then
 		player:SetAttribute("StunnedUntil", 0)
 	end
+	if player:GetAttribute("RootedUntil") == nil then
+		player:SetAttribute("RootedUntil", 0)
+	end
+	if player:GetAttribute("DotUntil") == nil then
+		player:SetAttribute("DotUntil", 0)
+	end
+	if player:GetAttribute("SlowUntil") == nil then
+		player:SetAttribute("SlowUntil", 0)
+	end
+	if player:GetAttribute("SlowFactor") == nil then
+		player:SetAttribute("SlowFactor", 0)
+	end
+
+	syncPlayerManaAttributes(Constants, player, false)
 end
 
 local function getAutoBalancedTeam(Constants, redCount, blueCount)
@@ -395,16 +503,19 @@ local function ensureHeroHealthBar(Constants, rootPart)
 	local heroConfig = Constants.Heroes
 	local labelHeight = 13
 	local barTop = (labelHeight * 2) + 2
+	local healthBarHeight = Constants.Heroes.HealthBarSize.Y
+	local manaBarHeight = math.max(math.floor(healthBarHeight * 0.7), 4)
+	local manaTop = barTop + healthBarHeight + 2
 	local billboardGui = Instance.new("BillboardGui")
 	billboardGui.Name = "HeroHealthBillboard"
-	billboardGui.Size = UDim2.fromOffset(heroConfig.HealthBarSize.X, heroConfig.HealthBarSize.Y + barTop)
+	billboardGui.Size = UDim2.fromOffset(heroConfig.HealthBarSize.X, manaTop + manaBarHeight)
 	billboardGui.StudsOffset = heroConfig.HealthBarOffset
 	billboardGui.AlwaysOnTop = true
 	billboardGui.Parent = rootPart
 
 	local background = Instance.new("Frame")
 	background.Name = "Background"
-	background.Size = UDim2.new(1, 0, 0, Constants.Heroes.HealthBarSize.Y)
+	background.Size = UDim2.new(1, 0, 0, healthBarHeight)
 	background.Position = UDim2.new(0, 0, 0, barTop)
 	background.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 	background.BorderSizePixel = 0
@@ -444,6 +555,21 @@ local function ensureHeroHealthBar(Constants, rootPart)
 	fill.BorderSizePixel = 0
 	fill.Parent = background
 
+	local manaBackground = Instance.new("Frame")
+	manaBackground.Name = "ManaBackground"
+	manaBackground.Size = UDim2.new(1, 0, 0, manaBarHeight)
+	manaBackground.Position = UDim2.new(0, 0, 0, manaTop)
+	manaBackground.BackgroundColor3 = Color3.fromRGB(24, 24, 36)
+	manaBackground.BorderSizePixel = 0
+	manaBackground.Parent = billboardGui
+
+	local manaFill = Instance.new("Frame")
+	manaFill.Name = "ManaFill"
+	manaFill.Size = UDim2.fromScale(1, 1)
+	manaFill.BackgroundColor3 = Color3.fromRGB(70, 150, 255)
+	manaFill.BorderSizePixel = 0
+	manaFill.Parent = manaBackground
+
 	heroHealthGuiByRoot[rootPart] = billboardGui
 	return billboardGui
 end
@@ -464,9 +590,20 @@ local function updateHeroHealthBar(Constants, humanoid, rootPart)
 	local heroConfig = getHeroConfig(Constants, player)
 	local background = billboardGui:FindFirstChild("Background")
 	local fill = background and background:FindFirstChild("Fill")
+	local manaBackground = billboardGui:FindFirstChild("ManaBackground")
+	local manaFill = manaBackground and manaBackground:FindFirstChild("ManaFill")
 	local levelLabel = billboardGui:FindFirstChild("LevelLabel")
 	if fill then
 		fill.Size = UDim2.fromScale(ratio, 1)
+	end
+	local maxMana = math.max(tonumber(player and player:GetAttribute("MaxMana")) or 0, 0)
+	local currentMana = math.max(tonumber(player and player:GetAttribute("Mana")) or 0, 0)
+	if manaBackground then
+		manaBackground.Visible = maxMana > 0
+	end
+	if manaFill then
+		local manaRatio = maxMana > 0 and math.clamp(currentMana / maxMana, 0, 1) or 0
+		manaFill.Size = UDim2.fromScale(manaRatio, 1)
 	end
 	if levelLabel and player then
 		levelLabel.Text = ("%s Lv.%d")
@@ -485,14 +622,27 @@ local function updateHeroStunLabel(rootPart, player)
 		return
 	end
 
-	local remaining = math.max((player:GetAttribute("StunnedUntil") or 0) - Workspace:GetServerTimeNow(), 0)
-	if remaining > 0 then
-		stunLabel.Visible = true
-		stunLabel.Text = ("Dizzy %.1fs"):format(remaining)
-	else
-		stunLabel.Visible = false
-		stunLabel.Text = ""
+	local nowTime = Workspace:GetServerTimeNow()
+	local lines = {}
+	local stunnedRemaining = math.max((player:GetAttribute("StunnedUntil") or 0) - nowTime, 0)
+	local rootedRemaining = math.max((player:GetAttribute("RootedUntil") or 0) - nowTime, 0)
+	local dotRemaining = math.max((player:GetAttribute("DotUntil") or 0) - nowTime, 0)
+	local slowRemaining = math.max((player:GetAttribute("SlowUntil") or 0) - nowTime, 0)
+	local slowFactor = math.max(tonumber(player:GetAttribute("SlowFactor")) or 0, 0)
+	if stunnedRemaining > 0 then
+		table.insert(lines, ("Dizzy %.1fs"):format(stunnedRemaining))
 	end
+	if rootedRemaining > 0 then
+		table.insert(lines, ("Root %.1fs"):format(rootedRemaining))
+	end
+	if slowRemaining > 0 and slowFactor > 0 then
+		table.insert(lines, ("Debuff Slow %.1fs"):format(slowRemaining))
+	end
+	if dotRemaining > 0 then
+		table.insert(lines, ("DoT %.1fs"):format(dotRemaining))
+	end
+	stunLabel.Visible = #lines > 0
+	stunLabel.Text = table.concat(lines, "\n")
 end
 
 local function clearRegenState(humanoid)
@@ -537,7 +687,9 @@ local function startRegenLoop(Constants, humanoid, rootPart)
 			if player and spawnPart then
 				if isWithinSpawnHealZone(rootPart.Position, spawnPart) then
 					humanoid.Health = humanoid.MaxHealth
+					player:SetAttribute("Mana", player:GetAttribute("MaxMana") or 0)
 					updateHeroHealthBar(Constants, humanoid, rootPart)
+					updateHeroStunLabel(rootPart, player)
 				end
 			end
 
@@ -548,6 +700,16 @@ local function startRegenLoop(Constants, humanoid, rootPart)
 					humanoid.MaxHealth
 				)
 				updateHeroHealthBar(Constants, humanoid, rootPart)
+			end
+
+			if player and humanoid.Health > 0 then
+				local maxMana = player:GetAttribute("MaxMana") or 0
+				local currentMana = player:GetAttribute("Mana") or 0
+				local manaRegen = player:GetAttribute("ManaRegen") or 0
+				if maxMana > 0 and currentMana < maxMana and manaRegen > 0 then
+					player:SetAttribute("Mana", math.min(currentMana + (manaRegen * 0.2), maxMana))
+				end
+				updateHeroStunLabel(rootPart, player)
 			end
 
 			task.wait(0.2)
@@ -718,6 +880,11 @@ local function setupCharacter(Constants, player, character)
 	player:SetAttribute("OrcUltimateActive", false)
 	player:SetAttribute("UltimateEndTime", 0)
 	player:SetAttribute("StunnedUntil", 0)
+	player:SetAttribute("RootedUntil", 0)
+	player:SetAttribute("DotUntil", 0)
+	player:SetAttribute("SlowUntil", 0)
+	player:SetAttribute("SlowFactor", 0)
+	syncPlayerManaAttributes(Constants, player, true)
 	applyCharacterScale(character, 1)
 
 	ensureHeroHealthBar(Constants, rootPart)
@@ -941,7 +1108,7 @@ function HeroService.ApplyStun(Constants, player, duration)
 	local stunEndTime = Workspace:GetServerTimeNow() + duration
 	player:SetAttribute("StunnedUntil", stunEndTime)
 	HeroService.CancelRecall(player)
-	humanoid.WalkSpeed = 0
+	applyHeroMovementState(Constants, player)
 	local rootPart = character:FindFirstChild("HumanoidRootPart")
 	if rootPart then
 		updateHeroStunLabel(rootPart, player)
@@ -980,8 +1147,7 @@ function HeroService.ApplyStun(Constants, player, duration)
 			return
 		end
 
-		local currentHeroConfig = getHeroConfig(Constants, player)
-		currentHumanoid.WalkSpeed = currentHeroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
+		applyHeroMovementState(Constants, player)
 		local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
 		if currentRootPart then
 			updateHeroStunLabel(currentRootPart, player)
@@ -989,6 +1155,118 @@ function HeroService.ApplyStun(Constants, player, duration)
 	end)
 
 	return true
+end
+
+function HeroService.ApplyRoot(Constants, player, duration)
+	if not player or duration <= 0 then
+		return false
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+
+	local rootEndTime = Workspace:GetServerTimeNow() + duration
+	player:SetAttribute("RootedUntil", rootEndTime)
+	HeroService.CancelRecall(player)
+	applyHeroMovementState(Constants, player)
+
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if rootPart then
+		updateHeroStunLabel(rootPart, player)
+	end
+
+	task.spawn(function()
+		while player.Parent and (player:GetAttribute("RootedUntil") or 0) > Workspace:GetServerTimeNow() do
+			local currentCharacter = player.Character
+			local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+			if currentRootPart then
+				updateHeroStunLabel(currentRootPart, player)
+			end
+			task.wait(0.1)
+		end
+
+		local currentCharacter = player.Character
+		local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+		if currentRootPart then
+			updateHeroStunLabel(currentRootPart, player)
+		end
+		applyHeroMovementState(Constants, player)
+	end)
+
+	return true
+end
+
+function HeroService.ApplySlow(Constants, player, duration, slowFactor)
+	if not player or duration <= 0 then
+		return false
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+
+	local nowTime = Workspace:GetServerTimeNow()
+	local newSlowUntil = nowTime + duration
+	local currentSlowUntil = player:GetAttribute("SlowUntil") or 0
+	local currentSlowFactor = tonumber(player:GetAttribute("SlowFactor")) or 0
+	local appliedSlowFactor = math.clamp(tonumber(slowFactor) or 0, 0, 0.95)
+	if appliedSlowFactor <= 0 then
+		return false
+	end
+
+	player:SetAttribute("SlowUntil", math.max(currentSlowUntil, newSlowUntil))
+	player:SetAttribute("SlowFactor", math.max(currentSlowFactor, appliedSlowFactor))
+	HeroService.CancelRecall(player)
+	applyHeroMovementState(Constants, player)
+
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if rootPart then
+		updateHeroStunLabel(rootPart, player)
+	end
+
+	task.spawn(function()
+		while player.Parent and (player:GetAttribute("SlowUntil") or 0) > Workspace:GetServerTimeNow() do
+			local currentCharacter = player.Character
+			local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+			if currentRootPart then
+				updateHeroStunLabel(currentRootPart, player)
+			end
+			task.wait(0.1)
+		end
+
+		if not player.Parent then
+			return
+		end
+
+		player:SetAttribute("SlowUntil", 0)
+		player:SetAttribute("SlowFactor", 0)
+		applyHeroMovementState(Constants, player)
+
+		local currentCharacter = player.Character
+		local currentRootPart = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+		if currentRootPart then
+			updateHeroStunLabel(currentRootPart, player)
+		end
+	end)
+
+	return true
+end
+
+function HeroService.RefreshStatusLabel(player)
+	if not player then
+		return
+	end
+
+	local character = player.Character
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if rootPart then
+		updateHeroStunLabel(rootPart, player)
+	end
 end
 
 function HeroService.CancelRecall(player)
@@ -1073,6 +1351,7 @@ function HeroService.StartRecall(Constants, player)
 
 		activeRootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
 		activeHumanoid.Health = activeHumanoid.MaxHealth
+		player:SetAttribute("Mana", player:GetAttribute("MaxMana") or 0)
 	end)
 
 	return true, "ok"
@@ -1227,6 +1506,40 @@ function HeroService.RecordAssist(player)
 	end
 
 	player:SetAttribute("HeroAssists", (player:GetAttribute("HeroAssists") or 0) + 1)
+end
+
+function HeroService.GetAbilityManaCost(Constants, player, abilityKey)
+	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	return math.max(tonumber(abilityRules and abilityRules.ManaCost) or 0, 0)
+end
+
+function HeroService.HasEnoughMana(_Constants, player, manaCost)
+	if not player then
+		return false
+	end
+
+	local cost = math.max(tonumber(manaCost) or 0, 0)
+	local currentMana = math.max(tonumber(player:GetAttribute("Mana")) or 0, 0)
+	return currentMana >= cost
+end
+
+function HeroService.TryConsumeMana(_Constants, player, manaCost)
+	if not player then
+		return false, "missing_player"
+	end
+
+	local cost = math.max(tonumber(manaCost) or 0, 0)
+	if cost <= 0 then
+		return true, "free"
+	end
+
+	local currentMana = math.max(tonumber(player:GetAttribute("Mana")) or 0, 0)
+	if currentMana < cost then
+		return false, "not_enough_mana"
+	end
+
+	player:SetAttribute("Mana", currentMana - cost)
+	return true, "ok"
 end
 
 function HeroService.RecordDestroy(player, amount)

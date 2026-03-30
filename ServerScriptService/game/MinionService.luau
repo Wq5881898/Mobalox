@@ -15,7 +15,19 @@ local getClosestEnemyMinion
 local getMinionAttackRange
 local getNextObjective
 
+local function assertServiceDependency(serviceName, value)
+	if value ~= nil and type(value) ~= "table" then
+		error(("[MinionService] Invalid dependency '%s': expected table or nil, got %s.")
+			:format(serviceName, typeof(value)))
+	end
+end
+
 function MinionService.BindDependencies(towerService, heroService, enemyHeroService, baseService)
+	assertServiceDependency("TowerService", towerService)
+	assertServiceDependency("HeroService", heroService)
+	assertServiceDependency("EnemyHeroService", enemyHeroService)
+	assertServiceDependency("BaseService", baseService)
+
 	if towerService ~= nil then
 		TowerService = towerService
 	end
@@ -395,14 +407,27 @@ local function updateMinionHealthBar(Constants, minion)
 
 	local stunLabel = gui:FindFirstChild("StunLabel")
 	if stunLabel then
-		local remaining = math.max((minion:GetAttribute("StunnedUntil") or 0) - Workspace:GetServerTimeNow(), 0)
-		if remaining > 0 then
-			stunLabel.Visible = true
-			stunLabel.Text = ("Dizzy %.1fs"):format(remaining)
-		else
-			stunLabel.Visible = false
-			stunLabel.Text = ""
+		local nowTime = Workspace:GetServerTimeNow()
+		local lines = {}
+		local stunnedRemaining = math.max((minion:GetAttribute("StunnedUntil") or 0) - nowTime, 0)
+		local rootedRemaining = math.max((minion:GetAttribute("RootedUntil") or 0) - nowTime, 0)
+		local dotRemaining = math.max((minion:GetAttribute("DotUntil") or 0) - nowTime, 0)
+		local slowRemaining = math.max((minion:GetAttribute("SlowUntil") or 0) - nowTime, 0)
+		local slowFactor = math.max(tonumber(minion:GetAttribute("SlowFactor")) or 0, 0)
+		if stunnedRemaining > 0 then
+			table.insert(lines, ("Dizzy %.1fs"):format(stunnedRemaining))
 		end
+		if rootedRemaining > 0 then
+			table.insert(lines, ("Root %.1fs"):format(rootedRemaining))
+		end
+		if slowRemaining > 0 and slowFactor > 0 then
+			table.insert(lines, ("Debuff Slow %.1fs"):format(slowRemaining))
+		end
+		if dotRemaining > 0 then
+			table.insert(lines, ("DoT %.1fs"):format(dotRemaining))
+		end
+		stunLabel.Visible = #lines > 0
+		stunLabel.Text = table.concat(lines, "\n")
 	end
 end
 
@@ -727,7 +752,22 @@ local function getMinionVisualConfig(Constants, minion)
 end
 
 local function isMinionStunned(minion)
-	return (minion:GetAttribute("StunnedUntil") or 0) > Workspace:GetServerTimeNow()
+	local nowTime = Workspace:GetServerTimeNow()
+	return (minion:GetAttribute("StunnedUntil") or 0) > nowTime
+		or (minion:GetAttribute("RootedUntil") or 0) > nowTime
+end
+
+local function getMinionSlowMultiplier(minion)
+	if not minion or not minion.Parent then
+		return 1
+	end
+
+	if (minion:GetAttribute("SlowUntil") or 0) <= Workspace:GetServerTimeNow() then
+		return 1
+	end
+
+	local slowFactor = math.clamp(tonumber(minion:GetAttribute("SlowFactor")) or 0, 0, 0.95)
+	return 1 - slowFactor
 end
 
 local function applyDamageToMinion(Constants, minion, damage, sourcePlayer)
@@ -826,6 +866,8 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	minion:SetAttribute("Health", maxHealth)
 	minion:SetAttribute("TeamName", minionInfo.TeamName)
 	minion:SetAttribute("MinionClass", minionClass)
+	minion:SetAttribute("SlowUntil", 0)
+	minion:SetAttribute("SlowFactor", 0)
 	updateMinionHealthBar(Constants, minion)
 
 	activeMinions[minion] = true
@@ -897,7 +939,10 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 					moveDirection = forwardDirection
 				end
 				moveDirection = getAvoidanceDirection(Constants, minion, moveDirection, targetTower)
-				local step = math.min(config.MoveSpeed * 0.1, math.max(distance - attackRange, 0))
+				local step = math.min(
+					(config.MoveSpeed * 0.1) * getMinionSlowMultiplier(minion),
+					math.max(distance - attackRange, 0)
+				)
 				minion.Position += Vector3.new(moveDirection.X, 0, moveDirection.Z) * step
 			else
 				local now = os.clock()
@@ -1045,6 +1090,79 @@ function MinionService.ApplyStun(_Constants, minion, duration)
 		end
 	end)
 	return true
+end
+
+function MinionService.ApplyRoot(_Constants, minion, duration)
+	if not minion or not minion.Parent or duration <= 0 then
+		return false
+	end
+
+	if (minion:GetAttribute("Health") or 0) <= 0 then
+		return false
+	end
+
+	local rootEndTime = Workspace:GetServerTimeNow() + duration
+	minion:SetAttribute("RootedUntil", rootEndTime)
+	updateMinionHealthBar(_Constants, minion)
+
+	task.spawn(function()
+		while minion.Parent and (minion:GetAttribute("RootedUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateMinionHealthBar(_Constants, minion)
+			task.wait(0.1)
+		end
+
+		if minion.Parent then
+			minion:SetAttribute("RootedUntil", 0)
+			updateMinionHealthBar(_Constants, minion)
+		end
+	end)
+	return true
+end
+
+function MinionService.ApplySlow(_Constants, minion, duration, slowFactor)
+	if not minion or not minion.Parent or duration <= 0 then
+		return false
+	end
+
+	if (minion:GetAttribute("Health") or 0) <= 0 then
+		return false
+	end
+
+	local appliedSlowFactor = math.clamp(tonumber(slowFactor) or 0, 0, 0.95)
+	if appliedSlowFactor <= 0 then
+		return false
+	end
+
+	local nowTime = Workspace:GetServerTimeNow()
+	local slowEndTime = nowTime + duration
+	local currentSlowUntil = minion:GetAttribute("SlowUntil") or 0
+	local currentSlowFactor = tonumber(minion:GetAttribute("SlowFactor")) or 0
+	minion:SetAttribute("SlowUntil", math.max(currentSlowUntil, slowEndTime))
+	minion:SetAttribute("SlowFactor", math.max(currentSlowFactor, appliedSlowFactor))
+	updateMinionHealthBar(_Constants, minion)
+
+	task.spawn(function()
+		while minion.Parent and (minion:GetAttribute("SlowUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateMinionHealthBar(_Constants, minion)
+			task.wait(0.1)
+		end
+
+		if minion.Parent then
+			minion:SetAttribute("SlowUntil", 0)
+			minion:SetAttribute("SlowFactor", 0)
+			updateMinionHealthBar(_Constants, minion)
+		end
+	end)
+
+	return true
+end
+
+function MinionService.RefreshStatusLabel(Constants, minion)
+	if not minion or not minion.Parent then
+		return
+	end
+
+	updateMinionHealthBar(Constants, minion)
 end
 
 function MinionService.NotifyHeroAggro(Constants, victimRootPart, attackerTeamName)

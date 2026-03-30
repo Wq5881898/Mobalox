@@ -3458,3 +3458,309 @@ Files:
 Follow-up:
 
 - If desired, apply the same enforced-injection pattern to other services that still contain optional/fallback dependency wiring.
+
+## 2026-03-28 DI Hardening (Bind Type Guards + Wiring Log)
+
+Date:
+
+- 2026-03-28
+
+Changes:
+
+- Added dependency type guards in:
+  - `CombatService.BindDependencies(...)`
+  - `MinionService.BindDependencies(...)`
+- Guard rule:
+  - each dependency must be `table` (service module) or `nil`.
+  - invalid injected type now fails fast with explicit error.
+- Added explicit bootstrap log in `Main.legacy` after DI wiring:
+  - `[Main] DI wired: MinionService + CombatService`
+
+Why:
+
+- Catch mis-wiring early and reduce time-to-diagnosis for startup integration issues.
+- Make startup path observability clearer in server logs.
+
+Files:
+
+- `ServerScriptService/game/CombatService.luau`
+- `ServerScriptService/game/MinionService.luau`
+- `ServerScriptService/game/Main.legacy.luau`
+
+## 2026-03-28 Health/Mana Bar Visibility Rules + 3v3 Multi-AI HealthBar Fix
+
+Date:
+
+- 2026-03-28
+
+Goal:
+
+- Unify relation recognition by overhead bars from the local player perspective.
+- Ensure all units follow one rule: enemy health bar = red, friendly health bar = green, mana bar = blue.
+- Fix 3v3 case where only one AI hero showed health bar.
+
+Changes:
+
+1. Overhead health/mana bar model:
+- Player hero overhead bar now includes:
+  - health bar
+  - mana bar (under health bar)
+- Enemy AI hero overhead bar now includes:
+  - health bar
+  - mana bar (under health bar)
+- AI hero mana attributes are initialized (`MaxMana`, `Mana`) and restored on heal/retreat flows.
+
+2. Client-side relation colorization (local-view):
+- Added a local relation coloring layer in `ClientMain.local`:
+  - Friendly health bar color: green
+  - Enemy health bar color: red
+  - Mana bar color: blue for both sides
+- Scope includes all overhead billboards:
+  - Hero (`HeroHealthBillboard`)
+  - AI hero (`EnemyHeroHealthBillboard`)
+  - Minion (`MinionHealthBillboard`)
+  - Tower (`TowerHealthBillboard`)
+  - Base (`BaseHealthBillboard`)
+- Team inference path:
+  - Prefer `TeamSide` attribute
+  - Fallback by known unit naming where needed
+- Refresh triggers:
+  - billboard created (`Workspace.DescendantAdded`)
+  - local team attributes changed (`TeamSide`, `SelectedTeam`)
+  - low-frequency safety refresh (`0.5s`)
+
+3. 3v3 AI health bar missing bug fix:
+- Root cause:
+  - `EnemyHeroService` used singleton `healthGui`.
+  - In multi-AI room mode, new AI health bar creation overwrote or destroyed previous one.
+- Fix:
+  - replaced singleton with per-hero map: `healthGuiByHero[heroPart]`
+  - `ensureHealthBar/updateEnemyHeroStunLabel/removeHealthBar` now operate per AI hero part
+  - death cleanup removes only the dead hero's billboard
+
+Files:
+
+- `ServerScriptService/game/HeroService.luau`
+- `ServerScriptService/game/EnemyHeroService.luau`
+- `StarterPlayerScripts/Client/ClientMain.local.luau`
+
+## 2026-03-28 ClientMain 拆分全过程 + 本轮缺陷修复收口
+
+Date:
+
+- 2026-03-28
+
+Goal:
+
+- 解决 `ClientMain.local.luau` 体量过大导致的 Luau 本地寄存器上限风险（`exceeded limit 200`）。
+- 在不改变玩法行为的前提下，降低客户端顶层局部变量数量、降低耦合并提升可维护性。
+- 收口近期战斗与引导相关缺陷，保证 Phase 5 后续机制开发稳定。
+
+Client 拆分全过程（按落地顺序）:
+
+1. HUD 视图职责下沉
+- 新增 `ClientHudViewBindings.luau`，由模块内部创建 `CombatHud ScreenGui`，`ClientMain` 仅接收 view。
+- 去除 `ClientMain` 直接构造 HUD 根节点的职责，减少 UI 构建噪音。
+
+2. HUD 子模块拆分
+- 新增 `HudBarsBindings.luau`：HP/MP 与比赛计时条创建与引用集中管理。
+- 新增 `CombatActionButtonsBindings.luau`：A/T/Recall 等战斗按钮创建集中管理。
+- 新增 `HeroHealthWatcherBindings.luau`：本地英雄血蓝属性监听绑定集中管理。
+- 新增 `BillboardBindings.luau`：头顶血蓝条/状态文本控制器模块化。
+
+3. 房间面板系统拆分
+- 新增 `RoomPanelViewBindings.luau`：房间面板 UI 构建。
+- 新增 `RoomPanelRuntimeBindings.luau`：按钮与远程事件绑定。
+- 新增 `RoomRuntimeContext.luau`：房间状态与控制器上下文（state/controller/refresh/bind）聚合。
+- `ClientMain` 改为通过 `roomRuntime` 访问 `state` 与刷新接口，减少散落状态变量。
+
+4. 远程引用收敛
+- 新增 `ClientRemotes.luau`，统一加载客户端所需 RemoteEvent/RemoteFunction。
+- `ClientMain` 不再维护大量分散 `WaitForChild(...)` 顶层引用。
+
+5. 顶层 local 降载（寄存器风险治理）
+- 将 `heroHelpers/targetingHelpers/groundTargetingHelpers/visionHelpers/hudHelpers` 的大量解构 local 回收为表访问。
+- `ClientMain` 顶层 local 行数进一步下降（本轮已降到更安全区间），降低再次触发 200 寄存器上限概率。
+
+本轮缺陷修复:
+
+1. BOM 编码导致模块加载失败（U+FEFF）
+- 症状: `Expected identifier ... got Unicode character U+feff`
+- 影响: `StatusService` 或 `ClientHudViewBindings` 加载失败，连带 `RequestCastAbility` infinite yield。
+- 处理: 去除文件 BOM，统一改为无 BOM UTF-8 保存；补充排查手段（首字节检查）。
+
+2. DeadMage 引导被“被动推挤”误打断
+- 原因: 引导移动打断基于“相对起点位移距离”判断。
+- 修复: 改为“主动移动输入”打断（`Humanoid.MoveDirection`），被兵线/单位碰撞推开不再误判。
+- 保持不变: 眩晕、超距、死亡/目标丢失仍会打断。
+
+3. 普攻 A 与 T 目标行为重叠导致体验混乱
+- 现象: A 会隐式切换目标路径，和手动切换目标逻辑冲突。
+- 修复: 服务端改为“本次攻击目标选择”，不自动修改锁定目标。
+- 新规则（已落地）:
+  - 锁定目标在射程内: 直接攻击锁定目标。
+  - 锁定目标不在射程内: 优先攻击射程内英雄；若无英雄则攻击射程内防御建筑（塔/基地）；若仍无则攻击射程内最近小兵。
+
+Files:
+
+- `StarterPlayerScripts/Client/ClientMain.local.luau`
+- `StarterPlayerScripts/Client/ClientHudViewBindings.luau`
+- `StarterPlayerScripts/Client/HudBarsBindings.luau`
+- `StarterPlayerScripts/Client/CombatActionButtonsBindings.luau`
+- `StarterPlayerScripts/Client/HeroHealthWatcherBindings.luau`
+- `StarterPlayerScripts/Client/BillboardBindings.luau`
+- `StarterPlayerScripts/Client/RoomPanelViewBindings.luau`
+- `StarterPlayerScripts/Client/RoomPanelRuntimeBindings.luau`
+- `StarterPlayerScripts/Client/RoomRuntimeContext.luau`
+- `StarterPlayerScripts/Client/ClientRemotes.luau`
+- `ServerScriptService/Game/CombatService.luau`
+- `ServerScriptService/Game/StatusService.luau`
+
+Verification focus:
+
+- Client startup no longer reports `Out of local registers` in `ClientMain`.
+- 房间面板流程: 创建/加入/离开/开始与刷新链路正常。
+- DeadMage 引导打断: 主动移动打断，被动推挤不打断，超距/眩晕/死亡正常打断。
+- 普攻 A 目标优先级符合规则，且不触发隐式锁定目标切换。
+
+## 2026-03-29 Bugfix: 死亡后尸体仍可触发普攻/技能请求
+
+Date:
+
+- 2026-03-29
+
+Issue:
+
+- 玩家死亡后，尸体状态下仍可能触发普攻（Attack）与技能请求（Q/E/R）。
+- 现象包含“尸体出刀”和潜在技能释放请求穿透。
+
+Root cause:
+
+- `CombatService` 服务端请求入口仅校验了 `Character` 与 `HumanoidRootPart` 是否存在。
+- 未对 `Humanoid.Health > 0` 做硬拦截，导致死亡状态请求仍有机会进入后续处理链路。
+
+Fix:
+
+1. 新增统一活体校验函数：
+- `getLivingHumanoidAndRootPart(character)`
+- 仅当 `Humanoid` 存在且 `Health > 0`，并且 `HumanoidRootPart` 存在时才返回有效结果。
+
+2. 普攻/技能入口加硬拦截：
+- `requestCastAbility.OnServerEvent` 改为先走活体校验，死亡直接拒绝。
+- `requestBasicAttack.OnServerEvent` 改为先走活体校验，死亡直接拒绝。
+
+3. 双目录同步：
+- 同步修复到 `ServerScriptService/Game/CombatService.luau` 与 `ServerScriptService/game/CombatService.luau`，避免大小写目录分叉导致回归不一致。
+
+Files:
+
+- `ServerScriptService/Game/CombatService.luau`
+- `ServerScriptService/game/CombatService.luau`
+
+Regression checks:
+
+- 死亡状态下连续点击/长按 Attack 不再触发有效普攻。
+- 死亡状态下 Q/E/R 请求被服务端拒绝。
+- 复活后普攻与技能恢复正常。
+
+## 2026-03-29 开发经验总结：UI 初始化值被运行时刷新覆盖
+
+现象：
+
+- `RecallButton` 在创建时设置为 `B\nRecall`，但运行中始终只显示 `B`。
+- `TargetButton`（`T\nTarget`）显示正常，导致问题看起来像是“B 按钮样式异常”。
+
+根因：
+
+- `MatchAndLoopBindings.refreshHud/refreshSkillButtons` 在循环刷新时把 `recallButton.Text` 重写为 `"B"`。
+- 这类“创建阶段赋值 + 刷新阶段覆盖”冲突，容易被误判成字体/换行/布局问题。
+
+修复：
+
+- 将刷新逻辑中的 `recallButton.Text` 统一改为 `B\nRecall`，与创建逻辑一致。
+
+经验规则（后续统一执行）：
+
+1. UI 文案或样式改动必须全链路检查：
+- `Create(...)` 初始赋值点
+- `refresh...(...)` 运行时赋值点
+- `OnAttributeChanged / 循环更新` 触发点
+
+2. 对“只有一个控件异常”的问题，优先排查“被覆盖写回”，再排查字体/换行/布局。
+
+3. 对关键按钮文案，建议建立单一来源：
+- 例如集中在一个 `ApplyActionButtonLabels(...)`，避免多处各自写 `Text`。
+
+涉及文件：
+
+- `StarterPlayerScripts/Client/CombatActionButtonsBindings.luau`
+- `StarterPlayerScripts/Client/MatchAndLoopBindings.luau`
+
+## 2026-03-29 Hero Production Mode Shift (Logic -> Asset-Driven)
+
+Summary:
+- Starting from ElfArcher, hero implementation is no longer treated as logic-only completion.
+- We now use a unified production baseline that includes model contract, animation contract, VFX contract, and gameplay/visual timing alignment.
+
+Why this shift:
+- Feature-complete skills were playable, but visual readability and hero identity were inconsistent.
+- Rework risk grows if models/animations/VFX are integrated late.
+
+New baseline adopted:
+1. Stable hero asset contract (attach points, animation set, VFX keys).
+2. Gameplay authority remains server-side.
+3. Visual authority remains client-side and can be iterated quickly.
+4. Explicit interrupt/cleanup path is mandatory for channel and loop skills.
+5. Projectile and cast visuals are hero-specific, not globally tied to ability key only.
+
+ElfArcher immediate implications:
+- Arrow-like projectile style across basic attack and skill travel.
+- E uses fan-shot readability pattern (60 deg, 5 arrows).
+- R completion emits explicit release flash for readability.
+- Slow debuff text is part of unified status label pipeline.
+
+Execution rule going forward:
+- Every new hero slice must pass both:
+  - gameplay acceptance
+  - presentation acceptance
+- Do not mark hero slice complete if either side is missing.
+
+## 2026-03-30 文档编码修复与模型接入准备
+
+Date:
+
+- 2026-03-30
+
+Summary:
+
+- 修复 `phase_5_work_guide.md` 中文乱码问题（错误编码段落重写为可读中文）。
+- 将 A/T 目标逻辑附录与“英雄资产与 VFX 规范”关键段落改为中文说明，保留必要英文标识（如字段名、类名、技能键）。
+- 统一确认后续英雄模型目录命名规范使用 `Heroes`（不使用 `hero`/`heros`）。
+- 对 `ElfArcher_Model` 完成接入前决策：当前阶段先以 R6 跑通玩法与表现链路，再在后续阶段做 R15 试点迁移。
+
+Details:
+
+1. 文档编码与内容修复
+- 重新写入 `docs/phase_5_work_guide.md` 的受损段落，统一为 UTF-8 无 BOM。
+- 补齐并校对“塔构建规范：逻辑塔 + 可视化层”章节中文内容，包含：
+  - 目录命名约定
+  - 逻辑塔/可视化层属性规范
+  - 单塔接入脚本模板
+  - 视野（战争迷雾）接入与常见问题排查
+
+2. 规则文档中文化
+- 将以下两段完整改为中文，便于后续团队对齐：
+  - `Appendix - Basic Attack Priority (A)`
+  - `Appendix - Targeting Logic (T + A)`
+- 将 `Hero Asset And VFX Spec v1` 主体说明改为中文叙述，保留必要英文术语与代码标识。
+
+3. 模型接入前置结论（沟通记录）
+- 通过脚本验证 `ElfArcher_Model` 当前 `HumanoidRigType = R6`。
+- 明确结论：
+  - 短期：R6 优先，先保证技能机制与表现联动稳定。
+  - 中期：待英雄产线稳定后，再进行 R15 试点迁移与动画资产升级。
+
+Files:
+
+- `docs/phase_5_work_guide.md`
+- `docs/dev-journal.md`

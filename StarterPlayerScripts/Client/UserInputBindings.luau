@@ -460,6 +460,23 @@ function UserInputBindings.BindHudButtons(config)
 	local getInfoExpanded = config.getInfoExpanded
 	local setInfoExpanded = config.setInfoExpanded
 	local refreshInfoPanelVisibility = config.refreshInfoPanelVisibility
+	local holdBasicAttackActive = false
+	local holdBasicAttackLoopRunning = false
+
+	local function startHoldBasicAttack()
+		if holdBasicAttackLoopRunning then
+			return
+		end
+
+		holdBasicAttackLoopRunning = true
+		task.spawn(function()
+			while holdBasicAttackActive do
+				triggerAutoBasicAttack()
+				task.wait(0.08)
+			end
+			holdBasicAttackLoopRunning = false
+		end)
+	end
 
 	if visionToggleButton then
 		visionToggleButton.MouseButton1Click:Connect(function()
@@ -472,8 +489,24 @@ function UserInputBindings.BindHudButtons(config)
 		end)
 	end
 
-	basicAttackButton.MouseButton1Click:Connect(function()
+	basicAttackButton.InputBegan:Connect(function(inputObject)
+		local isPressInput = inputObject.UserInputType == Enum.UserInputType.Touch
+			or inputObject.UserInputType == Enum.UserInputType.MouseButton1
+		if not isPressInput then
+			return
+		end
+		holdBasicAttackActive = true
 		triggerAutoBasicAttack()
+		startHoldBasicAttack()
+	end)
+
+	basicAttackButton.InputEnded:Connect(function(inputObject)
+		local isReleaseInput = inputObject.UserInputType == Enum.UserInputType.Touch
+			or inputObject.UserInputType == Enum.UserInputType.MouseButton1
+		if not isReleaseInput then
+			return
+		end
+		holdBasicAttackActive = false
 	end)
 
 	cycleTargetButton.MouseButton1Click:Connect(function()

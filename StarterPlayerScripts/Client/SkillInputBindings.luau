@@ -36,7 +36,20 @@ function SkillInputBindings.CreateFxHelpers(config)
 
 	local helpers = {}
 
+	local function shouldUseUnifiedAbilityConfig()
+		local featureFlags = constants and constants.FeatureFlags
+		if featureFlags == nil then
+			return true
+		end
+
+		return featureFlags.UseUnifiedAbilityConfig ~= false
+	end
+
 	local function getDefaultAbilityRules(abilityKey)
+		if shouldUseUnifiedAbilityConfig() and constants and type(constants.GetDefaultAbilityConfig) == "function" then
+			return constants.GetDefaultAbilityConfig(abilityKey)
+		end
+
 		local defaultArchetypeName = constants.Heroes and constants.Heroes.DefaultArchetype
 		local defaultArchetype = defaultArchetypeName
 			and constants.HeroArchetypes
@@ -45,11 +58,164 @@ function SkillInputBindings.CreateFxHelpers(config)
 		return defaultAbilities[abilityKey]
 	end
 
-	function helpers.playProjectileFx(abilityKey, startPosition, direction)
+	function helpers.playProjectileFx(abilityKey, startPosition, direction, fxTag)
 		local abilityRules = getCurrentAbilityRules(abilityKey) or getDefaultAbilityRules(abilityKey)
 		local visualConfig = (abilityRules and abilityRules.Visual)
 			or (constants.AbilityVisuals and constants.AbilityVisuals[abilityKey])
-		if not visualConfig then
+		local resolvedFxTag = tostring(fxTag or (visualConfig and visualConfig.PartName) or "")
+		if not visualConfig and resolvedFxTag == "" then
+			return
+		end
+
+		local isElfArcherProjectile = string.find(resolvedFxTag, "ElfArcher", 1, true) ~= nil
+			or resolvedFxTag == "ElfArcherRRelease"
+		if isElfArcherProjectile and resolvedFxTag ~= "ElfArcherRRelease" then
+			local function spawnElfArrow(flightDirection, nameSuffix)
+				local projectile = Instance.new("Part")
+				projectile.Name = (resolvedFxTag ~= "" and resolvedFxTag or "ElfArcherArrowFx") .. (nameSuffix or "")
+				projectile.Anchored = true
+				projectile.CanCollide = false
+				projectile.CanTouch = false
+				projectile.CanQuery = false
+				projectile.Material = Enum.Material.Neon
+				projectile.Color = (visualConfig and visualConfig.Color) or Color3.fromRGB(120, 220, 255)
+				projectile.Size = Vector3.new(0.4, 0.4, 4.6)
+				projectile.CFrame = CFrame.new(startPosition, startPosition + flightDirection)
+				projectile.Parent = workspaceService
+
+				task.spawn(function()
+					local stepCount = (visualConfig and visualConfig.StepCount) or 8
+					local stepDistance = (visualConfig and visualConfig.StepDistance) or 3.2
+					local stepTime = (visualConfig and visualConfig.StepTime) or 0.02
+					for _ = 1, stepCount do
+						if not projectile.Parent then
+							return
+						end
+						projectile.Position += flightDirection * stepDistance
+						projectile.CFrame = CFrame.new(projectile.Position, projectile.Position + flightDirection)
+						task.wait(stepTime)
+					end
+
+					if projectile.Parent then
+						projectile:Destroy()
+					end
+				end)
+			end
+
+			if resolvedFxTag == "ElfArcherEFx" then
+				local forwardPlanar = Vector3.new(direction.X, 0, direction.Z)
+				if forwardPlanar.Magnitude <= 0.01 then
+					forwardPlanar = Vector3.new(0, 0, -1)
+				else
+					forwardPlanar = forwardPlanar.Unit
+				end
+
+				local spreadAngles = { -30, -15, 0, 15, 30 }
+				for _, degrees in spreadAngles do
+					local radians = math.rad(degrees)
+					local rotatedPlanar = CFrame.fromAxisAngle(Vector3.new(0, 1, 0), radians):VectorToWorldSpace(forwardPlanar)
+					local flightDirection = Vector3.new(rotatedPlanar.X, direction.Y, rotatedPlanar.Z).Unit
+					spawnElfArrow(flightDirection, "_" .. tostring(degrees))
+				end
+			else
+				spawnElfArrow(direction, "")
+			end
+			return
+		end
+
+		if resolvedFxTag == "ElfArcherRRelease" then
+			local slashLength = 26
+			local slash = Instance.new("Part")
+			slash.Name = "ElfArcherRReleaseFx"
+			slash.Anchored = true
+			slash.CanCollide = false
+			slash.CanTouch = false
+			slash.CanQuery = false
+			slash.Material = Enum.Material.Neon
+			slash.Color = Color3.fromRGB(255, 70, 70)
+			slash.Transparency = 0.06
+			slash.Size = Vector3.new(0.8, 3.4, slashLength)
+			slash.CFrame = CFrame.lookAt(startPosition, startPosition + direction) * CFrame.new(0, 0, -slashLength * 0.5)
+			slash.Parent = workspaceService
+
+			task.delay(0.2, function()
+				if slash.Parent then
+					slash:Destroy()
+				end
+			end)
+			return
+		end
+
+		if abilityRules and abilityRules.Type == constants.AbilityTypes.FacingConeAoe then
+			local radius = math.max(tonumber(abilityRules.CastRange) or 14, 1)
+			local coneAngle = math.max(tonumber(abilityRules.ConeAngle) or 45, 5)
+			local halfAngle = math.rad(coneAngle * 0.5)
+			local segmentCount = 9
+			local sectorFolder = Instance.new("Folder")
+			sectorFolder.Name = "FacingConeFx"
+			sectorFolder.Parent = workspaceService
+
+			local baseY = startPosition.Y + 0.18
+			local forward = Vector3.new(direction.X, 0, direction.Z)
+			if forward.Magnitude <= 0.01 then
+				forward = Vector3.new(0, 0, -1)
+			else
+				forward = forward.Unit
+			end
+			local baseAngle = math.atan2(forward.X, forward.Z)
+			for index = 0, segmentCount - 1 do
+				local alpha = (segmentCount <= 1) and 0.5 or (index / (segmentCount - 1))
+				local angleOffset = -halfAngle + (halfAngle * 2 * alpha)
+				local segmentAngle = baseAngle + angleOffset
+				local segmentDirection = Vector3.new(math.sin(segmentAngle), 0, math.cos(segmentAngle))
+				local segmentLength = radius
+				local segmentThickness = math.max(radius * 0.12, 1.6)
+
+				local segment = Instance.new("Part")
+				segment.Name = "FacingConeFxSegment"
+				segment.Anchored = true
+				segment.CanCollide = false
+				segment.CanTouch = false
+				segment.CanQuery = false
+				segment.Material = Enum.Material.Neon
+				segment.Color = Color3.fromRGB(255, 220, 70)
+				segment.Transparency = 0.35
+				segment.Size = Vector3.new(segmentThickness, 0.25, segmentLength)
+				segment.CFrame = CFrame.lookAt(
+					Vector3.new(startPosition.X, baseY, startPosition.Z),
+					Vector3.new(startPosition.X, baseY, startPosition.Z) + segmentDirection
+				) * CFrame.new(0, 0, -segmentLength * 0.5)
+				segment.Parent = sectorFolder
+			end
+
+			task.delay(0.25, function()
+				if sectorFolder.Parent then
+					sectorFolder:Destroy()
+				end
+			end)
+			return
+		end
+
+		if visualConfig.PartName == "AssassinRFx" then
+			local slashLength = math.max((visualConfig.StepDistance or 3.4) * (visualConfig.StepCount or 4) * 1.8, 18)
+			local slash = Instance.new("Part")
+			slash.Name = "AssassinRSlashFx"
+			slash.Anchored = true
+			slash.CanCollide = false
+			slash.CanTouch = false
+			slash.CanQuery = false
+			slash.Material = Enum.Material.Neon
+			slash.Color = Color3.fromRGB(255, 70, 70)
+			slash.Transparency = 0.08
+			slash.Size = Vector3.new(1.0, 4.8, slashLength)
+			slash.CFrame = CFrame.lookAt(startPosition, startPosition + direction) * CFrame.new(0, 0, -slashLength * 0.5)
+			slash.Parent = workspaceService
+
+			task.delay(0.18, function()
+				if slash.Parent then
+					slash:Destroy()
+				end
+			end)
 			return
 		end
 
@@ -181,7 +347,7 @@ function SkillInputBindings.CreateFxHelpers(config)
 		end)
 	end
 
-	function helpers.playBasicAttackFx(startPosition, targetPosition, attackStyle)
+	function helpers.playBasicAttackFx(startPosition, targetPosition, attackStyle, sourceArchetype)
 		local combatFxConfig = constants.CombatFx.BasicAttack
 		if typeof(startPosition) ~= "Vector3" or typeof(targetPosition) ~= "Vector3" then
 			return
@@ -194,17 +360,23 @@ function SkillInputBindings.CreateFxHelpers(config)
 		end
 
 		if attackStyle == constants.AttackStyles.Ranged then
+			local isElfArcherAttack = tostring(sourceArchetype or "") == "ElfArcher"
 			local projectile = Instance.new("Part")
 			projectile.Name = "BasicAttackProjectileFx"
-			projectile.Shape = Enum.PartType.Ball
 			projectile.Anchored = true
 			projectile.CanCollide = false
 			projectile.CanTouch = false
 			projectile.CanQuery = false
 			projectile.Material = Enum.Material.Neon
 			projectile.Color = combatFxConfig.BeamColor
-			projectile.Size = combatFxConfig.ProjectileSize
+			if isElfArcherAttack then
+				projectile.Size = Vector3.new(0.4, 0.4, 4.8)
+			else
+				projectile.Shape = Enum.PartType.Ball
+				projectile.Size = combatFxConfig.ProjectileSize
+			end
 			projectile.Position = startPosition
+			projectile.CFrame = CFrame.new(startPosition, targetPosition)
 			projectile.Parent = workspaceService
 
 			task.spawn(function()
@@ -215,6 +387,9 @@ function SkillInputBindings.CreateFxHelpers(config)
 				while projectile.Parent and traveled < distance do
 					local moveDistance = math.min(stepDistance, distance - traveled)
 					projectile.Position += directionUnit * moveDistance
+					if isElfArcherAttack then
+						projectile.CFrame = CFrame.new(projectile.Position, projectile.Position + directionUnit)
+					end
 					traveled += moveDistance
 					task.wait(stepTime)
 				end
@@ -290,17 +465,17 @@ function SkillInputBindings.BindFx(config)
 	local playGroundImpactFx = config.playGroundImpactFx
 	local playBasicAttackFx = config.playBasicAttackFx
 
-	playAbilityFx.OnClientEvent:Connect(function(abilityKey, startPosition, direction)
+	playAbilityFx.OnClientEvent:Connect(function(abilityKey, startPosition, direction, fxTag)
 		if typeof(direction) == "Vector3" then
-			playProjectileFx(abilityKey, startPosition, direction)
+			playProjectileFx(abilityKey, startPosition, direction, fxTag)
 		elseif typeof(startPosition) == "Vector3" then
 			playGroundImpactFx(abilityKey, startPosition)
 		end
 	end)
 
-	playCombatFx.OnClientEvent:Connect(function(effectType, startPosition, targetPosition, attackStyle)
+	playCombatFx.OnClientEvent:Connect(function(effectType, startPosition, targetPosition, attackStyle, sourceArchetype)
 		if effectType == "BasicAttack" then
-			playBasicAttackFx(startPosition, targetPosition, attackStyle)
+			playBasicAttackFx(startPosition, targetPosition, attackStyle, sourceArchetype)
 		end
 	end)
 end

@@ -6,11 +6,21 @@ function HeroSelectionBindings.BuildHeroSelectButtons(config)
 	local parent = config.parent
 
 	local heroSelectButtons = {}
+	local buttonCount = #constants.HeroArchetypeOrder
+	local columns = buttonCount >= 3 and 3 or 2
+	local buttonWidth = columns == 3 and 130 or 180
+	local horizontalGap = 10
+	local startX = 20
+	local startY = 186
+	local rowGap = 32
+
 	for index, archetypeName in constants.HeroArchetypeOrder do
+		local col = (index - 1) % columns
+		local row = math.floor((index - 1) / columns)
 		local button = Instance.new("TextButton")
 		button.Name = archetypeName .. "SelectButton"
-		button.Size = UDim2.fromOffset(180, 30)
-		button.Position = UDim2.fromOffset(20 + ((index - 1) * 210), 186)
+		button.Size = UDim2.fromOffset(buttonWidth, 30)
+		button.Position = UDim2.fromOffset(startX + col * (buttonWidth + horizontalGap), startY + row * rowGap)
 		button.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 		button.BorderSizePixel = 0
 		button.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -34,6 +44,15 @@ function HeroSelectionBindings.CreateHelpers(config)
 
 	local helpers = {}
 
+	local function shouldUseUnifiedAbilityConfig()
+		local featureFlags = constants and constants.FeatureFlags
+		if featureFlags == nil then
+			return true
+		end
+
+		return featureFlags.UseUnifiedAbilityConfig ~= false
+	end
+
 	function helpers.getCurrentHeroArchetypeName()
 		local archetypeName = localPlayer:GetAttribute("HeroArchetype")
 		if archetypeName and constants.HeroArchetypes[archetypeName] then
@@ -44,11 +63,20 @@ function HeroSelectionBindings.CreateHelpers(config)
 
 	function helpers.getCurrentAbilityRules(abilityKey)
 		local heroConfig = constants.HeroArchetypes[helpers.getCurrentHeroArchetypeName()]
+		if shouldUseUnifiedAbilityConfig() and constants and type(constants.ResolveHeroAbilityConfig) == "function" then
+			local resolved = constants.ResolveHeroAbilityConfig(heroConfig, abilityKey)
+			if resolved then
+				return resolved
+			end
+		end
 		return heroConfig.Abilities and heroConfig.Abilities[abilityKey] or nil
 	end
 
 	function helpers.isAbilityUnlockedLocally(abilityKey)
 		if abilityKey ~= constants.AbilityKeys.R then
+			return true
+		end
+		if helpers.getCurrentHeroArchetypeName() == "DeadMage" then
 			return true
 		end
 		return (localPlayer:GetAttribute("HeroLevel") or 1) >= 5

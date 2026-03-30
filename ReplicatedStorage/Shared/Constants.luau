@@ -38,6 +38,60 @@ Constants.AbilityTypes = {
 	Dash = "dash",
 	AoeStun = "aoe_stun",
 	SelfBuffUltimate = "self_buff_ultimate",
+	FacingConeAoe = "facing_cone_aoe",
+	Channeling = "channeling",
+	BlinkToTarget = "blink_to_target",
+	FacingWaveHeal = "facing_wave_heal",
+	Buff = "buff",
+	Shield = "shield",
+	SelfCenteredAoeHeal = "self_centered_aoe_heal",
+	TargetedAllyBuff = "targeted_ally_buff",
+}
+
+Constants.StatusTypes = {
+	DoT = "dot",
+	Root = "root",
+	Stun = "stun",
+	Slow = "slow",
+	HoT = "hot",
+	Shield = "shield",
+	Buff = "buff",
+	Debuff = "debuff",
+}
+
+-- Phase 5 A0 compatibility switches.
+Constants.FeatureFlags = {
+	UseUnifiedAbilityConfig = true,
+	StrictAbilityConfigSchema = false,
+}
+
+Constants.AbilityConfigSchema = {
+	Required = {
+		"AbilityType",
+	},
+	Optional = {
+		"Type",
+		"Cooldown",
+		"CooldownTime",
+		"ManaCost",
+		"CastRange",
+		"Radius",
+		"Width",
+		"ConeAngle",
+		"Damage",
+		"Heal",
+		"Duration",
+		"TickInterval",
+		"MaxLevel",
+		"DamagePerLevel",
+		"TargetTeam",
+		"Visual",
+		"StatusEffects",
+		"ChannelConfig",
+		"BlinkConfig",
+		"BuffConfig",
+		"ShieldConfig",
+	},
 }
 
 Constants.AttackStyles = {
@@ -80,6 +134,9 @@ Constants.Heroes = {
 	SkillPointsPerLevel = 1,
 	HealthRegenPerSecond = 6,
 	HealthRegenDelay = 4,
+	MaxMana = 100,
+	ManaRegenPerSecond = 5,
+	ManaRegenGlobalMultiplier = 0.5,
 	RecallDuration = 5,
 	AssistWindow = 10,
 	HeroSelectionDuration = 10,
@@ -120,7 +177,7 @@ Constants.Rooms = {
 	},
 }
 
-Constants.HeroArchetypeOrder = { "Mage", "OrcWarrior" }
+Constants.HeroArchetypeOrder = { "Mage", "OrcWarrior", "ElfArcher", "HumAssassin", "DeadMage" }
 
 Constants.HeroArchetypes = {
 	Mage = {
@@ -130,10 +187,13 @@ Constants.HeroArchetypes = {
 		BasicAttackRange = 12,
 		BasicAttackDamage = 20,
 		WalkSpeed = 16,
+		MaxMana = 200,
+		ManaRegen = 10,
 		Abilities = {
 			Q = {
 				Type = Constants.AbilityTypes.TargetedSingle,
 				CooldownTime = 1.5,
+				ManaCost = 10,
 				Damage = 35,
 				CastRange = 28,
 				DamagePerLevel = 10,
@@ -152,6 +212,7 @@ Constants.HeroArchetypes = {
 			E = {
 				Type = Constants.AbilityTypes.ProjectilePierceAoe,
 				CooldownTime = 4.0,
+				ManaCost = 15,
 				Damage = 28,
 				HitRadius = 6,
 				DamagePerLevel = 8,
@@ -170,6 +231,7 @@ Constants.HeroArchetypes = {
 			R = {
 				Type = Constants.AbilityTypes.GroundTargetDelayedAoeStun,
 				CooldownTime = 30,
+				ManaCost = 30,
 				Damage = 60,
 				DamagePerLevel = 10,
 				Radius = 16,
@@ -190,6 +252,8 @@ Constants.HeroArchetypes = {
 		BasicAttackRange = 14,
 		BasicAttackDamage = 32,
 		WalkSpeed = 16,
+		MaxMana = 100,
+		ManaRegen = 5,
 		UltimateScaleMultiplier = 1.5,
 		UltimateAttackSplashRadius = 10,
 		UltimateBonusHealth = 100,
@@ -198,6 +262,7 @@ Constants.HeroArchetypes = {
 			Q = {
 				Type = Constants.AbilityTypes.Dash,
 				CooldownTime = 10,
+				ManaCost = 15,
 				DashDistance = 20,
 				MaxLevel = 5,
 				ButtonColor = Color3.fromRGB(255, 150, 90),
@@ -205,6 +270,7 @@ Constants.HeroArchetypes = {
 			E = {
 				Type = Constants.AbilityTypes.AoeStun,
 				CooldownTime = 10,
+				ManaCost = 20,
 				Damage = 40,
 				DamagePerLevel = 10,
 				Radius = 14,
@@ -215,17 +281,336 @@ Constants.HeroArchetypes = {
 			R = {
 				Type = Constants.AbilityTypes.SelfBuffUltimate,
 				CooldownTime = 60,
+				ManaCost = 30,
 				Duration = 15,
 				MaxLevel = 3,
 				ButtonColor = Color3.fromRGB(255, 90, 90),
 			},
 		},
 	},
+	ElfArcher = {
+		DisplayName = "Elf Archer",
+		AttackStyle = Constants.AttackStyles.Ranged,
+		MaxHealth = 350,
+		BasicAttackRange = 12,
+		BasicAttackDamage = 25,
+		WalkSpeed = 16,
+		MaxMana = 100,
+		ManaRegen = 2,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.TargetedSingle,
+				CooldownTime = 3,
+				ManaCost = 10,
+				Damage = 100,
+				CastRange = 28,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(120, 220, 255),
+				StatusEffects = {
+					{
+						Key = "Elf_Q_Slow",
+						StatusType = Constants.StatusTypes.Slow,
+						Duration = 4,
+						NumericValue = 0.3,
+						MaxStacks = 1,
+					},
+				},
+				Visual = {
+					PartName = "ElfArcherQFx",
+					Size = Vector3.new(2.4, 2.4, 2.4),
+					Color = Color3.fromRGB(120, 220, 255),
+					StartOffset = 4,
+					StepDistance = 3.4,
+					StepCount = 5,
+					StepTime = 0.02,
+				},
+			},
+			E = {
+				Type = Constants.AbilityTypes.FacingConeAoe,
+				CooldownTime = 10,
+				ManaCost = 20,
+				Damage = 80,
+				CastRange = 28,
+				ConeAngle = 60,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(120, 255, 170),
+				Visual = {
+					PartName = "ElfArcherEFx",
+					Size = Vector3.new(2.2, 2.2, 2.2),
+					Color = Color3.fromRGB(120, 255, 170),
+					StartOffset = 4,
+					StepDistance = 3.5,
+					StepCount = 6,
+					StepTime = 0.02,
+				},
+			},
+			R = {
+				Type = Constants.AbilityTypes.Channeling,
+				CooldownTime = 30,
+				ManaCost = 20,
+				CastRange = 60,
+				Duration = 2,
+				TickInterval = 0.2,
+				DamagePerTick = 0,
+				BurstDamageOnComplete = 200,
+				LinkBreakDistance = 90,
+				MaxMoveDistance = 1.5,
+				RefundOnInterrupt = true,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(90, 140, 255),
+			},
+		},
+	},
+	HumAssassin = {
+		DisplayName = "Hum Assassin",
+		AttackStyle = Constants.AttackStyles.Melee,
+		MaxHealth = 500,
+		BasicAttackRange = 7,
+		BasicAttackDamage = 40,
+		BasicAttackCooldown = 0.7,
+		WalkSpeed = 18,
+		MaxMana = 100,
+		ManaRegen = 3,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.BlinkToTarget,
+				CooldownTime = 8,
+				ManaCost = 10,
+				Damage = 50,
+				CastRange = 20,
+				BlinkDistance = 20,
+				StopDistance = 1.5,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 130, 90),
+				Visual = {
+					PartName = "AssassinQFx",
+					Size = Vector3.new(2.0, 2.0, 2.0),
+					Color = Color3.fromRGB(255, 130, 90),
+					StartOffset = 2,
+					StepDistance = 3.8,
+					StepCount = 4,
+					StepTime = 0.02,
+				},
+			},
+			E = {
+				Type = Constants.AbilityTypes.FacingConeAoe,
+				CooldownTime = 15,
+				ManaCost = 15,
+				Damage = 70,
+				CastRange = 20,
+				ConeAngle = 45,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 210, 90),
+				Visual = {
+					PartName = "AssassinEFx",
+					Size = Vector3.new(2.4, 2.4, 2.4),
+					Color = Color3.fromRGB(255, 210, 90),
+					StartOffset = 2,
+					StepDistance = 3.6,
+					StepCount = 4,
+					StepTime = 0.02,
+				},
+			},
+			R = {
+				Type = Constants.AbilityTypes.TargetedSingle,
+				CooldownTime = 60,
+				ManaCost = 20,
+				Damage = 200,
+				CastRange = 10,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(210, 80, 80),
+				StatusEffects = {
+					{
+						Key = "Assassin_R_Wound",
+						StatusType = Constants.StatusTypes.DoT,
+						Duration = 5,
+						TickInterval = 1,
+						NumericValue = 20,
+						MaxStacks = 1,
+					},
+				},
+				Visual = {
+					PartName = "AssassinRFx",
+					Size = Vector3.new(2.2, 2.2, 2.2),
+					Color = Color3.fromRGB(210, 80, 80),
+					StartOffset = 2,
+					StepDistance = 3.4,
+					StepCount = 4,
+					StepTime = 0.02,
+				},
+			},
+		},
+	},
+	DeadMage = {
+		DisplayName = "Dead Mage",
+		AttackStyle = Constants.AttackStyles.Ranged,
+		MaxHealth = 520,
+		BasicAttackRange = 12,
+		BasicAttackDamage = 18,
+		WalkSpeed = 16,
+		MaxMana = 240,
+		ManaRegen = 12,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.TargetedSingle,
+				CooldownTime = 6,
+				ManaCost = 20,
+				Damage = 0,
+				CastRange = 30,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(175, 120, 255),
+				Visual = {
+					PartName = "DeadMageQFx",
+					Size = Vector3.new(2.6, 2.6, 2.6),
+					Color = Color3.fromRGB(255, 145, 145),
+					StartOffset = 4,
+					StepDistance = 3.5,
+					StepCount = 2,
+					StepTime = 0.035,
+				},
+				StatusEffects = {
+					{
+						Key = "DeadMage_Q_DoT",
+						StatusType = Constants.StatusTypes.DoT,
+						Duration = 5,
+						TickInterval = 1,
+						NumericValue = 18,
+						MaxStacks = 1,
+					},
+				},
+			},
+			E = {
+				Type = Constants.AbilityTypes.TargetedSingle,
+				CooldownTime = 10,
+				ManaCost = 30,
+				Damage = 0,
+				CastRange = 28,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 180, 90),
+				Visual = {
+					PartName = "DeadMageEFx",
+					Size = Vector3.new(2.8, 2.8, 2.8),
+					Color = Color3.fromRGB(255, 175, 95),
+					StartOffset = 4,
+					StepDistance = 3.5,
+					StepCount = 2,
+					StepTime = 0.035,
+				},
+				StatusEffects = {
+					{
+						Key = "DeadMage_E_Root",
+						StatusType = Constants.StatusTypes.Root,
+						Duration = 2.0,
+						MaxStacks = 1,
+						ClearStunOnApply = true,
+					},
+				},
+			},
+			R = {
+				Type = Constants.AbilityTypes.Channeling,
+				CooldownTime = 20,
+				ManaCost = 45,
+				CastRange = 30,
+				Duration = 15,
+				TickInterval = 0.25,
+				DamagePerTick = 12,
+				HealPerTick = 8,
+				HealRadius = 26,
+				LinkBreakDistance = 32,
+				MaxMoveDistance = 1.5,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(90, 205, 255),
+			},
+		},
+	},
 }
+
+local function normalizeAbilityConfig(abilityConfig)
+	if type(abilityConfig) ~= "table" then
+		return abilityConfig
+	end
+
+	abilityConfig.AbilityType = abilityConfig.AbilityType or abilityConfig.Type
+	abilityConfig.Type = abilityConfig.Type or abilityConfig.AbilityType
+
+	abilityConfig.Cooldown = abilityConfig.Cooldown or abilityConfig.CooldownTime
+	abilityConfig.CooldownTime = abilityConfig.CooldownTime or abilityConfig.Cooldown
+
+	return abilityConfig
+end
+
+local function validateAbilityConfigSchema(ConstantsRef, heroName, abilityKey, abilityConfig)
+	if type(abilityConfig) ~= "table" then
+		return false, "config_not_table"
+	end
+
+	local schema = ConstantsRef.AbilityConfigSchema or {}
+	local required = schema.Required or {}
+
+	for _, fieldName in required do
+		if abilityConfig[fieldName] == nil then
+			warn(("[AbilityConfig] Missing required field '%s' for %s.%s"):format(fieldName, tostring(heroName), tostring(abilityKey)))
+			return false, "missing_required"
+		end
+	end
+
+	return true, "ok"
+end
+
+for heroName, heroConfig in Constants.HeroArchetypes do
+	if type(heroConfig) == "table" then
+		local abilityConfigs = heroConfig.AbilityConfigs or heroConfig.Abilities or {}
+		heroConfig.AbilityConfigs = abilityConfigs
+		heroConfig.Abilities = heroConfig.Abilities or abilityConfigs
+
+		for abilityKey, abilityConfig in abilityConfigs do
+			local normalized = normalizeAbilityConfig(abilityConfig)
+			abilityConfigs[abilityKey] = normalized
+			if Constants.FeatureFlags.StrictAbilityConfigSchema == true then
+				validateAbilityConfigSchema(Constants, heroName, abilityKey, normalized)
+			end
+		end
+	end
+end
+
+function Constants.ResolveHeroAbilityConfig(heroConfig, abilityKey)
+	if type(heroConfig) ~= "table" or abilityKey == nil then
+		return nil
+	end
+
+	local abilityConfigs = heroConfig.AbilityConfigs or heroConfig.Abilities
+	if type(abilityConfigs) ~= "table" then
+		return nil
+	end
+
+	return normalizeAbilityConfig(abilityConfigs[abilityKey])
+end
+
+function Constants.GetHeroAbilityConfig(archetypeName, abilityKey)
+	if not archetypeName or not Constants.HeroArchetypes then
+		return nil
+	end
+
+	return Constants.ResolveHeroAbilityConfig(Constants.HeroArchetypes[archetypeName], abilityKey)
+end
+
+function Constants.GetDefaultAbilityConfig(abilityKey)
+	local defaultArchetypeName = Constants.Heroes and Constants.Heroes.DefaultArchetype
+	local abilityConfig = defaultArchetypeName and Constants.GetHeroAbilityConfig(defaultArchetypeName, abilityKey)
+	if abilityConfig then
+		return abilityConfig
+	end
+
+	return Constants.GetHeroAbilityConfig("Mage", abilityKey)
+end
+
+function Constants.ValidateAbilityConfig(heroName, abilityKey, abilityConfig)
+	return validateAbilityConfigSchema(Constants, heroName, abilityKey, abilityConfig)
+end
 
 local defaultArchetypeName = Constants.Heroes.DefaultArchetype
 local defaultArchetype = Constants.HeroArchetypes[defaultArchetypeName] or Constants.HeroArchetypes.Mage
-local defaultAbilities = (defaultArchetype and defaultArchetype.Abilities) or {}
+local defaultAbilities = (defaultArchetype and (defaultArchetype.AbilityConfigs or defaultArchetype.Abilities)) or {}
 
 -- Legacy compatibility alias: points to configured default archetype, not hard-coded Mage.
 Constants.AbilityRules = defaultAbilities
