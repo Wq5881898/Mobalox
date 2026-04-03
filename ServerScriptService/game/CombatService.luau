@@ -1676,6 +1676,10 @@ local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, 
 					hitTargets[candidate] = true
 					applyAbilityHit(Constants, rootPart, abilityKey, candidate, damage)
 					if MinionService and MinionService.ApplyStun then
+						if HeroService and HeroService.GetHeroArchetypeName(Constants, player) == "OrcWarrior" and abilityKey == Constants.AbilityKeys.E then
+							print(("[OrcWarriorE] stun minion=%s distance=%.2f radius=%.2f duration=%.2f")
+								:format(candidate.Name, distance, radius, abilityRules.StunDuration or 1.5))
+						end
 						MinionService.ApplyStun(Constants, candidate, abilityRules.StunDuration or 1.5)
 					end
 				end

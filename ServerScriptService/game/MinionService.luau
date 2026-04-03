@@ -1,5 +1,6 @@
 local Workspace = game:GetService("Workspace")
 local ServerScriptService = game:GetService("ServerScriptService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MinionService = {}
 
@@ -7,6 +8,8 @@ local started = false
 local activeMinions = {}
 local minionStates = {}
 local respawningTargets = {}
+local warnedLaneObjectiveLookup = {}
+local warnedMissingMinionVisualTemplate = {}
 local TowerService = nil
 local HeroService = nil
 local EnemyHeroService = nil
@@ -48,6 +51,20 @@ local function getPlanarDistance(a, b)
 	return (planarA - planarB).Magnitude
 end
 
+local function ensureWorkspaceFolder(folderName)
+	local existing = Workspace:FindFirstChild(folderName)
+	if existing then
+		assert(existing:IsA("Folder"), ("[MinionService] Workspace.%s must be a Folder, got %s")
+			:format(folderName, existing.ClassName))
+		return existing
+	end
+
+	local folder = Instance.new("Folder")
+	folder.Name = folderName
+	folder.Parent = Workspace
+	return folder
+end
+
 local function getMinionState(minion)
 	local state = minionStates[minion]
 	if state then
@@ -59,6 +76,7 @@ local function getMinionState(minion)
 		lastTargetSwitchTime = 0,
 		lastScanTime = 0,
 		recentAggro = {},
+		routeIndex = 1,
 	}
 	minionStates[minion] = state
 	return state
@@ -351,7 +369,8 @@ local function ensureMinionHealthBar(Constants, minion)
 
 	local config = Constants.Minions
 	local labelHeight = 12
-	local barTop = labelHeight + 2
+	local statusLines = 3
+	local barTop = (labelHeight * statusLines) + 2
 	local billboardGui = Instance.new("BillboardGui")
 	billboardGui.Name = "MinionHealthBillboard"
 	billboardGui.Size = UDim2.fromOffset(config.HealthBarSize.X, config.HealthBarSize.Y + barTop)
@@ -553,6 +572,119 @@ local function getTowerFolder(Constants)
 		or Workspace:FindFirstChild("Towers")
 end
 
+local function getTowerFolderChildNames(towerFolder)
+	local names = {}
+	if not towerFolder then
+		return "<missing>"
+	end
+
+	for _, child in ipairs(towerFolder:GetChildren()) do
+		table.insert(names, ("%s<%s>"):format(child.Name, child.ClassName))
+	end
+
+	table.sort(names)
+	return table.concat(names, ", ")
+end
+
+local function resolveRouteParts(spawnFolder, partNames, laneKey, teamName)
+	local routeParts = {}
+	for _, partName in ipairs(partNames or {}) do
+		local routePart = spawnFolder:FindFirstChild(partName)
+		if routePart and routePart:IsA("BasePart") then
+			table.insert(routeParts, routePart)
+		else
+			warn(("[MinionService] Missing route part %s for lane=%s team=%s")
+				:format(tostring(partName), tostring(laneKey), tostring(teamName)))
+		end
+	end
+	return routeParts
+end
+
+local function getSpawnFolderChildNames(spawnFolder)
+	local names = {}
+	if not spawnFolder then
+		return "<missing>"
+	end
+
+	for _, child in ipairs(spawnFolder:GetChildren()) do
+		table.insert(names, ("%s<%s>"):format(child.Name, child.ClassName))
+	end
+
+	table.sort(names)
+	return table.concat(names, ", ")
+end
+
+local function getLaneDefinitions(Constants)
+	local lanes = Constants.Minions.Lanes
+	if type(lanes) == "table" and next(lanes) ~= nil then
+		return lanes
+	end
+
+	return {
+		Mid = {
+			BlueSpawnPartName = Constants.Minions.BlueSpawnPartName,
+			RedSpawnPartName = Constants.Minions.RedSpawnPartName,
+			BlueWaypointPartNames = {},
+			RedWaypointPartNames = {},
+			TargetTowerNames = Constants.Minions.TargetTowerNames,
+			RedTargetTowerNames = Constants.Minions.RedTargetTowerNames,
+		},
+	}
+end
+
+local function advanceRouteIndexIfReached(Constants, minion, minionInfo)
+	local routeParts = minionInfo.RouteParts
+	if type(routeParts) ~= "table" or #routeParts == 0 then
+		return
+	end
+
+	local state = getMinionState(minion)
+	local reachDistance = Constants.Minions.RouteReachDistance or 4
+	while state.routeIndex <= #routeParts do
+		local routeTarget = routeParts[state.routeIndex]
+		if not routeTarget or not routeTarget.Parent then
+			state.routeIndex += 1
+		else
+			local distance = getTargetDistance(minion, routeTarget)
+			if distance <= reachDistance then
+				state.routeIndex += 1
+			else
+				break
+			end
+		end
+	end
+end
+
+local function getNavigationTarget(Constants, minion, minionInfo, selectedTarget)
+	if selectedTarget and selectedTarget.Parent then
+		local targetKind = getTargetKind(Constants, minionInfo, selectedTarget)
+		if targetKind == "hero" or targetKind == "minion" then
+			return selectedTarget
+		end
+	end
+
+	advanceRouteIndexIfReached(Constants, minion, minionInfo)
+	local routeParts = minionInfo.RouteParts
+	if type(routeParts) == "table" then
+		local state = getMinionState(minion)
+		local routeTarget = routeParts[state.routeIndex]
+		if routeTarget and routeTarget.Parent then
+			return routeTarget
+		end
+		local warnKey = ("%s:%s:route_complete"):format(
+			tostring(minionInfo and minionInfo.LaneKey or "Unknown"),
+			tostring(minionInfo and minionInfo.TeamName or "Unknown")
+		)
+		if not selectedTarget and not warnedLaneObjectiveLookup[warnKey] then
+			warnedLaneObjectiveLookup[warnKey] = true
+			warn(("[MinionService] Route completed but no combat objective available for lane=%s team=%s")
+				:format(tostring(minionInfo and minionInfo.LaneKey or "Unknown"), tostring(minionInfo and minionInfo.TeamName or "Unknown")))
+		end
+	end
+
+	return selectedTarget
+end
+
 local function getNextAliveTower(Constants, towerFolder, preferredNames)
 	if not towerFolder then
 		return nil
@@ -664,6 +796,20 @@ getNextObjective = function(Constants, towerFolder, minionInfo)
 	local nextTower = getNextAliveTower(Constants, towerFolder, minionInfo.TargetTowerNames)
 	if nextTower then
 		return nextTower
+	end
+
+	local laneKey = tostring(minionInfo and minionInfo.LaneKey or "Unknown")
+	local teamName = tostring(minionInfo and minionInfo.TeamName or "Unknown")
+	local warnKey = laneKey .. ":" .. teamName .. ":objective_lookup"
+	if not warnedLaneObjectiveLookup[warnKey] then
+		warnedLaneObjectiveLookup[warnKey] = true
+		warn(("[MinionService] No alive tower objective found for lane=%s team=%s targetNames=%s towers=%s")
+			:format(
+				laneKey,
+				teamName,
+				table.concat(minionInfo.TargetTowerNames or {}, ", "),
+				getTowerFolderChildNames(towerFolder)
+			))
 	end
 
 	if BaseService then
@@ -783,6 +929,106 @@ local function getMinionVisualConfig(Constants, minion)
 	}
 end
 
+local function findMinionVisualFolder()
+	local assetsFolder = ReplicatedStorage:FindFirstChild("Assets")
+	local assetsMinions = assetsFolder and assetsFolder:FindFirstChild("Minions")
+	if assetsMinions and assetsMinions:IsA("Folder") then
+		return assetsMinions
+	end
+
+	local directFolder = ReplicatedStorage:FindFirstChild("MinionVisuals")
+	if directFolder and directFolder:IsA("Folder") then
+		return directFolder
+	end
+
+	return nil
+end
+
+local function getMinionVisualTemplate(_Constants, teamName, minionClass)
+	local visualFolder = findMinionVisualFolder()
+	if not visualFolder then
+		return nil
+	end
+
+	local teamPrefix = tostring(teamName or "")
+	local classKey = tostring(minionClass or "Melee")
+	local candidateNames = {
+		teamPrefix .. classKey .. "MinionVisual",
+		classKey .. "MinionVisual",
+	}
+
+	for _, candidateName in ipairs(candidateNames) do
+		local template = visualFolder:FindFirstChild(candidateName)
+		if template and (template:IsA("Model") or template:IsA("BasePart")) then
+			return template
+		end
+	end
+
+	return nil
+end
+
+local function syncMinionVisual(minion)
+	local visual = minion and minion:FindFirstChild("MinionVisual")
+	if not visual then
+		return
+	end
+
+	if visual:IsA("BasePart") then
+		visual.CFrame = minion.CFrame
+		return
+	end
+
+	if visual:IsA("Model") then
+		visual:PivotTo(minion.CFrame)
+	end
+end
+
+local function attachMinionVisual(_Constants, minion, teamName, minionClass)
+	local template = getMinionVisualTemplate(_Constants, teamName, minionClass)
+	if not template then
+		local warnKey = tostring(teamName or "?") .. ":" .. tostring(minionClass or "?")
+		if not warnedMissingMinionVisualTemplate[warnKey] then
+			warnedMissingMinionVisualTemplate[warnKey] = true
+			warn(("[MinionVisual] template not found for team=%s class=%s; checked ReplicatedStorage/Assets/Minions and ReplicatedStorage/MinionVisuals")
+				:format(tostring(teamName), tostring(minionClass)))
+		end
+		return
+	end
+
+	print(("[MinionVisual] attaching template=%s to minion=%s team=%s class=%s")
+		:format(template:GetFullName(), minion.Name, tostring(teamName), tostring(minionClass)))
+
+	local visualClone = template:Clone()
+	visualClone.Name = "MinionVisual"
+
+	if visualClone:IsA("BasePart") then
+		visualClone.Anchored = true
+		visualClone.CanCollide = false
+		visualClone.CanQuery = false
+		visualClone.Massless = true
+		visualClone.CFrame = minion.CFrame
+		visualClone.Parent = minion
+	else
+		visualClone.Parent = minion
+
+		for _, descendant in ipairs(visualClone:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.CanQuery = false
+				descendant.Massless = true
+			end
+		end
+
+		visualClone:PivotTo(minion.CFrame)
+	end
+
+	minion.Transparency = 1
+	syncMinionVisual(minion)
+	print(("[MinionVisual] attached child=%s parent=%s")
+		:format(tostring(minion:FindFirstChild("MinionVisual")), minion:GetFullName()))
+end
+
 local function isMinionStunned(minion)
 	local nowTime = Workspace:GetServerTimeNow()
 	return (minion:GetAttribute("StunnedUntil") or 0) > nowTime
@@ -898,10 +1144,12 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	minion:SetAttribute("Health", maxHealth)
 	minion:SetAttribute("TeamName", minionInfo.TeamName)
 	minion:SetAttribute("MinionClass", minionClass)
+	minion:SetAttribute("LaneKey", minionInfo.LaneKey or "Mid")
 	minion:SetAttribute("SlowUntil", 0)
 	minion:SetAttribute("SlowFactor", 0)
 	minion:SetAttribute("AttackBuffUntil", 0)
 	minion:SetAttribute("AttackBuffValue", 0)
+	attachMinionVisual(Constants, minion, minionInfo.TeamName, minionClass)
 	updateMinionHealthBar(Constants, minion)
 
 	activeMinions[minion] = true
@@ -949,12 +1197,13 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 				targetTower = nil
 			end
 
-			if not targetTower or not targetTower.Parent then
+			local navigationTarget = getNavigationTarget(Constants, minion, minionInfo, targetTower)
+			if not navigationTarget or not navigationTarget.Parent then
 				task.wait(0.1)
 				continue
 			end
 
-			local offset = targetTower.Position - minion.Position
+			local offset = navigationTarget.Position - minion.Position
 			local planarOffset = Vector3.new(offset.X, 0, offset.Z)
 			local distance = planarOffset.Magnitude
 
@@ -962,8 +1211,9 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 			local attackDamage = getMinionAttackDamage(Constants, minion)
 			local attackInterval = getMinionAttackInterval(Constants, minion)
 			local minionClassName = minion:GetAttribute("MinionClass") or "Melee"
+			local targetDistance = targetTower and getTargetDistance(minion, targetTower) or math.huge
 
-			if distance > attackRange then
+			if not targetTower or not targetTower.Parent or targetDistance > attackRange then
 				local forwardDirection = distance > 0 and planarOffset.Unit or Vector3.zero
 				local separationVector = getSeparationVector(Constants, minion) * (config.SeparationStrength or 1)
 				local moveDirection = forwardDirection + separationVector
@@ -975,9 +1225,10 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 				moveDirection = getAvoidanceDirection(Constants, minion, moveDirection, targetTower)
 				local step = math.min(
 					(config.MoveSpeed * 0.1) * getMinionSlowMultiplier(minion),
-					math.max(distance - attackRange, 0)
+					math.max(distance, 0)
 				)
 				minion.Position += Vector3.new(moveDirection.X, 0, moveDirection.Z) * step
+				syncMinionVisual(minion)
 			else
 				local now = os.clock()
 				if now - lastAttackTime >= attackInterval then
@@ -1053,38 +1304,70 @@ function MinionService.Start(Constants)
 
 	local config = Constants.Minions
 	local spawnFolder = Workspace:WaitForChild(config.SpawnFolderName)
-	local blueSpawnPart = spawnFolder:WaitForChild(config.BlueSpawnPartName)
-	local redSpawnPart = spawnFolder:WaitForChild(config.RedSpawnPartName)
-	local minionFolder = Workspace:WaitForChild(config.MinionFolderName)
-	local blueMinionInfo = {
-		Name = config.Name,
-		AliveColor = config.AliveColor,
-		HitColor = config.HitColor,
-		EnemyMinionName = config.RedName,
-		TeamName = "Blue",
-		TargetTowerNames = config.TargetTowerNames,
-	}
-	local redMinionInfo = {
-		Name = config.RedName,
-		AliveColor = config.RedAliveColor,
-		HitColor = config.RedHitColor,
-		EnemyMinionName = config.Name,
-		TeamName = "Red",
-		TargetTowerNames = config.RedTargetTowerNames,
-	}
+	local minionFolder = ensureWorkspaceFolder(config.MinionFolderName)
+	local laneSpawnConfigs = {}
+	for laneKey, laneConfig in pairs(getLaneDefinitions(Constants)) do
+		local blueSpawnPart = laneConfig.BlueSpawnPartName and spawnFolder:FindFirstChild(laneConfig.BlueSpawnPartName)
+		local redSpawnPart = laneConfig.RedSpawnPartName and spawnFolder:FindFirstChild(laneConfig.RedSpawnPartName)
+		if blueSpawnPart and redSpawnPart and blueSpawnPart:IsA("BasePart") and redSpawnPart:IsA("BasePart") then
+			table.insert(laneSpawnConfigs, {
+				LaneKey = laneKey,
+				BlueSpawnPart = blueSpawnPart,
+				RedSpawnPart = redSpawnPart,
+				BlueMinionInfo = {
+					Name = config.Name,
+					AliveColor = config.AliveColor,
+					HitColor = config.HitColor,
+					EnemyMinionName = config.RedName,
+					TeamName = "Blue",
+					LaneKey = laneKey,
+					RouteParts = resolveRouteParts(spawnFolder, laneConfig.BlueWaypointPartNames, laneKey, "Blue"),
+					TargetTowerNames = laneConfig.TargetTowerNames or config.TargetTowerNames,
+				},
+				RedMinionInfo = {
+					Name = config.RedName,
+					AliveColor = config.RedAliveColor,
+					HitColor = config.RedHitColor,
+					EnemyMinionName = config.Name,
+					TeamName = "Red",
+					LaneKey = laneKey,
+					RouteParts = resolveRouteParts(spawnFolder, laneConfig.RedWaypointPartNames, laneKey, "Red"),
+					TargetTowerNames = laneConfig.RedTargetTowerNames or config.RedTargetTowerNames,
+				},
+			})
+		else
+			warn(("[MinionService] Skipping lane %s because spawn parts are missing. Blue=%s class=%s isBasePart=%s expected=%s | Red=%s class=%s isBasePart=%s expected=%s")
+				:format(
+					tostring(laneKey),
+					tostring(blueSpawnPart),
+					tostring(blueSpawnPart and blueSpawnPart.ClassName or nil),
+					tostring(blueSpawnPart and blueSpawnPart:IsA("BasePart") or false),
+					tostring(laneConfig.BlueSpawnPartName),
+					tostring(redSpawnPart),
+					tostring(redSpawnPart and redSpawnPart.ClassName or nil),
+					tostring(redSpawnPart and redSpawnPart:IsA("BasePart") or false),
+					tostring(laneConfig.RedSpawnPartName)
+				))
+			warn(("[MinionService] Workspace.Spawns children: %s"):format(getSpawnFolderChildNames(spawnFolder)))
+		end
+	end
 
 	local function spawnFrontlineWave()
-		spawnMinion(Constants, blueSpawnPart, minionFolder, 1, blueMinionInfo)
-		spawnMinion(Constants, blueSpawnPart, minionFolder, 2, blueMinionInfo)
-		spawnMinion(Constants, redSpawnPart, minionFolder, 1, redMinionInfo)
-		spawnMinion(Constants, redSpawnPart, minionFolder, 2, redMinionInfo)
+		for _, lane in ipairs(laneSpawnConfigs) do
+			spawnMinion(Constants, lane.BlueSpawnPart, minionFolder, 1, lane.BlueMinionInfo)
+			spawnMinion(Constants, lane.BlueSpawnPart, minionFolder, 2, lane.BlueMinionInfo)
+			spawnMinion(Constants, lane.RedSpawnPart, minionFolder, 1, lane.RedMinionInfo)
+			spawnMinion(Constants, lane.RedSpawnPart, minionFolder, 2, lane.RedMinionInfo)
+		end
 	end
 
 	local function spawnBacklineWave()
-		spawnMinion(Constants, blueSpawnPart, minionFolder, 3, blueMinionInfo)
-		spawnMinion(Constants, blueSpawnPart, minionFolder, 4, blueMinionInfo)
-		spawnMinion(Constants, redSpawnPart, minionFolder, 3, redMinionInfo)
-		spawnMinion(Constants, redSpawnPart, minionFolder, 4, redMinionInfo)
+		for _, lane in ipairs(laneSpawnConfigs) do
+			spawnMinion(Constants, lane.BlueSpawnPart, minionFolder, 3, lane.BlueMinionInfo)
+			spawnMinion(Constants, lane.BlueSpawnPart, minionFolder, 4, lane.BlueMinionInfo)
+			spawnMinion(Constants, lane.RedSpawnPart, minionFolder, 3, lane.RedMinionInfo)
+			spawnMinion(Constants, lane.RedSpawnPart, minionFolder, 4, lane.RedMinionInfo)
+		end
 	end
 
 	task.spawn(function()

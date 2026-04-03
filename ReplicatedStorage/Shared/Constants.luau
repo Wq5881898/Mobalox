@@ -1137,12 +1137,47 @@ Constants.Minions = {
 	RedHitColor = Color3.fromRGB(255, 210, 120),
 	RedDeadColor = Color3.fromRGB(50, 50, 50),
 	RedTargetTowerNames = { "BlueTower1", "BlueTower2", "BlueTower3" },
+	RouteReachDistance = 4,
+	Lanes = {
+		Mid = {
+			BlueSpawnPartName = "BlueSpawn",
+			RedSpawnPartName = "RedSpawn",
+			BlueWaypointPartNames = {},
+			RedWaypointPartNames = {},
+			TargetTowerNames = { "RedTower1", "RedTower2", "RedTower3" },
+			RedTargetTowerNames = { "BlueTower1", "BlueTower2", "BlueTower3" },
+		},
+		Top = {
+			BlueSpawnPartName = "BlueTopSpawn",
+			RedSpawnPartName = "RedTopSpawn",
+			BlueWaypointPartNames = { "BlueTopTurn" },
+			RedWaypointPartNames = { "RedTopTurn" },
+			TargetTowerNames = { "RedTopTower1", "RedTopTower2", "RedTopTower3" },
+			RedTargetTowerNames = { "BlueTopTower1", "BlueTopTower2", "BlueTopTower3" },
+		},
+		Bottom = {
+			BlueSpawnPartName = "BlueBottomSpawn",
+			RedSpawnPartName = "RedBottomSpawn",
+			BlueWaypointPartNames = { "BlueBottomTurn" },
+			RedWaypointPartNames = { "RedBottomTurn" },
+			TargetTowerNames = { "RedBottomTower1", "RedBottomTower2", "RedBottomTower3" },
+			RedTargetTowerNames = { "BlueBottomTower1", "BlueBottomTower2", "BlueBottomTower3" },
+		},
+	},
 }
 
 Constants.Towers = {
 	TowerFolderName = "Towers",
-	RedTowerNames = { "RedTower1", "RedTower2", "RedTower3" },
-	BlueTowerNames = { "BlueTower1", "BlueTower2", "BlueTower3" },
+	RedTowerNames = {
+		"RedTower1", "RedTower2", "RedTower3",
+		"RedTopTower1", "RedTopTower2", "RedTopTower3",
+		"RedBottomTower1", "RedBottomTower2", "RedBottomTower3",
+	},
+	BlueTowerNames = {
+		"BlueTower1", "BlueTower2", "BlueTower3",
+		"BlueTopTower1", "BlueTopTower2", "BlueTopTower3",
+		"BlueBottomTower1", "BlueBottomTower2", "BlueBottomTower3",
+	},
 	TargetMinionName = "BlueMinion",
 	BlueTargetMinionName = "RedMinion",
 	AttackRange = 30,

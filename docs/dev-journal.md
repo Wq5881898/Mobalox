@@ -4265,3 +4265,111 @@ Current intended behavior:
 - Friendly minions can be selected, but ally-support targeted skills do not currently target them.
 - Friendly towers and base can be selected, but cannot be targeted by offensive or ally-support targeted skills.
 - Locking a friendly target does not let basic attack hit allies.
+
+## 2026-04-03 Three-Lane Minion Development, Route Debugging, And Lane Structure Registration
+
+We started the transition from a single-lane prototype to a formal three-lane minion system. The main goal was to support top and bottom lane waves that do not walk in a straight line, but instead follow a simple right-angle lane shape with a 90-degree turn before continuing toward enemy structures.
+
+Core implementation decision:
+
+- We did not move lane minions to runtime pathfinding.
+- We adopted the standard MOBA-style fixed route approach instead.
+- Each lane now has explicit spawn points and optional waypoint parts.
+- Minions use an ordered route chain for navigation and only fall back to combat targets and final objectives when appropriate.
+
+Why this approach was chosen:
+
+- It is predictable and easy to debug.
+- It is cheaper than full per-unit pathfinding.
+- It lets level design control lane shape directly.
+- A 90-degree lane turn is trivial to express as one route point.
+
+What was added:
+
+- `Constants.Minions.Lanes` now defines `Mid`, `Top`, and `Bottom`.
+- Each lane has per-team spawn point names.
+- Top and bottom lanes each support explicit turn waypoint names.
+- Minions now carry a `LaneKey` attribute.
+- Minion navigation was split from combat target selection.
+- Minions can move along route points even when no valid tower objective is currently resolved.
+
+Expected lane marker objects in `Workspace.Spawns`:
+
+- `BlueTopSpawn`
+- `RedTopSpawn`
+- `BlueBottomSpawn`
+- `RedBottomSpawn`
+- `BlueTopTurn`
+- `RedTopTurn`
+- `BlueBottomTurn`
+- `RedBottomTurn`
+
+These are logic markers, not gameplay actors:
+
+- Simple anchored `Part` instances are sufficient.
+- `Neon` material and colored debug markers are acceptable during development.
+- They do not need hero or tower models.
+
+Important debugging lesson:
+
+- Explorer visibility alone is not enough.
+- We added spawn-folder diagnostics because the server only sees the runtime contents of `Workspace.Spawns`.
+- That immediately exposed a naming issue where some spawn parts had trailing spaces in the actual instance name.
+- Exact-name matching matters for route registration.
+
+What was discovered during lane-route debugging:
+
+1. Top and bottom lanes initially failed to register because the spawn part names did not match exactly.
+2. After lane registration was fixed, side-lane minions could spawn and reach the turn point.
+3. They then stopped because the old logic required a resolved combat objective before entering the movement branch.
+4. We corrected that by allowing route progression to continue even before a final tower objective is resolved.
+
+Next structure issue discovered:
+
+- Side-lane towers existed visually, but were not registered as formal logical towers.
+- As a result they had no health bars, no tower attack behavior, and minions could not promote them to real lane objectives after the turn point.
+
+Root cause:
+
+- `TowerService` was still only initializing the original mid-lane tower name sets.
+- `MinionService` had already been updated to look for lane-specific tower names, but the tower system had not yet been expanded accordingly.
+
+What was changed:
+
+- `Constants.Towers.RedTowerNames` and `Constants.Towers.BlueTowerNames` were expanded to include:
+  - Mid lane tower names
+  - Top lane tower names
+  - Bottom lane tower names
+- The lists still allow missing entries safely, so the current two-tower-per-lane map works without requiring a third tower today.
+- Future `Tower3` entries can be added later without another structural code change.
+
+Compatibility rule:
+
+- Current maps with only two towers per lane remain valid.
+- Future maps with a third tower per lane are already supported by name list expansion.
+
+Side-lane tower setup rule:
+
+- Visual tower models are not enough.
+- Each lane tower still needs a logical `BasePart` under `Workspace.Towers`.
+- That logical part must use the exact registered name.
+- The visual model can remain a separate `_Visual` layer as before.
+
+We also fixed a UI regression in minion debuff display:
+
+- Minion debuffs such as `Dizzy`, `Root`, `DoT`, and `Slow` were still being applied correctly.
+- However, after adding a separate `BuffLabel`, the existing minion health billboard was no longer tall enough.
+- The debuff text was being clipped rather than missing logically.
+- We fixed this by increasing the billboard height budget to support all status rows.
+
+Key lessons from this work:
+
+- Lane movement and combat target selection must be separate systems.
+- Runtime route registration should always log exact object names during map bring-up.
+- Exact part naming is a hard dependency for route markers and lane tower registration.
+- Visual structures must not be mistaken for logical combat structures.
+- Status display regressions are often layout-space problems, not gameplay-state problems.
+
+Open follow-up:
+
+- If side-lane minions still pause after clearing the clash at the turn, the next check should be the exact logical tower names present under `Workspace.Towers`, not path distance or waypoint geometry.
