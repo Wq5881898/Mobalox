@@ -5,6 +5,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local HeroService = {}
 
 local started = false
+local heroVisualsByPlayer = {}
 local matchServiceRef = nil
 local selectionEndsAt = nil
 local selectionFinalized = false
@@ -25,6 +26,20 @@ local BaseService = baseServiceModule and require(baseServiceModule) or nil
 
 local function isRoomModeEnabled(Constants)
 	return Constants.Rooms and Constants.Rooms.Enabled == true
+end
+
+local function findModelTemplateByName(templateName)
+	if not templateName or templateName == "" then
+		return nil
+	end
+
+	local workspaceHeroesFolder = Workspace:FindFirstChild("Heroes")
+	local inWorkspaceHeroes = workspaceHeroesFolder and workspaceHeroesFolder:FindFirstChild(templateName)
+	if inWorkspaceHeroes and inWorkspaceHeroes:IsA("Model") then
+		return inWorkspaceHeroes
+	end
+
+	return nil
 end
 
 local function ensureSelectionWindow(Constants)
@@ -121,7 +136,7 @@ end
 
 local function getHeroArchetypeName(player, Constants)
 	if matchServiceRef and matchServiceRef.GetPlayerHeroArchetype and player then
-		local rosterArchetype = matchServiceRef.GetPlayerHeroArchetype(Constants, player)
+		local rosterArchetype = Constants.ResolveHeroArchetypeName(matchServiceRef.GetPlayerHeroArchetype(Constants, player))
 		if rosterArchetype and Constants.HeroArchetypes[rosterArchetype] then
 			return rosterArchetype
 		end
@@ -131,7 +146,7 @@ local function getHeroArchetypeName(player, Constants)
 		return Constants.Heroes.DefaultArchetype
 	end
 
-	local archetypeName = player:GetAttribute("HeroArchetype")
+	local archetypeName = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
 	if archetypeName and Constants.HeroArchetypes[archetypeName] then
 		return archetypeName
 	end
@@ -183,10 +198,6 @@ end
 
 local function isAbilityUnlocked(Constants, player, abilityKey)
 	if abilityKey ~= Constants.AbilityKeys.R then
-		return true
-	end
-	local heroArchetype = getHeroArchetypeName(player, Constants)
-	if heroArchetype == "DeadMage" then
 		return true
 	end
 
@@ -368,6 +379,10 @@ local function initializeProgressionAttributes(Constants, player)
 		player:SetAttribute("HeroDestroy", 0)
 	end
 
+	if player:GetAttribute("HeroHealingDone") == nil then
+		player:SetAttribute("HeroHealingDone", 0)
+	end
+
 	for _, abilityKey in Constants.AbilityKeys do
 		local attributeName = "AbilityLevel_" .. abilityKey
 		if player:GetAttribute(attributeName) == nil then
@@ -415,6 +430,12 @@ local function initializeProgressionAttributes(Constants, player)
 	if player:GetAttribute("SlowFactor") == nil then
 		player:SetAttribute("SlowFactor", 0)
 	end
+	if player:GetAttribute("AttackBuffUntil") == nil then
+		player:SetAttribute("AttackBuffUntil", 0)
+	end
+	if player:GetAttribute("AttackBuffValue") == nil then
+		player:SetAttribute("AttackBuffValue", 0)
+	end
 
 	syncPlayerManaAttributes(Constants, player, false)
 end
@@ -454,6 +475,14 @@ local function getCharacterParts(character)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local rootPart = character:FindFirstChild("HumanoidRootPart")
 	return humanoid, rootPart
+end
+
+local function destroyHeroVisual(player)
+	local visual = heroVisualsByPlayer[player]
+	if visual then
+		visual:Destroy()
+		heroVisualsByPlayer[player] = nil
+	end
 end
 
 local function getPlanarDistance(a, b)
@@ -534,10 +563,24 @@ local function ensureHeroHealthBar(Constants, rootPart)
 	levelLabel.Text = "Lv.1"
 	levelLabel.Parent = billboardGui
 
+	local buffLabel = Instance.new("TextLabel")
+	buffLabel.Name = "BuffLabel"
+	buffLabel.Size = UDim2.new(1, 0, 0, labelHeight)
+	buffLabel.Position = UDim2.new(0, 0, 0, labelHeight)
+	buffLabel.BackgroundTransparency = 1
+	buffLabel.TextColor3 = Color3.fromRGB(95, 205, 120)
+	buffLabel.TextStrokeTransparency = 0
+	buffLabel.TextScaled = false
+	buffLabel.TextSize = 11
+	buffLabel.Font = Enum.Font.GothamBold
+	buffLabel.Text = ""
+	buffLabel.Visible = false
+	buffLabel.Parent = billboardGui
+
 	local stunLabel = Instance.new("TextLabel")
 	stunLabel.Name = "StunLabel"
 	stunLabel.Size = UDim2.new(1, 0, 0, labelHeight)
-	stunLabel.Position = UDim2.new(0, 0, 0, labelHeight)
+	stunLabel.Position = UDim2.new(0, 0, 0, labelHeight * 2)
 	stunLabel.BackgroundTransparency = 1
 	stunLabel.TextColor3 = Color3.fromRGB(255, 170, 90)
 	stunLabel.TextStrokeTransparency = 0
@@ -643,6 +686,18 @@ local function updateHeroStunLabel(rootPart, player)
 	end
 	stunLabel.Visible = #lines > 0
 	stunLabel.Text = table.concat(lines, "\n")
+
+	local buffLabel = billboardGui:FindFirstChild("BuffLabel")
+	if buffLabel then
+		local buffLines = {}
+		local attackBuffRemaining = math.max((player:GetAttribute("AttackBuffUntil") or 0) - nowTime, 0)
+		local attackBuffValue = math.max(tonumber(player:GetAttribute("AttackBuffValue")) or 0, 0)
+		if attackBuffRemaining > 0 and attackBuffValue > 0 then
+			table.insert(buffLines, ("Attack +%d %.1fs"):format(math.floor(attackBuffValue + 0.5), attackBuffRemaining))
+		end
+		buffLabel.Visible = #buffLines > 0
+		buffLabel.Text = table.concat(buffLines, "\n")
+	end
 end
 
 local function clearRegenState(humanoid)
@@ -791,8 +846,15 @@ function finalizeTeamSelections(Constants)
 	end
 end
 
-local function onHeroDied(Constants, player)
+local function onHeroDied(Constants, player, deadCharacter)
 	if deadPlayers[player] then
+		return
+	end
+
+	-- 如果玩家已经有了新角色，说明是主动换角色（如选英雄）导致旧模型销毁
+	-- 不是真正的战斗死亡，直接忽略
+	if deadCharacter and player.Character ~= deadCharacter then
+		print("[HeroService] Ignoring phantom death for " .. player.Name .. " (character already replaced)")
 		return
 	end
 
@@ -802,7 +864,7 @@ local function onHeroDied(Constants, player)
 	end
 
 	deadPlayers[player] = true
-	local deadCharacter = player.Character
+	local deadCharacter = deadCharacter or player.Character
 	print(player.Name .. " died")
 	HeroService.CancelRecall(player)
 	HeroService.RecordDeath(player)
@@ -852,11 +914,16 @@ local function onHeroDied(Constants, player)
 	end)
 end
 
-local function setupCharacter(Constants, player, character)
+local function setupCharacterInternal(Constants, player, character, spawnPart)
+	if character:GetAttribute("HeroSetupDone") == true then
+		return
+	end
+
 	local humanoid, rootPart = getCharacterParts(character)
 	if not humanoid or not rootPart then
 		return
 	end
+	character:SetAttribute("HeroSetupDone", true)
 
 	local defaultHealthScript = character:FindFirstChild("Health")
 	if defaultHealthScript and (defaultHealthScript:IsA("Script") or defaultHealthScript:IsA("LocalScript")) then
@@ -873,6 +940,9 @@ local function setupCharacter(Constants, player, character)
 	humanoid.MaxHealth = scaledMaxHealth
 	humanoid.Health = scaledMaxHealth
 	humanoid.WalkSpeed = heroConfig.WalkSpeed or Constants.Heroes.AliveWalkSpeed
+	humanoid.PlatformStand = false
+	humanoid.Sit = false
+	humanoid.AutoRotate = true
 	disableJump(humanoid)
 	player:SetAttribute("RespawnCountdown", 0)
 	player:SetAttribute("RecallCountdown", 0)
@@ -889,7 +959,9 @@ local function setupCharacter(Constants, player, character)
 
 	ensureHeroHealthBar(Constants, rootPart)
 	updateHeroHealthBar(Constants, humanoid, rootPart)
-	moveCharacterToSpawn(Constants, character)
+	if not spawnPart then
+		moveCharacterToSpawn(Constants, character)
+	end
 	startRegenLoop(Constants, humanoid, rootPart)
 
 	local lastObservedHealth = humanoid.Health
@@ -903,11 +975,131 @@ local function setupCharacter(Constants, player, character)
 		end
 	end)
 
+	local thisCharacter = character
 	humanoid.Died:Connect(function()
 		clearRegenState(humanoid)
 		removeHeroHealthBar(rootPart)
-		onHeroDied(Constants, player)
+		destroyHeroVisual(player)
+		onHeroDied(Constants, player, thisCharacter)
 	end)
+
+end
+
+local function resolveHeroModelTemplate(modelConfig)
+	if not modelConfig or not modelConfig.TemplateName then
+		return nil
+	end
+
+	return findModelTemplateByName(modelConfig.TemplateName)
+end
+
+local function normalizeCharacterPhysics(character)
+	for _, descendant in character:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.Anchored = false
+			if descendant.Name == "HumanoidRootPart" then
+				descendant.CanCollide = false
+				descendant.Massless = false
+			else
+				descendant.CanCollide = false
+				descendant.Massless = true
+			end
+		end
+	end
+end
+
+local function ensureHumanoidAnimator(character)
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+	if not humanoid:FindFirstChildOfClass("Animator") then
+		local animator = Instance.new("Animator")
+		animator.Parent = humanoid
+	end
+end
+
+local function ensureAnimateScript(sourceCharacter, targetCharacter)
+	if not targetCharacter then
+		return
+	end
+	if targetCharacter:FindFirstChild("Animate") then
+		return
+	end
+
+	local sourceAnimate = sourceCharacter and sourceCharacter:FindFirstChild("Animate")
+	if sourceAnimate and sourceAnimate:IsA("LocalScript") then
+		sourceAnimate:Clone().Parent = targetCharacter
+		return
+	end
+end
+
+local function isCharacterUsingTemplate(character, templateName)
+	if not character or not templateName then
+		return false
+	end
+	return character:GetAttribute("HeroTemplateName") == templateName
+end
+
+local function setupCharacter(Constants, player, character)
+	-- Replace the default character with the configured hero template before other initialization runs.
+	local archetypeName = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
+	local modelConfig = archetypeName
+		and Constants.HeroModels
+		and Constants.HeroModels[archetypeName]
+	if modelConfig and modelConfig.TemplateName then
+		-- 防止 CharacterAdded 重入时无限替换（会导致相机/控制器失效）
+		if isCharacterUsingTemplate(character, modelConfig.TemplateName) then
+			if character:GetAttribute("HeroSetupDone") ~= true then
+				setupCharacterInternal(Constants, player, character)
+			end
+			return
+		end
+
+		local template = resolveHeroModelTemplate(modelConfig)
+		if template then
+			local newChar = template:Clone()
+			newChar.Name = player.Name
+			newChar:SetAttribute("HeroTemplateName", modelConfig.TemplateName)
+			newChar:SetAttribute("HeroArchetype", archetypeName)
+			local newHumanoid = newChar:FindFirstChildOfClass("Humanoid")
+			local newRootPart = newChar:FindFirstChild("HumanoidRootPart")
+			if newHumanoid and newRootPart then
+				if not newChar.PrimaryPart then
+					newChar.PrimaryPart = newRootPart
+				end
+				normalizeCharacterPhysics(newChar)
+				ensureHumanoidAnimator(newChar)
+				ensureAnimateScript(character, newChar)
+
+				local spawnPart = getSpawnPart(Constants, player)
+				if spawnPart then
+					newRootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
+				end
+				pcall(function()
+					newRootPart:SetNetworkOwner(player)
+				end)
+				newHumanoid.Health = newHumanoid.MaxHealth > 0 and newHumanoid.MaxHealth or 100
+				newChar.Parent = Workspace
+				player.Character = newChar
+				if character and character ~= newChar then
+					character:Destroy()
+				end
+				print("[HeroService] Custom character loaded for " .. player.Name .. " (" .. archetypeName .. ")")
+				-- 直接用新角色进入内部初始化，传入 spawnPart 避免重复移动
+				setupCharacterInternal(Constants, player, newChar, spawnPart)
+				return
+			else
+				warn("[HeroService] Custom model missing Humanoid or HumanoidRootPart: " .. modelConfig.TemplateName)
+				newChar:Destroy()
+			end
+		else
+			warn("[HeroService] Model template not found: " .. tostring(modelConfig.TemplateName))
+		end
+	end
+
+	-- 没有自定义模型，直接进入内部初始化
+	setupCharacterInternal(Constants, player, character)
 end
 
 local function bindSelectionLockTeleport(Constants, player)
@@ -941,6 +1133,14 @@ function HeroService.Start(Constants)
 			setupCharacter(Constants, player, character)
 		end)
 
+		player.CharacterRemoving:Connect(function(character)
+			local _, rootPart = getCharacterParts(character)
+			if rootPart then
+				removeHeroHealthBar(rootPart)
+			end
+			destroyHeroVisual(player)
+		end)
+
 		if player.Character then
 			setupCharacter(Constants, player, player.Character)
 		end
@@ -959,6 +1159,14 @@ function HeroService.Start(Constants)
 
 		player.CharacterAdded:Connect(function(character)
 			setupCharacter(Constants, player, character)
+		end)
+
+		player.CharacterRemoving:Connect(function(character)
+			local _, rootPart = getCharacterParts(character)
+			if rootPart then
+				removeHeroHealthBar(rootPart)
+			end
+			destroyHeroVisual(player)
 		end)
 
 		if player.Character then
@@ -1367,7 +1575,41 @@ function HeroService.GetBasicAttackDamage(Constants, player)
 	if getHeroArchetypeName(player, Constants) == "OrcWarrior" and player:GetAttribute("OrcUltimateActive") == true then
 		damage += heroConfig.UltimateBonusAttackDamage or 0
 	end
+	if (player:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() then
+		damage += math.max(tonumber(player:GetAttribute("AttackBuffValue")) or 0, 0)
+	end
 	return damage
+end
+
+function HeroService.ApplyAttackBuff(_Constants, player, duration, amount)
+	if not player or duration <= 0 then
+		return false
+	end
+
+	local buffValue = math.max(tonumber(amount) or 0, 0)
+	if buffValue <= 0 then
+		return false
+	end
+
+	local buffEndTime = Workspace:GetServerTimeNow() + duration
+	player:SetAttribute("AttackBuffUntil", buffEndTime)
+	player:SetAttribute("AttackBuffValue", buffValue)
+	HeroService.RefreshStatusLabel(player)
+
+	task.spawn(function()
+		while player.Parent and (player:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() do
+			HeroService.RefreshStatusLabel(player)
+			task.wait(0.1)
+		end
+
+		if player.Parent then
+			player:SetAttribute("AttackBuffUntil", 0)
+			player:SetAttribute("AttackBuffValue", 0)
+			HeroService.RefreshStatusLabel(player)
+		end
+	end)
+
+	return true
 end
 
 function HeroService.GetAbilityDamage(Constants, player, abilityKey, baseDamage)
@@ -1729,6 +1971,7 @@ function HeroService.ActivateUltimate(Constants, player, duration)
 end
 
 function HeroService.SetHeroArchetype(Constants, player, archetypeName)
+	archetypeName = Constants.ResolveHeroArchetypeName(archetypeName)
 	if not player or not Constants.HeroArchetypes[archetypeName] then
 		return false, "invalid_archetype"
 	end
@@ -1766,6 +2009,9 @@ function HeroService.SetHeroArchetype(Constants, player, archetypeName)
 
 	local level = getHeroLevel(player, Constants)
 	player:SetAttribute("HeroSkillPoints", math.max(level - 1, 0))
+
+	-- 加载角色，CharacterAdded 会触发 setupCharacter
+	-- setupCharacter 里会检测 archetype 并自动替换模型
 	player:LoadCharacter()
 	return true, "ok"
 end
@@ -1789,7 +2035,7 @@ function HeroService.SetSelectedTeam(Constants, player, teamName)
 
 	initializeProgressionAttributes(Constants, player)
 	if player:GetAttribute("SelectedTeam") ~= teamName
-		and getSelectedTeamCount(teamName, player) >= (Constants.Teams.TeamSize or math.huge)
+		and getSelectedTeamCount(teamName, player) >= ((type(Constants.ResolveTeamSize) == "function" and Constants.ResolveTeamSize()) or math.huge)
 	then
 		return false, "team_full"
 	end

@@ -416,9 +416,11 @@ local function markSlotAsAi(Constants, slot)
 	slot.PlayerUserId = nil
 	slot.PlayerName = "AI"
 	local fallbackHero = slot.LastKnownHeroArchetype
+	fallbackHero = Constants.ResolveHeroArchetypeName(fallbackHero)
 	if not fallbackHero or not Constants.HeroArchetypes[fallbackHero] then
 		fallbackHero = Constants.Rooms.DefaultAiHeroArchetype
 	end
+	slot.HeroArchetype = Constants.ResolveHeroArchetypeName(slot.HeroArchetype)
 	if not slot.HeroArchetype or not Constants.HeroArchetypes[slot.HeroArchetype] then
 		slot.HeroArchetype = fallbackHero
 	end
@@ -430,7 +432,9 @@ local function snapshotPlayerProgressToSlot(Constants, player, slot)
 		return
 	end
 
-	slot.HeroArchetype = player:GetAttribute("HeroArchetype") or slot.HeroArchetype or Constants.Rooms.DefaultAiHeroArchetype
+	slot.HeroArchetype = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
+		or Constants.ResolveHeroArchetypeName(slot.HeroArchetype)
+		or Constants.Rooms.DefaultAiHeroArchetype
 	slot.LastKnownHeroArchetype = slot.HeroArchetype
 	slot.Level = player:GetAttribute("HeroLevel") or slot.Level or (Constants.Heroes.StartingLevel or 1)
 	slot.Experience = player:GetAttribute("HeroExperience") or slot.Experience or (Constants.Heroes.StartingExperience or 0)
@@ -451,7 +455,9 @@ local function applySlotToPlayer(Constants, player, slot)
 	player:SetAttribute("HeroSelectionLocked", true)
 	player:SetAttribute("HeroSelectionEndsAt", 0)
 
-	local heroArchetype = slot.HeroArchetype or Constants.Rooms.DefaultAiHeroArchetype or Constants.Heroes.DefaultArchetype
+	local heroArchetype = Constants.ResolveHeroArchetypeName(slot.HeroArchetype)
+		or Constants.Rooms.DefaultAiHeroArchetype
+		or Constants.Heroes.DefaultArchetype
 	player:SetAttribute("HeroArchetype", heroArchetype)
 
 	player:SetAttribute("HeroLevel", slot.Level or (Constants.Heroes.StartingLevel or 1))
@@ -465,6 +471,8 @@ local function applySlotToPlayer(Constants, player, slot)
 		player:SetAttribute("CooldownEnd_" .. abilityKey, 0)
 	end
 
+	-- 统一用 LoadCharacter() 触发 CharacterAdded
+	-- HeroService 的 setupCharacter 会在里面检测 archetype 并替换模型
 	player:LoadCharacter()
 end
 
@@ -799,6 +807,7 @@ function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetyp
 	if teamName ~= Constants.Teams.Red and teamName ~= Constants.Teams.Blue then
 		return false, "invalid_team"
 	end
+	heroArchetype = Constants.ResolveHeroArchetypeName(heroArchetype)
 	if not heroArchetype or not Constants.HeroArchetypes[heroArchetype] then
 		return false, "invalid_hero"
 	end

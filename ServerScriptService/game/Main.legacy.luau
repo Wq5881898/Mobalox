@@ -1,5 +1,3 @@
-print("Server Main started [ROOM-PATCH-20260325-1]")
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 

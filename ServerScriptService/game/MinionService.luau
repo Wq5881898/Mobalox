@@ -373,6 +373,22 @@ local function ensureMinionHealthBar(Constants, minion)
 	stunLabel.Visible = false
 	stunLabel.Parent = billboardGui
 
+	local buffLabel = Instance.new("TextLabel")
+	buffLabel.Name = "BuffLabel"
+	buffLabel.Size = UDim2.new(1, 0, 0, labelHeight)
+	buffLabel.Position = UDim2.new(0, 0, 0, labelHeight)
+	buffLabel.BackgroundTransparency = 1
+	buffLabel.TextColor3 = Color3.fromRGB(95, 205, 120)
+	buffLabel.TextStrokeTransparency = 0
+	buffLabel.TextScaled = false
+	buffLabel.TextSize = 10
+	buffLabel.Font = Enum.Font.GothamBold
+	buffLabel.Text = ""
+	buffLabel.Visible = false
+	buffLabel.Parent = billboardGui
+
+	stunLabel.Position = UDim2.new(0, 0, 0, labelHeight * 2)
+
 	local background = Instance.new("Frame")
 	background.Name = "Background"
 	background.Size = UDim2.new(1, 0, 0, config.HealthBarSize.Y)
@@ -428,6 +444,18 @@ local function updateMinionHealthBar(Constants, minion)
 		end
 		stunLabel.Visible = #lines > 0
 		stunLabel.Text = table.concat(lines, "\n")
+
+		local buffLabel = gui:FindFirstChild("BuffLabel")
+		if buffLabel then
+			local buffLines = {}
+			local attackBuffRemaining = math.max((minion:GetAttribute("AttackBuffUntil") or 0) - nowTime, 0)
+			local attackBuffValue = math.max(tonumber(minion:GetAttribute("AttackBuffValue")) or 0, 0)
+			if attackBuffRemaining > 0 and attackBuffValue > 0 then
+				table.insert(buffLines, ("Attack +%d %.1fs"):format(math.floor(attackBuffValue + 0.5), attackBuffRemaining))
+			end
+			buffLabel.Visible = #buffLines > 0
+			buffLabel.Text = table.concat(buffLines, "\n")
+		end
 	end
 end
 
@@ -582,7 +610,11 @@ end
 
 local function getMinionAttackDamage(Constants, minion)
 	local _, profile = getMinionClassProfile(Constants, minion)
-	return profile.AttackDamage or Constants.Minions.AttackDamage
+	local damage = profile.AttackDamage or Constants.Minions.AttackDamage
+	if (minion:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() then
+		damage += math.max(tonumber(minion:GetAttribute("AttackBuffValue")) or 0, 0)
+	end
+	return damage
 end
 
 local function getMinionAttackInterval(Constants, minion)
@@ -868,6 +900,8 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	minion:SetAttribute("MinionClass", minionClass)
 	minion:SetAttribute("SlowUntil", 0)
 	minion:SetAttribute("SlowFactor", 0)
+	minion:SetAttribute("AttackBuffUntil", 0)
+	minion:SetAttribute("AttackBuffValue", 0)
 	updateMinionHealthBar(Constants, minion)
 
 	activeMinions[minion] = true
@@ -1064,6 +1098,68 @@ end
 
 function MinionService.ApplyDamage(Constants, minion, damage, sourcePlayer)
 	return applyDamageToMinion(Constants, minion, damage, sourcePlayer)
+end
+
+function MinionService.ApplyHeal(Constants, minion, amount)
+	if not minion or not minion.Parent then
+		return 0
+	end
+
+	local healAmount = math.max(tonumber(amount) or 0, 0)
+	if healAmount <= 0 then
+		return 0
+	end
+
+	local currentHealth = tonumber(minion:GetAttribute("Health")) or 0
+	local maxHealth = tonumber(minion:GetAttribute("MaxHealth")) or currentHealth
+	if currentHealth <= 0 or maxHealth <= 0 then
+		return 0
+	end
+
+	local newHealth = math.min(currentHealth + healAmount, maxHealth)
+	local healed = math.max(newHealth - currentHealth, 0)
+	if healed <= 0 then
+		return 0
+	end
+
+	minion:SetAttribute("Health", newHealth)
+	updateMinionHealthBar(Constants, minion)
+	return healed
+end
+
+function MinionService.ApplyAttackBuff(Constants, minion, duration, amount)
+	if not minion or not minion.Parent or duration <= 0 then
+		return false
+	end
+
+	if (minion:GetAttribute("Health") or 0) <= 0 then
+		return false
+	end
+
+	local buffValue = math.max(tonumber(amount) or 0, 0)
+	if buffValue <= 0 then
+		return false
+	end
+
+	local buffEndTime = Workspace:GetServerTimeNow() + duration
+	minion:SetAttribute("AttackBuffUntil", buffEndTime)
+	minion:SetAttribute("AttackBuffValue", buffValue)
+	updateMinionHealthBar(Constants, minion)
+
+	task.spawn(function()
+		while minion.Parent and (minion:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateMinionHealthBar(Constants, minion)
+			task.wait(0.1)
+		end
+
+		if minion.Parent then
+			minion:SetAttribute("AttackBuffUntil", 0)
+			minion:SetAttribute("AttackBuffValue", 0)
+			updateMinionHealthBar(Constants, minion)
+		end
+	end)
+
+	return true
 end
 
 function MinionService.ApplyStun(_Constants, minion, duration)

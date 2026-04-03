@@ -5,7 +5,7 @@ local StatusService = {}
 local started = false
 local statusStateByUnit = {}
 
-local TRANSIENT_STATUS_WHITELIST = {
+local CLEAR_ON_DEATH_STATUS_TYPES = {
 	dot = true,
 	root = true,
 	slow = true,
@@ -57,7 +57,6 @@ local function normalizeStatusConfig(Constants, statusConfig)
 		StatusType = statusType,
 		Duration = math.max(duration, 0),
 		MaxStacks = maxStacks,
-		TickInterval = tonumber(statusConfig.TickInterval),
 		NumericValue = tonumber(statusConfig.NumericValue or statusConfig.Value),
 		InterruptOnMove = statusConfig.InterruptOnMove == true,
 		InterruptOnStun = statusConfig.InterruptOnStun ~= false,
@@ -86,8 +85,6 @@ local function makeStatusRecord(normalized, sourceUnit)
 		MaxStacks = normalized.MaxStacks,
 		StackCount = 1,
 		NumericValue = normalized.NumericValue,
-		TickInterval = normalized.TickInterval,
-		NextTickAt = normalized.TickInterval and (startTime + normalized.TickInterval) or nil,
 		DisplayPriority = normalized.DisplayPriority,
 		InterruptOnMove = normalized.InterruptOnMove,
 		InterruptOnStun = normalized.InterruptOnStun,
@@ -105,7 +102,11 @@ local function shouldRefreshInsteadOfStack(record, normalized)
 		return false
 	end
 
-	return record.SourceId == (normalized.SourceId or record.SourceId)
+	if normalized.SourceId == nil then
+		return false
+	end
+
+	return record.SourceId == normalized.SourceId
 end
 
 local function removeExpiredStatuses(unit, bucket)
@@ -141,7 +142,6 @@ function StatusService.ApplyStatus(Constants, targetUnit, statusConfig, sourceUn
 		if shouldRefreshInsteadOfStack(record, normalized) then
 			record.ExpiresAt = now() + normalized.Duration
 			record.Duration = normalized.Duration
-			record.StackCount = math.min((record.StackCount or 1) + 1, normalized.MaxStacks)
 			return true, "refreshed"
 		end
 	end
@@ -257,7 +257,7 @@ function StatusService.ClearTransientStatuses(_Constants, targetUnit, reason)
 	for index = #bucket.statuses, 1, -1 do
 		local record = bucket.statuses[index]
 		local statusType = tostring(record.StatusType or ""):lower()
-		if TRANSIENT_STATUS_WHITELIST[statusType] then
+		if CLEAR_ON_DEATH_STATUS_TYPES[statusType] then
 			record.RemoveReason = reason or "clear_transient"
 			table.remove(bucket.statuses, index)
 			removed += 1

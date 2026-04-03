@@ -54,7 +54,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 	end
 
 	function helpers.getCurrentHeroArchetypeName()
-		local archetypeName = localPlayer:GetAttribute("HeroArchetype")
+		local archetypeName = constants.ResolveHeroArchetypeName(localPlayer:GetAttribute("HeroArchetype"))
 		if archetypeName and constants.HeroArchetypes[archetypeName] then
 			return archetypeName
 		end
@@ -76,9 +76,6 @@ function HeroSelectionBindings.CreateHelpers(config)
 		if abilityKey ~= constants.AbilityKeys.R then
 			return true
 		end
-		if helpers.getCurrentHeroArchetypeName() == "DeadMage" then
-			return true
-		end
 		return (localPlayer:GetAttribute("HeroLevel") or 1) >= 5
 	end
 
@@ -88,6 +85,21 @@ function HeroSelectionBindings.CreateHelpers(config)
 	end
 
 	function helpers.isAbilityReadyLocally(abilityKey)
+		local abilityRules = helpers.getCurrentAbilityRules(abilityKey)
+		if not abilityRules then
+			return false
+		end
+
+		if not helpers.isAbilityUnlockedLocally(abilityKey) then
+			return false
+		end
+
+		local currentMana = math.max(tonumber(localPlayer:GetAttribute("Mana")) or 0, 0)
+		local manaCost = math.max(tonumber(abilityRules.ManaCost) or 0, 0)
+		if currentMana < manaCost then
+			return false
+		end
+
 		return helpers.getAbilityCooldownRemaining(abilityKey) <= 0
 	end
 
@@ -113,7 +125,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 		local names = {}
 		for _, player in playersService:GetPlayers() do
 			local selectedTeam = player:GetAttribute("SelectedTeam")
-			local archetypeName = player:GetAttribute("HeroArchetype")
+			local archetypeName = constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
 			local rosterLabel = player.Name
 			if archetypeName and constants.HeroArchetypes[archetypeName] then
 				local heroConfig = constants.HeroArchetypes[archetypeName]
@@ -127,7 +139,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 
 		table.sort(names)
 		local actualCount = #names
-		local slotCount = constants.Teams.TeamSize or 1
+		local slotCount = (type(constants.ResolveTeamSize) == "function" and constants.ResolveTeamSize()) or 1
 		while #names < slotCount do
 			table.insert(names, "Empty")
 		end
@@ -148,6 +160,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 					deaths = player:GetAttribute("HeroDeaths") or 0,
 					assists = player:GetAttribute("HeroAssists") or 0,
 					destroy = player:GetAttribute("HeroDestroy") or 0,
+					healing = player:GetAttribute("HeroHealingDone") or 0,
 				})
 			end
 		end
@@ -173,6 +186,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 							deaths = tonumber(entry.Deaths) or 0,
 							assists = tonumber(entry.Assists) or 0,
 							destroy = tonumber(entry.Destroy) or 0,
+							healing = tonumber(entry.HealingDone) or 0,
 						})
 					end
 				end
@@ -192,6 +206,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 					deaths = workspaceService:GetAttribute("AiHeroDeaths") or 0,
 					assists = workspaceService:GetAttribute("AiHeroAssists") or 0,
 					destroy = workspaceService:GetAttribute("AiHeroDestroy") or 0,
+					healing = workspaceService:GetAttribute("AiHeroHealingDone") or 0,
 				})
 			end
 		end
@@ -204,17 +219,18 @@ function HeroSelectionBindings.CreateHelpers(config)
 			return teamName .. " Team\n  No players"
 		end
 
-		local lines = { teamName .. " Team", "  Player               Kills / Deaths / Assists / Destroy" }
+		local lines = { teamName .. " Team", "  Player               Kills / Deaths / Assists / Destroy / Healing" }
 		for _, entry in roster do
 			table.insert(
 				lines,
 				string.format(
-					"  %-18s %5d / %6d / %7d / %7d",
+					"  %-18s %5d / %6d / %7d / %7d / %7d",
 					entry.name,
 					entry.kills,
 					entry.deaths,
 					entry.assists,
-					entry.destroy or 0
+					entry.destroy or 0,
+					math.floor((entry.healing or 0) + 0.5)
 				)
 			)
 		end

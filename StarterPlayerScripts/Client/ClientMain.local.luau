@@ -1,5 +1,3 @@
-print("Client Main started [ROOM-PATCH-20260325-1]")
-
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
@@ -52,6 +50,47 @@ local groundTargetIndicator = nil
 local activeSkillTouchInput = nil
 local isTouchGroundTargeting = false
 local suppressSkillButtonClickUntil = 0
+local HeroAnimationBindings
+local canAttemptLocalAction
+
+local function bindCameraToCharacter(character, tag)
+	local camera = Workspace.CurrentCamera
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if camera and humanoid then
+		camera.CameraType = Enum.CameraType.Custom
+		camera.CameraSubject = humanoid
+	end
+end
+
+local function playLocalHeroActionAnimation(actionKind, abilityKey)
+	local character = localPlayer.Character
+	if not character then
+		return false
+	end
+
+	if canAttemptLocalAction and canAttemptLocalAction(actionKind, abilityKey) == false then
+		return false
+	end
+
+	if actionKind == "BasicAttack" then
+		return HeroAnimationBindings.PlayBasicAttack({
+			character = character,
+			constants = Constants,
+			heroArchetypeName = localPlayer:GetAttribute("HeroArchetype"),
+		})
+	end
+
+	if actionKind == "Ability" and abilityKey then
+		return HeroAnimationBindings.PlayAbilityAction({
+			character = character,
+			constants = Constants,
+			heroArchetypeName = localPlayer:GetAttribute("HeroArchetype"),
+			abilityKey = abilityKey,
+		})
+	end
+
+	return false
+end
 
 -- Centralized, type-safe module loading for client bindings.
 -- This prevents repeated `script.Parent:WaitForChild(...)` optional-instance warnings.
@@ -68,6 +107,7 @@ local RoomPanelBindings = requireClientModule("RoomPanelBindings")
 local MatchAndLoopBindings = requireClientModule("MatchAndLoopBindings")
 local BattleRoomEventBindings = requireClientModule("BattleRoomEventBindings")
 local BillboardBindings = requireClientModule("BillboardBindings")
+HeroAnimationBindings = requireClientModule("HeroAnimationBindings")
 local HudBarsBindings = requireClientModule("HudBarsBindings")
 local HeroHealthWatcherBindings = requireClientModule("HeroHealthWatcherBindings")
 local CombatActionButtonsBindings = requireClientModule("CombatActionButtonsBindings")
@@ -77,31 +117,25 @@ local RoomPanelRuntimeBindings = requireClientModule("RoomPanelRuntimeBindings")
 local RoomRuntimeContext = requireClientModule("RoomRuntimeContext")
 local ClientRemotes = requireClientModule("ClientRemotes")
 
-local clientRemotes = ClientRemotes.Load(ReplicatedStorage, Constants)
-if roomModeEnabled then
-	print(
-		"[ROOM-TRACE-20260325]",
-		"remote-check",
-		"create",
-		clientRemotes.createBattle ~= nil,
-		"list",
-		clientRemotes.listBattles ~= nil,
-		"join",
-		clientRemotes.joinBattle ~= nil,
-		"leave",
-		clientRemotes.leaveBattle ~= nil,
-		"select",
-		clientRemotes.selectBattleTeam ~= nil,
-		"start",
-		clientRemotes.startBattle ~= nil,
-		"claim",
-		clientRemotes.claimAiSlot ~= nil,
-		"state",
-		clientRemotes.getBattleState ~= nil,
-		"event",
-		clientRemotes.battleRoomEvent ~= nil
-	)
+localPlayer.CharacterAdded:Connect(function(character)
+	bindCameraToCharacter(character, "CharacterAdded")
+	HeroAnimationBindings.BindLocomotion({
+		character = character,
+		constants = Constants,
+		heroArchetypeName = localPlayer:GetAttribute("HeroArchetype"),
+	})
+end)
+
+if localPlayer.Character then
+	bindCameraToCharacter(localPlayer.Character, "initial")
+	HeroAnimationBindings.BindLocomotion({
+		character = localPlayer.Character,
+		constants = Constants,
+		heroArchetypeName = localPlayer:GetAttribute("HeroArchetype"),
+	})
 end
+
+local clientRemotes = ClientRemotes.Load(ReplicatedStorage, Constants)
 
 local movementHelpers = UserInputBindings.CreateMovementHelpers({
 	localPlayer = localPlayer,
@@ -205,6 +239,88 @@ local function getCurrentHeroConfig()
 	return Constants.HeroArchetypes[heroHelpers.getCurrentHeroArchetypeName()]
 end
 
+local function getLocalRootPart()
+	local character = localPlayer.Character
+	return character and character:FindFirstChild("HumanoidRootPart") or nil
+end
+
+local function resolveTargetWorldPosition(target)
+	if not target or not target.Parent then
+		return nil
+	end
+	if target:IsA("BasePart") then
+		return target.Position
+	end
+	if target:IsA("Model") then
+		local rootPart = target.PrimaryPart or target:FindFirstChild("HumanoidRootPart")
+		if rootPart and rootPart:IsA("BasePart") then
+			return rootPart.Position
+		end
+	end
+
+	return nil
+end
+
+local function resolveTargetBasePart(target)
+	if not target or not target.Parent then
+		return nil
+	end
+	if target:IsA("BasePart") then
+		return target
+	end
+	if target:IsA("Model") then
+		local rootPart = target.PrimaryPart or target:FindFirstChild("HumanoidRootPart")
+		if rootPart and rootPart:IsA("BasePart") then
+			return rootPart
+		end
+	end
+
+	return nil
+end
+
+local function getLocalTargetHitRadius(target)
+	local targetPart = resolveTargetBasePart(target)
+	if not targetPart then
+		return 0
+	end
+
+	return math.max(targetPart.Size.X, targetPart.Size.Z) * 0.5
+end
+
+local function isTargetAliveLocally(target)
+	if not target or not target.Parent then
+		return false
+	end
+
+	local model = target:IsA("Model") and target or target.Parent
+	local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		return humanoid.Health > 0
+	end
+
+	return true
+end
+
+local function getEdgeAwareDistanceToTarget(target)
+	local rootPart = getLocalRootPart()
+	local targetPart = resolveTargetBasePart(target)
+	if not rootPart or not targetPart then
+		return math.huge
+	end
+
+	local centerDistance = (
+		Vector2.new(rootPart.Position.X, rootPart.Position.Z)
+		- Vector2.new(targetPart.Position.X, targetPart.Position.Z)
+	).Magnitude
+	local targetRadius = getLocalTargetHitRadius(target)
+	local sourceRadius = math.max(2, math.max(rootPart.Size.X, rootPart.Size.Z) * 0.5)
+	return math.max(centerDistance - targetRadius - sourceRadius, 0)
+end
+
+local function isTargetInRange(maxRange, target)
+	return getEdgeAwareDistanceToTarget(target) <= (tonumber(maxRange) or 0)
+end
+
 local function getLocalTeamName()
 	local teamName = localPlayer:GetAttribute("TeamSide") or localPlayer:GetAttribute("SelectedTeam")
 	if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
@@ -226,6 +342,80 @@ end
 
 local function getEnemyBaseName()
 	return getLocalTeamName() == Constants.Teams.Red and Constants.Bases.BlueBaseName or Constants.Bases.RedBaseName
+end
+
+local function getLocalTargetTeamName(target)
+	local targetPart = resolveTargetBasePart(target)
+	if not targetPart then
+		return nil
+	end
+
+	if targetPart.Name == "HumanoidRootPart" then
+		local targetPlayer = Players:GetPlayerFromCharacter(targetPart.Parent)
+		if targetPlayer then
+			return targetPlayer:GetAttribute("TeamSide") or targetPlayer:GetAttribute("SelectedTeam")
+		end
+	end
+
+	if targetPart:GetAttribute("IsEnemyHero") == true then
+		return getLocalTeamName() == Constants.Teams.Red and Constants.Teams.Blue or Constants.Teams.Red
+	end
+
+	if targetPart:GetAttribute("IsTower") == true or targetPart:GetAttribute("IsBase") == true then
+		if string.find(targetPart.Name, "Blue", 1, true) == 1 then
+			return Constants.Teams.Blue
+		elseif string.find(targetPart.Name, "Red", 1, true) == 1 then
+			return Constants.Teams.Red
+		end
+	end
+
+	if targetPart.Name == Constants.Minions.Name then
+		return Constants.Teams.Blue
+	end
+	if targetPart.Name == Constants.Minions.RedName then
+		return Constants.Teams.Red
+	end
+
+	return nil
+end
+
+local function isEnemyTargetLocally(target)
+	local targetTeamName = getLocalTargetTeamName(target)
+	local localTeamName = getLocalTeamName()
+	return targetTeamName ~= nil and localTeamName ~= nil and targetTeamName ~= localTeamName
+end
+
+local function isFriendlyHeroTargetLocally(target)
+	local targetPart = resolveTargetBasePart(target)
+	if not targetPart or targetPart.Name ~= "HumanoidRootPart" then
+		return false
+	end
+
+	local targetTeamName = getLocalTargetTeamName(targetPart)
+	local localTeamName = getLocalTeamName()
+	return targetTeamName ~= nil and localTeamName ~= nil and targetTeamName == localTeamName
+end
+
+local function isFriendlyHeroOrMinionTargetLocally(target)
+	local targetPart = resolveTargetBasePart(target)
+	if not targetPart then
+		return false
+	end
+	if not isTargetAliveLocally(targetPart) then
+		return false
+	end
+
+	local targetTeamName = getLocalTargetTeamName(targetPart)
+	local localTeamName = getLocalTeamName()
+	if targetTeamName == nil or localTeamName == nil or targetTeamName ~= localTeamName then
+		return false
+	end
+
+	if targetPart.Name == "HumanoidRootPart" then
+		return true
+	end
+
+	return targetPart.Name == Constants.Minions.Name or targetPart.Name == Constants.Minions.RedName
 end
 
 local billboardController = BillboardBindings.CreateController({
@@ -302,6 +492,142 @@ local targetingHelpers = UserInputBindings.CreateTargetingHelpers({
 	getCurrentAbilityRules = heroHelpers.getCurrentAbilityRules,
 })
 
+local function getNearestAutoBasicAttackTarget(attackRange)
+	local bestTarget = nil
+	local bestDistance = math.huge
+	local checked = {}
+
+	local function considerTarget(candidate)
+		if not candidate or checked[candidate] then
+			return
+		end
+		checked[candidate] = true
+		if not targetingHelpers.isLockableTarget(candidate) then
+			return
+		end
+		if not isTargetAliveLocally(candidate) then
+			return
+		end
+		if not isEnemyTargetLocally(candidate) then
+			return
+		end
+
+		local edgeAwareDistance = getEdgeAwareDistanceToTarget(candidate)
+		if edgeAwareDistance <= (tonumber(attackRange) or 0) and edgeAwareDistance < bestDistance then
+			bestDistance = edgeAwareDistance
+			bestTarget = candidate
+		end
+	end
+
+	local minionFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
+	if minionFolder then
+		for _, minion in minionFolder:GetChildren() do
+			if minion:IsA("BasePart") then
+				considerTarget(minion)
+			end
+		end
+	end
+
+	local enemyHeroFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if enemyHeroFolder then
+		for _, enemyHero in enemyHeroFolder:GetChildren() do
+			if enemyHero:IsA("BasePart") then
+				considerTarget(enemyHero)
+			end
+		end
+	end
+
+	local towersFolder = Workspace:FindFirstChild(Constants.Towers.TowerFolderName)
+	if towersFolder then
+		for _, candidate in towersFolder:GetChildren() do
+			if candidate:IsA("BasePart") then
+				considerTarget(candidate)
+			end
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= localPlayer then
+			local character = player.Character
+			local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+			if rootPart and rootPart:IsA("BasePart") then
+				considerTarget(rootPart)
+			end
+		end
+	end
+
+	return bestTarget, bestDistance
+end
+
+canAttemptLocalAction = function(actionKind, abilityKey)
+	local heroConfig = getCurrentHeroConfig()
+	if not heroConfig then
+		return false
+	end
+
+	if actionKind == "BasicAttack" then
+		local attackRange = heroConfig.BasicAttackRange or Constants.Heroes.BasicAttackRange
+		local target = currentTargetInstance
+		if not target or not isTargetAliveLocally(target) or not isEnemyTargetLocally(target) then
+			local autoTarget, autoTargetDistance = getNearestAutoBasicAttackTarget(attackRange)
+			if autoTarget then
+				return true
+			end
+			return false
+		end
+
+		local inRange = isTargetInRange(attackRange, target)
+		if inRange then
+			return true
+		end
+
+		local autoTarget, autoTargetDistance = getNearestAutoBasicAttackTarget(attackRange)
+		if autoTarget then
+			return true
+		end
+
+		return false
+	end
+
+	if actionKind ~= "Ability" or not abilityKey then
+		return true
+	end
+
+	local abilityRules = heroHelpers.getCurrentAbilityRules(abilityKey)
+	if not abilityRules then
+		return false
+	end
+
+	local abilityType = abilityRules.AbilityType or abilityRules.Type
+	if abilityType == Constants.AbilityTypes.TargetedSingle
+		or abilityType == Constants.AbilityTypes.BlinkToTarget
+	then
+		local target = currentTargetInstance
+		if not target or not isTargetAliveLocally(target) or not isEnemyTargetLocally(target) then
+			return false
+		end
+		return isTargetInRange(abilityRules.CastRange or 0, target)
+	end
+
+	if abilityType == Constants.AbilityTypes.TargetedAllyBuff then
+		local target = currentTargetInstance
+		if not target or not isFriendlyHeroOrMinionTargetLocally(target) then
+			return false
+		end
+		return isTargetInRange(abilityRules.CastRange or 0, target)
+	end
+
+	if abilityType == Constants.AbilityTypes.Channeling and abilityRules.RequireTarget ~= false then
+		local target = currentTargetInstance
+		if not target or not isTargetAliveLocally(target) or not isEnemyTargetLocally(target) then
+			return false
+		end
+		return isTargetInRange(abilityRules.CastRange or 0, target)
+	end
+
+	return true
+end
+
 local groundTargetingHelpers = SkillInputBindings.CreateGroundTargetingHelpers({
 	constants = Constants,
 	workspaceService = Workspace,
@@ -310,6 +636,9 @@ local groundTargetingHelpers = SkillInputBindings.CreateGroundTargetingHelpers({
 	mouse = mouse,
 	requestCastAbility = clientRemotes.castAbility,
 	preserveMovementIfRecent = preserveMovementIfRecent,
+	playAbilityAnimation = function(abilityKey)
+		return playLocalHeroActionAnimation("Ability", abilityKey)
+	end,
 	getCurrentAbilityRules = heroHelpers.getCurrentAbilityRules,
 	isAbilityReadyLocally = heroHelpers.isAbilityReadyLocally,
 	isMatchEnded = function()
@@ -395,6 +724,9 @@ local visionHelpers = MatchAndLoopBindings.CreateVisionHelpers({
         return activeGroundTargetAbilityKey
     end,
     requestBasicAttack = clientRemotes.basicAttack,
+    playBasicAttackAnimation = function()
+        return playLocalHeroActionAnimation("BasicAttack")
+    end,
     preserveMovementIfRecent = preserveMovementIfRecent,
     hiddenVisionTargets = hiddenVisionTargets,
     getVisionEnabled = function()
@@ -510,6 +842,9 @@ SkillInputBindings.Bind({
 	syncCurrentTargetForAbilityCast = targetingHelpers.syncCurrentTargetForAbilityCast,
 	requestCastAbility = clientRemotes.castAbility,
 	preserveMovementIfRecent = preserveMovementIfRecent,
+	playAbilityAnimation = function(abilityKey)
+		return playLocalHeroActionAnimation("Ability", abilityKey)
+	end,
 	setActiveSkillTouchInput = function(inputObject)
 		activeSkillTouchInput = inputObject
 	end,
@@ -634,6 +969,12 @@ UserInputBindings.Bind({
 	isLockableTarget = targetingHelpers.isLockableTarget,
 	clearTargetAndSync = targetingHelpers.clearTargetAndSync,
 	requestBasicAttack = clientRemotes.basicAttack,
+	playBasicAttackAnimation = function()
+		return playLocalHeroActionAnimation("BasicAttack")
+	end,
+	playAbilityAnimation = function(abilityKey)
+		return playLocalHeroActionAnimation("Ability", abilityKey)
+	end,
 	isTouchGroundTargeting = function()
 		return isTouchGroundTargeting
 	end,

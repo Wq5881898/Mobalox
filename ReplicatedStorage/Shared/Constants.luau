@@ -1,5 +1,4 @@
 local Constants = {}
-print("Constants module loaded [ROOM-PATCH-20260325-1]")
 
 Constants.Remotes = {
 	FolderName = "Remotes",
@@ -108,7 +107,7 @@ Constants.DummyTarget = {
 }
 
 Constants.Heroes = {
-	DefaultArchetype = "Mage",
+	DefaultArchetype = "HumMage",
 	MaxHealth = 1000,
 	RespawnDelay = 10,
 	SpawnFolderName = "Spawns",
@@ -143,16 +142,158 @@ Constants.Heroes = {
 	SpawnHealRadius = 12,
 }
 
+-- 英雄外观模型配置（模板名方式，无需 AssetId）
+Constants.HeroModels = {
+	HumMage = {
+		TemplateName = "HumMage_Model",
+		ScaleMultiplier = 1.0,
+	},
+	OrcWarrior = {
+		TemplateName = "OrcWarrior_Model",
+		ScaleMultiplier = 1.0,
+	},
+	OrcHealer = {
+		TemplateName = "OrcHealer_Model",
+		ScaleMultiplier = 1.0,
+	},
+	ElfArcher = {
+		TemplateName = "ElfArcher_Model",
+		ScaleMultiplier = 1.0,
+	},
+	HumAssassin = {
+		TemplateName = "HumAssassin_Model",
+		ScaleMultiplier = 1.0,
+	},
+	DeadMage = {
+		TemplateName = "DeadMage_Model",
+		ScaleMultiplier = 1.0,
+	},
+}
+
+-- 武器挂载配置
+Constants.HeroWeapons = {
+	EmbeddedWeaponName = "Weapon",
+	DefaultAttachPoint = "WeaponSocket",
+}
+
+-- 动画配置（先用占位符，动画资源好了再填）
+Constants.HeroAnimations = {
+	HumMage = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
+	OrcWarrior = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
+	OrcHealer = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
+	ElfArcher = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
+	HumAssassin = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
+	DeadMage = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
+}
+
+Constants.ActionTimingDefaults = {
+	BasicAttack = {
+		Ranged = {
+			Windup = 0.2,
+			UseMarker = true,
+			MarkerName = "Fire",
+			HardRecovery = 0,
+			CanMoveAfterFire = true,
+		},
+		Melee = {
+			Windup = 0.1,
+			UseMarker = true,
+			MarkerName = "Fire",
+			HardRecovery = 0,
+			CanMoveAfterFire = true,
+		},
+	},
+	Abilities = {
+		Default = {
+			CastLeadTime = 0.15,
+			UseMarker = true,
+			MarkerName = "Fire",
+			HardRecovery = 0,
+			CanMoveAfterFire = true,
+			InterruptOnMoveBeforeCommit = true,
+			CooldownStartsAt = "Commit",
+		},
+		Channeling = {
+			CastLeadTime = 0.2,
+			UseMarker = true,
+			MarkerName = "Fire",
+			HardRecovery = 0,
+			CanMoveAfterFire = false,
+			InterruptOnMoveBeforeCommit = true,
+			CooldownStartsAt = "Commit",
+		},
+	},
+}
+
 Constants.Teams = {
 	Red = "Red",
 	Blue = "Blue",
 	Default = "Red",
-	TeamSize = 1,
-	ModeLabel = "1v1",
 }
 
 Constants.Rooms = {
 	Enabled = true,
+	DefaultModeKey = "1v1",
 	LobbySpawnPartName = "NeutralSpawn",
 	StartPointModelName = "StartPoint",
 	RoomNamePrefix = "mobalox",
@@ -160,7 +301,7 @@ Constants.Rooms = {
 	EmptyRoomDestroyDelay = 60,
 	PostMatchReturnDelay = 30,
 	AllowSpectateWhenNoAi = true,
-	DefaultAiHeroArchetype = "Mage",
+	DefaultAiHeroArchetype = "HumMage",
 	Modes = {
 		["1v1"] = {
 			ModeLabel = "1v1",
@@ -177,14 +318,101 @@ Constants.Rooms = {
 	},
 }
 
-Constants.HeroArchetypeOrder = { "Mage", "OrcWarrior", "ElfArcher", "HumAssassin", "DeadMage" }
+Constants.LegacyHeroArchetypeAliases = {
+	Mage = "HumMage",
+}
+
+function Constants.ResolveHeroArchetypeName(archetypeName)
+	if type(archetypeName) ~= "string" or archetypeName == "" then
+		return nil
+	end
+
+	return Constants.LegacyHeroArchetypeAliases[archetypeName] or archetypeName
+end
+
+function Constants.ResolveRoomModeConfig(modeKey)
+	local resolvedModeKey = modeKey
+	if type(resolvedModeKey) ~= "string" or resolvedModeKey == "" then
+		resolvedModeKey = Constants.Rooms and Constants.Rooms.DefaultModeKey or "1v1"
+	end
+
+	local roomModes = Constants.Rooms and Constants.Rooms.Modes
+	if type(roomModes) ~= "table" then
+		return nil
+	end
+
+	return roomModes[resolvedModeKey]
+end
+
+function Constants.ResolveModeLabel(modeKey)
+	local roomMode = Constants.ResolveRoomModeConfig(modeKey)
+	if roomMode and type(roomMode.ModeLabel) == "string" and roomMode.ModeLabel ~= "" then
+		return roomMode.ModeLabel
+	end
+
+	return Constants.Rooms and Constants.Rooms.DefaultModeKey or "1v1"
+end
+
+function Constants.ResolveTeamSize(modeKey)
+	local roomMode = Constants.ResolveRoomModeConfig(modeKey)
+	if roomMode and tonumber(roomMode.TeamSize) then
+		return tonumber(roomMode.TeamSize)
+	end
+
+	local defaultModeKey = Constants.Rooms and Constants.Rooms.DefaultModeKey or "1v1"
+	local defaultMode = Constants.ResolveRoomModeConfig(defaultModeKey)
+	if defaultMode and tonumber(defaultMode.TeamSize) then
+		return tonumber(defaultMode.TeamSize)
+	end
+
+	return 1
+end
+
+local function shallowCopyTable(source)
+	if type(source) ~= "table" then
+		return {}
+	end
+
+	local result = {}
+	for key, value in source do
+		result[key] = value
+	end
+	return result
+end
+
+local function mergeTableInto(target, source)
+	if type(target) ~= "table" or type(source) ~= "table" then
+		return target
+	end
+
+	for key, value in source do
+		target[key] = value
+	end
+
+	return target
+end
+
+local function resolveHeroConfigFromInput(heroConfigOrName)
+	if type(heroConfigOrName) == "table" then
+		return heroConfigOrName
+	end
+
+	local archetypeName = Constants.ResolveHeroArchetypeName(heroConfigOrName)
+	if not archetypeName then
+		return nil
+	end
+
+	return Constants.HeroArchetypes and Constants.HeroArchetypes[archetypeName] or nil
+end
+
+Constants.HeroArchetypeOrder = { "HumMage", "OrcWarrior", "OrcHealer", "ElfArcher", "HumAssassin", "DeadMage" }
 
 Constants.HeroArchetypes = {
-	Mage = {
+	HumMage = {
 		DisplayName = "Hum Mage",
 		AttackStyle = Constants.AttackStyles.Ranged,
 		MaxHealth = 400,
-		BasicAttackRange = 12,
+		BasicAttackRange = 28,
 		BasicAttackDamage = 20,
 		WalkSpeed = 16,
 		MaxMana = 200,
@@ -288,11 +516,91 @@ Constants.HeroArchetypes = {
 			},
 		},
 	},
+	OrcHealer = {
+		DisplayName = "Orc Healer",
+		AttackStyle = Constants.AttackStyles.Ranged,
+		MaxHealth = 480,
+		BasicAttackRange = 24,
+		BasicAttackDamage = 18,
+		WalkSpeed = 16,
+		MaxMana = 240,
+		ManaRegen = 14,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.TargetedAllyBuff,
+				CooldownTime = 8,
+				ManaCost = 15,
+				CastRange = 24,
+				BuffAmount = 18,
+				Duration = 20,
+				StatusEffects = {
+					{
+						Key = "AttackBuff",
+						StatusType = Constants.StatusTypes.Buff,
+						Duration = 20,
+						NumericValue = 18,
+						MaxStacks = 1,
+						DisplayPriority = 40,
+					},
+				},
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(40, 145, 75),
+				Visual = {
+					PartName = "OrcHealerQBuffFx",
+					Size = Vector3.new(2.4, 2.4, 2.4),
+					Color = Color3.fromRGB(35, 145, 70),
+					StartOffset = 0,
+					StepDistance = 0,
+					StepCount = 1,
+					StepTime = 0.02,
+				},
+			},
+			E = {
+				Type = Constants.AbilityTypes.FacingWaveHeal,
+				CooldownTime = 10,
+				ManaCost = 20,
+				Heal = 110,
+				CastRange = 22,
+				ConeAngle = 70,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(80, 220, 120),
+				Visual = {
+					PartName = "OrcHealerEFx",
+					Size = Vector3.new(2.8, 2.8, 2.8),
+					Color = Color3.fromRGB(80, 255, 120),
+					StartOffset = 4,
+					StepDistance = 3.2,
+					StepCount = 6,
+					StepTime = 0.025,
+				},
+			},
+			R = {
+				Type = Constants.AbilityTypes.SelfCenteredAoeHeal,
+				CooldownTime = 18,
+				ManaCost = 35,
+				Heal = 220,
+				Radius = 18,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(110, 255, 170),
+				IndicatorColor = Color3.fromRGB(110, 255, 170),
+				ImpactColor = Color3.fromRGB(150, 255, 190),
+				Visual = {
+					PartName = "OrcHealerRFx",
+					Size = Vector3.new(3.6, 3.6, 3.6),
+					Color = Color3.fromRGB(110, 255, 170),
+					StartOffset = 0,
+					StepDistance = 0,
+					StepCount = 1,
+					StepTime = 0.02,
+				},
+			},
+		},
+	},
 	ElfArcher = {
 		DisplayName = "Elf Archer",
 		AttackStyle = Constants.AttackStyles.Ranged,
 		MaxHealth = 350,
-		BasicAttackRange = 12,
+		BasicAttackRange = 28,
 		BasicAttackDamage = 25,
 		WalkSpeed = 16,
 		MaxMana = 100,
@@ -365,7 +673,7 @@ Constants.HeroArchetypes = {
 		DisplayName = "Hum Assassin",
 		AttackStyle = Constants.AttackStyles.Melee,
 		MaxHealth = 500,
-		BasicAttackRange = 7,
+		BasicAttackRange = 14,
 		BasicAttackDamage = 40,
 		BasicAttackCooldown = 0.7,
 		WalkSpeed = 18,
@@ -445,7 +753,7 @@ Constants.HeroArchetypes = {
 		DisplayName = "Dead Mage",
 		AttackStyle = Constants.AttackStyles.Ranged,
 		MaxHealth = 520,
-		BasicAttackRange = 12,
+		BasicAttackRange = 28,
 		BasicAttackDamage = 18,
 		WalkSpeed = 16,
 		MaxMana = 240,
@@ -586,7 +894,59 @@ function Constants.ResolveHeroAbilityConfig(heroConfig, abilityKey)
 	return normalizeAbilityConfig(abilityConfigs[abilityKey])
 end
 
+function Constants.ResolveHeroBasicAttackActionConfig(heroConfigOrName)
+	local heroConfig = resolveHeroConfigFromInput(heroConfigOrName)
+	local attackStyle = heroConfig and heroConfig.AttackStyle or Constants.AttackStyles.Melee
+	local styleDefaults = attackStyle == Constants.AttackStyles.Ranged
+		and Constants.ActionTimingDefaults.BasicAttack.Ranged
+		or Constants.ActionTimingDefaults.BasicAttack.Melee
+
+	local resolved = shallowCopyTable(styleDefaults)
+	resolved.AttackInterval = tonumber(
+		heroConfig and heroConfig.BasicAttackCooldown
+			or Constants.Heroes.BasicAttackCooldown
+			or 1.0
+	) or 1.0
+
+	mergeTableInto(resolved, heroConfig and heroConfig.BasicAttackAction)
+	resolved.Windup = math.max(tonumber(resolved.Windup) or 0, 0)
+	resolved.CastPoint = math.max(tonumber(resolved.CastPoint) or resolved.Windup, 0)
+	resolved.AttackInterval = math.max(tonumber(resolved.AttackInterval) or 0, 0)
+	resolved.HardRecovery = math.max(tonumber(resolved.HardRecovery) or 0, 0)
+	resolved.CanMoveAfterFire = resolved.CanMoveAfterFire ~= false
+	resolved.UseMarker = resolved.UseMarker ~= false
+	resolved.MarkerName = tostring(resolved.MarkerName or "Fire")
+	return resolved
+end
+
+function Constants.ResolveHeroAbilityActionConfig(heroConfigOrName, abilityKey)
+	local heroConfig = resolveHeroConfigFromInput(heroConfigOrName)
+	local abilityConfig = Constants.ResolveHeroAbilityConfig(heroConfig, abilityKey)
+	if type(abilityConfig) ~= "table" then
+		return shallowCopyTable(Constants.ActionTimingDefaults.Abilities.Default)
+	end
+
+	local abilityType = abilityConfig.AbilityType or abilityConfig.Type
+	local baseDefaults = Constants.ActionTimingDefaults.Abilities.Default
+	if abilityType == Constants.AbilityTypes.Channeling then
+		baseDefaults = Constants.ActionTimingDefaults.Abilities.Channeling
+	end
+
+	local resolved = shallowCopyTable(baseDefaults)
+	mergeTableInto(resolved, abilityConfig.Action)
+	resolved.CastLeadTime = math.max(tonumber(resolved.CastLeadTime) or 0, 0)
+	resolved.CastPoint = math.max(tonumber(resolved.CastPoint) or resolved.CastLeadTime, 0)
+	resolved.HardRecovery = math.max(tonumber(resolved.HardRecovery) or 0, 0)
+	resolved.CanMoveAfterFire = resolved.CanMoveAfterFire ~= false
+	resolved.InterruptOnMoveBeforeCommit = resolved.InterruptOnMoveBeforeCommit ~= false
+	resolved.CooldownStartsAt = resolved.CooldownStartsAt or "Commit"
+	resolved.UseMarker = resolved.UseMarker ~= false
+	resolved.MarkerName = tostring(resolved.MarkerName or "Fire")
+	return resolved
+end
+
 function Constants.GetHeroAbilityConfig(archetypeName, abilityKey)
+	archetypeName = Constants.ResolveHeroArchetypeName(archetypeName)
 	if not archetypeName or not Constants.HeroArchetypes then
 		return nil
 	end
@@ -601,7 +961,7 @@ function Constants.GetDefaultAbilityConfig(abilityKey)
 		return abilityConfig
 	end
 
-	return Constants.GetHeroAbilityConfig("Mage", abilityKey)
+	return Constants.GetHeroAbilityConfig("HumMage", abilityKey)
 end
 
 function Constants.ValidateAbilityConfig(heroName, abilityKey, abilityConfig)
@@ -609,7 +969,7 @@ function Constants.ValidateAbilityConfig(heroName, abilityKey, abilityConfig)
 end
 
 local defaultArchetypeName = Constants.Heroes.DefaultArchetype
-local defaultArchetype = Constants.HeroArchetypes[defaultArchetypeName] or Constants.HeroArchetypes.Mage
+local defaultArchetype = Constants.HeroArchetypes[defaultArchetypeName] or Constants.HeroArchetypes.HumMage
 local defaultAbilities = (defaultArchetype and (defaultArchetype.AbilityConfigs or defaultArchetype.Abilities)) or {}
 
 -- Legacy compatibility alias: points to configured default archetype, not hard-coded Mage.
@@ -627,7 +987,7 @@ Constants.EnemyHero = {
 	FolderName = "Heroes",
 	SpawnFolderName = "Spawns",
 	SpawnPartName = "BlueSpawn",
-	ArchetypeName = "Mage",
+	ArchetypeName = "HumMage",
 	PrimaryAbilityKey = "Q",
 	MaxHealth = 500,
 	RespawnDelay = 10,

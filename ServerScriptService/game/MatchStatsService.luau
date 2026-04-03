@@ -80,6 +80,7 @@ function MatchStatsService.RecordHeal(_Constants, sourceActor, amount)
 	if sourcePlayer then
 		local entry = ensureEntry(sourcePlayer.UserId, sourcePlayer:GetAttribute("TeamSide") or sourcePlayer:GetAttribute("SelectedTeam"))
 		entry.HealingDone += value
+		sourcePlayer:SetAttribute("HeroHealingDone", (sourcePlayer:GetAttribute("HeroHealingDone") or 0) + value)
 	end
 end
 

@@ -76,7 +76,7 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	heroSelectMode.TextColor3 = Color3.fromRGB(180, 220, 255)
 	heroSelectMode.TextScaled = true
 	heroSelectMode.Font = Enum.Font.GothamBold
-	heroSelectMode.Text = constants.Teams.ModeLabel or "1v1"
+	heroSelectMode.Text = (type(constants.ResolveModeLabel) == "function" and constants.ResolveModeLabel()) or "1v1"
 	heroSelectMode.Parent = heroSelectFrame
 
 	local teamRedButton = Instance.new("TextButton")

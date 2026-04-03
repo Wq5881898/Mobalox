@@ -50,11 +50,12 @@ local function ensurePlayerRoster(player, Constants)
 	local rosterEntry = rosterByUserId[player.UserId]
 	if rosterEntry then
 		if rosterEntry.HeroArchetype == nil then
-			local selectedArchetype = player:GetAttribute("HeroArchetype")
+			local selectedArchetype = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
 			if selectedArchetype and Constants.HeroArchetypes[selectedArchetype] then
 				rosterEntry.HeroArchetype = selectedArchetype
 			end
 		end
+		rosterEntry.HeroArchetype = Constants.ResolveHeroArchetypeName(rosterEntry.HeroArchetype) or rosterEntry.HeroArchetype
 		return rosterEntry
 	end
 
@@ -63,7 +64,7 @@ local function ensurePlayerRoster(player, Constants)
 		ControllerType = "Player",
 		Player = player,
 		Team = player:GetAttribute("SelectedTeam"),
-		HeroArchetype = player:GetAttribute("HeroArchetype"),
+		HeroArchetype = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype")),
 	}
 	rosterByUserId[player.UserId] = rosterEntry
 	syncPlayerIdentity(player)
@@ -109,7 +110,7 @@ local function syncAiRoster(Constants)
 		return
 	end
 
-	local teamSize = Constants.Teams.TeamSize or 1
+	local teamSize = (type(Constants.ResolveTeamSize) == "function" and Constants.ResolveTeamSize()) or 1
 	local redCount = countPlayersOnTeam(Constants.Teams.Red)
 	local blueCount = countPlayersOnTeam(Constants.Teams.Blue)
 	local redVacancy = math.max(teamSize - redCount, 0)
@@ -172,6 +173,7 @@ local function finalizeSelections(Constants)
 		local assignedTeam = getAutoBalancedTeam(Constants, redCount, blueCount)
 		local rosterEntry = ensurePlayerRoster(player, Constants)
 		rosterEntry.Team = assignedTeam
+		rosterEntry.HeroArchetype = Constants.ResolveHeroArchetypeName(rosterEntry.HeroArchetype)
 		if rosterEntry.HeroArchetype == nil or not Constants.HeroArchetypes[rosterEntry.HeroArchetype] then
 			rosterEntry.HeroArchetype = Constants.Heroes.DefaultArchetype
 			player:SetAttribute("HeroArchetype", rosterEntry.HeroArchetype)
@@ -186,6 +188,7 @@ local function finalizeSelections(Constants)
 
 	for _, player in Players:GetPlayers() do
 		local rosterEntry = ensurePlayerRoster(player, Constants)
+		rosterEntry.HeroArchetype = Constants.ResolveHeroArchetypeName(rosterEntry.HeroArchetype)
 		if rosterEntry.HeroArchetype == nil or not Constants.HeroArchetypes[rosterEntry.HeroArchetype] then
 			rosterEntry.HeroArchetype = Constants.Heroes.DefaultArchetype
 			player:SetAttribute("HeroArchetype", rosterEntry.HeroArchetype)
@@ -303,6 +306,7 @@ function MatchService.SetPlayerHeroArchetype(Constants, player, archetypeName)
 		return
 	end
 
+	archetypeName = Constants.ResolveHeroArchetypeName(archetypeName)
 	local rosterEntry = ensurePlayerRoster(player, Constants)
 	rosterEntry.HeroArchetype = archetypeName
 	player:SetAttribute("UnitHeroArchetype", archetypeName)
@@ -329,7 +333,7 @@ function MatchService.SetSelectedTeam(Constants, player, teamName)
 
 	local rosterEntry = ensurePlayerRoster(player, Constants)
 	if rosterEntry.Team ~= teamName
-		and countPlayersOnTeam(teamName, player) >= (Constants.Teams.TeamSize or math.huge)
+		and countPlayersOnTeam(teamName, player) >= ((type(Constants.ResolveTeamSize) == "function" and Constants.ResolveTeamSize()) or math.huge)
 	then
 		return false, "team_full"
 	end

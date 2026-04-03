@@ -19,6 +19,7 @@ function MatchAndLoopBindings.CreateVisionHelpers(config)
 	local getMatchEnded = config.getMatchEnded
 	local getActiveGroundTargetAbilityKey = config.getActiveGroundTargetAbilityKey
 	local requestBasicAttack = config.requestBasicAttack
+	local playBasicAttackAnimation = config.playBasicAttackAnimation
 	local preserveMovementIfRecent = config.preserveMovementIfRecent
 	local hiddenVisionTargets = config.hiddenVisionTargets
 	local getVisionEnabled = config.getVisionEnabled
@@ -364,8 +365,10 @@ function MatchAndLoopBindings.CreateVisionHelpers(config)
 		if currentTarget and not isTargetAliveForSelection(currentTarget) then
 			clearTargetAndSync()
 		end
+		if playBasicAttackAnimation and playBasicAttackAnimation() == false then
+			return
+		end
 		requestBasicAttack:FireServer()
-		preserveMovementIfRecent()
 	end
 
 	local function setTargetVisibleForVision(target, isVisible)
@@ -604,7 +607,7 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 		heroSelectTitle.Text = "Select Team & Hero"
 		heroSelectMode.Text = string.format(
 			"%s  |  Team: %s",
-			constants.Teams.ModeLabel or "1v1",
+			(type(constants.ResolveModeLabel) == "function" and constants.ResolveModeLabel()) or "1v1",
 			localPlayer:GetAttribute("SelectedTeam") or "Unassigned"
 		)
 
@@ -621,8 +624,9 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 		teamBlueButton.BackgroundColor3 = selectedTeam == constants.Teams.Blue
 			and Color3.fromRGB(85, 110, 180)
 			or Color3.fromRGB(60, 80, 140)
-		local redFull = redCount >= (constants.Teams.TeamSize or 1) and selectedTeam ~= constants.Teams.Red
-		local blueFull = blueCount >= (constants.Teams.TeamSize or 1) and selectedTeam ~= constants.Teams.Blue
+		local resolvedTeamSize = (type(constants.ResolveTeamSize) == "function" and constants.ResolveTeamSize()) or 1
+		local redFull = redCount >= resolvedTeamSize and selectedTeam ~= constants.Teams.Red
+		local blueFull = blueCount >= resolvedTeamSize and selectedTeam ~= constants.Teams.Blue
 		teamRedButton.Active = canSelectTeam() and not redFull
 		teamRedButton.AutoButtonColor = canSelectTeam() and not redFull
 		teamBlueButton.Active = canSelectTeam() and not blueFull

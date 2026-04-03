@@ -145,6 +145,41 @@ function UserInputBindings.CreateTargetingHelpers(config)
 
 	local helpers = {}
 
+	local function getLocalTeamName()
+		local teamName = localPlayer:GetAttribute("TeamSide") or localPlayer:GetAttribute("SelectedTeam")
+		if teamName == constants.Teams.Red or teamName == constants.Teams.Blue then
+			return teamName
+		end
+		return constants.Teams.Default or constants.Teams.Red
+	end
+
+	local function getFriendlyMinionName()
+		return getLocalTeamName() == constants.Teams.Red and constants.Minions.RedName or constants.Minions.Name
+	end
+
+	local function getFriendlyTowerNames()
+		return getLocalTeamName() == constants.Teams.Red
+			and (constants.Towers.RedTowerNames or {})
+			or (constants.Towers.BlueTowerNames or {})
+	end
+
+	local function getFriendlyBaseName()
+		return getLocalTeamName() == constants.Teams.Red and constants.Bases.RedBaseName or constants.Bases.BlueBaseName
+	end
+
+	local function isFriendlyPlayerHeroRootPart(target)
+		if not target or target.Name ~= "HumanoidRootPart" then
+			return false
+		end
+		local character = target.Parent
+		local player = character and playersService:GetPlayerFromCharacter(character)
+		if not player then
+			return false
+		end
+		local playerTeam = player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")
+		return playerTeam == getLocalTeamName()
+	end
+
 	local function getAllEnemyVisionHeroes()
 		local targets = {}
 		local heroesFolder = workspaceService:FindFirstChild(constants.EnemyHero.FolderName)
@@ -174,7 +209,15 @@ function UserInputBindings.CreateTargetingHelpers(config)
 			return true
 		end
 
+		if target.Name == getFriendlyMinionName() then
+			return true
+		end
+
 		if target.Name == "HumanoidRootPart" and isEnemyPlayerHeroRootPart(target) then
+			return true
+		end
+
+		if target.Name == "HumanoidRootPart" and isFriendlyPlayerHeroRootPart(target) then
 			return true
 		end
 
@@ -188,9 +231,18 @@ function UserInputBindings.CreateTargetingHelpers(config)
 					return true
 				end
 			end
+			for _, towerName in getFriendlyTowerNames() do
+				if towerName == target.Name then
+					return true
+				end
+			end
 		end
 
 		if target:GetAttribute("IsBase") == true and target.Name == getEnemyBaseName() then
+			return true
+		end
+
+		if target:GetAttribute("IsBase") == true and target.Name == getFriendlyBaseName() then
 			return true
 		end
 
@@ -251,7 +303,11 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		end
 
 		local abilityType = abilityRules.Type or constants.AbilityTypes.TargetedSingle
-		if abilityType ~= constants.AbilityTypes.TargetedSingle then
+		local needsLockedTarget = abilityType == constants.AbilityTypes.TargetedSingle
+			or abilityType == constants.AbilityTypes.BlinkToTarget
+			or abilityType == constants.AbilityTypes.TargetedAllyBuff
+			or (abilityType == constants.AbilityTypes.Channeling and abilityRules.RequireTarget ~= false)
+		if not needsLockedTarget then
 			return
 		end
 
@@ -326,11 +382,11 @@ function UserInputBindings.CreateTargetingHelpers(config)
 
 		for _, player in playersService:GetPlayers() do
 			if player ~= localPlayer then
-				local enemyCharacter = player.Character
-				local enemyHumanoid = enemyCharacter and enemyCharacter:FindFirstChildOfClass("Humanoid")
-				local enemyRootPart = enemyCharacter and enemyCharacter:FindFirstChild("HumanoidRootPart")
-				if enemyRootPart and enemyHumanoid then
-					considerTarget(enemyRootPart, enemyHumanoid.Health)
+				local character = player.Character
+				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+				local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+				if rootPart and humanoid then
+					considerTarget(rootPart, humanoid.Health)
 				end
 			end
 		end
@@ -555,6 +611,8 @@ function UserInputBindings.Bind(config)
 	local isLockableTarget = config.isLockableTarget
 	local clearTargetAndSync = config.clearTargetAndSync
 	local requestBasicAttack = config.requestBasicAttack
+	local playBasicAttackAnimation = config.playBasicAttackAnimation
+	local playAbilityAnimation = config.playAbilityAnimation
 	local isTouchGroundTargeting = config.isTouchGroundTargeting
 	local getActiveSkillTouchInput = config.getActiveSkillTouchInput
 	local setActiveSkillTouchInput = config.setActiveSkillTouchInput
@@ -598,14 +656,24 @@ function UserInputBindings.Bind(config)
 
 		if input.KeyCode == Enum.KeyCode.Q then
 			print("Client pressed Q")
+			if not isAbilityReadyLocally(constants.AbilityKeys.Q) then
+				return
+			end
 			syncCurrentTargetForAbilityCast(constants.AbilityKeys.Q)
+			if playAbilityAnimation and playAbilityAnimation(constants.AbilityKeys.Q) == false then
+				return
+			end
 			requestCastAbility:FireServer(constants.AbilityKeys.Q)
-			preserveMovementIfRecent()
 		elseif input.KeyCode == Enum.KeyCode.E then
 			print("Client pressed E")
+			if not isAbilityReadyLocally(constants.AbilityKeys.E) then
+				return
+			end
 			syncCurrentTargetForAbilityCast(constants.AbilityKeys.E)
+			if playAbilityAnimation and playAbilityAnimation(constants.AbilityKeys.E) == false then
+				return
+			end
 			requestCastAbility:FireServer(constants.AbilityKeys.E)
-			preserveMovementIfRecent()
 		elseif input.KeyCode == Enum.KeyCode.R and isAbilityUnlockedLocally(constants.AbilityKeys.R) then
 			print("Client pressed R")
 			local useGroundTargeting = shouldUseGroundTargeting(constants.AbilityKeys.R)
@@ -616,8 +684,13 @@ function UserInputBindings.Bind(config)
 					beginGroundTargeting(constants.AbilityKeys.R, false)
 				end
 			else
+				if not isReady then
+					return
+				end
+				if playAbilityAnimation and playAbilityAnimation(constants.AbilityKeys.R) == false then
+					return
+				end
 				requestCastAbility:FireServer(constants.AbilityKeys.R)
-				preserveMovementIfRecent()
 			end
 		elseif input.KeyCode == Enum.KeyCode.One then
 			requestUpgradeAbility:FireServer(constants.AbilityKeys.Q)
@@ -649,8 +722,10 @@ function UserInputBindings.Bind(config)
 			end
 
 			print("Client basic attack")
+			if playBasicAttackAnimation and playBasicAttackAnimation() == false then
+				return
+			end
 			requestBasicAttack:FireServer()
-			preserveMovementIfRecent()
 		end
 	end)
 

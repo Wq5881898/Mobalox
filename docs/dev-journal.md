@@ -3764,3 +3764,504 @@ Files:
 
 - `docs/phase_5_work_guide.md`
 - `docs/dev-journal.md`
+## 2026-03-31 Formal Hero Replacement And R15 Movement Acceptance
+
+Date:
+
+- 2026-03-31
+
+Goal:
+
+- This slice had one explicit acceptance target:
+  - design one R15 hero model with skeleton and animation
+  - after selecting the specified hero and entering the game, the role is correctly replaced
+  - the camera follows into battle
+  - the player can control movement
+  - the role can display normal locomotion (`Idle`, `Walk/Run`)
+- If those conditions are met, this round is considered passed.
+
+What changed formally in this round:
+
+1. Formal hero-model mapping was introduced.
+- `ReplicatedStorage/Shared/Constants.luau`
+- Added `Constants.HeroModels` as the formal mapping from `HeroArchetype` to model template name.
+- Added `Constants.HeroAnimations` as a forward-looking configuration entry for later animation asset hookup.
+
+2. Formal runtime replacement pipeline was introduced in `HeroService`.
+- `ServerScriptService/game/HeroService.luau`
+- After hero selection, `player:LoadCharacter()` is still the unified trigger point.
+- In `CharacterAdded -> setupCharacter(...)`, the service now:
+  - reads `player:GetAttribute("HeroArchetype")`
+  - reads `Constants.HeroModels[archetype]`
+  - loads the template from fixed directory `ServerStorage.Heroes`
+  - clones the template and assigns it as the new live character
+  - runs the normal hero initialization on the replaced role
+- This is now the formal replacement path under test.
+
+3. Camera follow protection was added on client startup and character replacement.
+- `StarterPlayerScripts/Client/ClientMain.local.luau`
+- On `CharacterAdded`, the client explicitly rebinds:
+  - `CurrentCamera.CameraType = Custom`
+  - `CurrentCamera.CameraSubject = character.Humanoid`
+- Purpose: avoid the common failure where the role is replaced successfully on server, but camera still tracks the old character or stays outside the battlefield.
+
+Problems encountered, root causes, and current handling:
+
+### 1. Selected hero was not actually replaced
+
+Symptom:
+- Player selected the target hero, but entered the game still using the default Roblox role.
+
+Common causes discovered in this round:
+- The replacement logic was not triggered from the actual respawn path.
+- Hero archetype was not yet written or not read in the `CharacterAdded` chain.
+- Template resolution was unstable because temporary test logic searched multiple places.
+
+What we changed:
+- Standardized the entry point to `player:LoadCharacter()`.
+- Standardized replacement inside `HeroService.setupCharacter(...)`.
+- Removed template scanning and fixed template source to `ServerStorage.Heroes` only.
+
+Practical lesson:
+- Future debugging should first verify this chain in order:
+  1. Was `HeroArchetype` written on the player?
+  2. Did `player:LoadCharacter()` run?
+  3. Did `CharacterAdded` reach `setupCharacter(...)`?
+  4. Did `Constants.HeroModels[archetype]` resolve?
+  5. Does `ServerStorage.Heroes.<TemplateName>` exist as a valid `Model`?
+
+### 2. Role was replaced, but camera did not follow into battle
+
+Symptom:
+- Server-side replacement succeeded, but the client camera remained outside the battlefield or stayed on the old role.
+
+Root cause:
+- Runtime character replacement is more fragile than Roblox's default first-spawn path.
+- After `player.Character = newChar`, the client camera may not automatically retarget the new humanoid reliably.
+
+What we changed:
+- Added explicit client-side camera rebinding in `ClientMain` on `CharacterAdded`.
+
+Practical lesson:
+- If replacement visually succeeded but player perspective is wrong, do not start by suspecting movement or combat logic.
+- First confirm whether `CurrentCamera.CameraSubject` is the new character's `Humanoid`.
+
+### 3. Camera followed, but role could not be controlled normally
+
+Symptom:
+- After replacement, the camera entered battle, but the player could not move correctly or movement behavior was unstable.
+
+Root causes discovered in this round:
+- Replacement re-entry created repeated `CharacterAdded -> replace -> CharacterAdded` loops.
+- Runtime replacement could leave physical settings in a bad state if the cloned model still contained anchored or collidable visual parts.
+- Old-character destruction and new-character assignment timing could interfere with stable control.
+
+What we changed:
+- Added template re-entry guard using `HeroTemplateName`.
+- Added `HeroSetupDone` initialization guard to reduce duplicate setup.
+- Normalized cloned character physics:
+  - all parts unanchored
+  - `HumanoidRootPart` kept as root
+  - non-root parts made non-collidable / massless for the current replacement path
+- Explicitly set network ownership on the new root part.
+
+Practical lesson:
+- If camera is correct but movement control is broken, check these in order:
+  1. Is replacement looping?
+  2. Does the new model have `Humanoid` and `HumanoidRootPart`?
+  3. Are any visual parts still anchored?
+  4. Is the root part physically valid and owned by the player?
+
+### 4. Role could move, but joints did not animate
+
+Symptom:
+- The hero could move across the map, but the body stayed stiff and did not play locomotion.
+
+This was the longest debugging branch in this round.
+
+Root causes discovered:
+- Replacing a character at runtime is not equivalent to spawning through `StarterCharacter`.
+- Even when the model, skeleton, and `Animator` existed, locomotion could still fail if the role did not have a working animation driver.
+- For custom rigs, several sub-causes were observed during testing:
+  - missing `Animate`
+  - non-standard R6 joint naming during earlier experiments
+  - model structure looked correct but was not initialized the same way as Roblox's default spawn path
+
+What we learned clearly:
+- A model being movable does not prove that the animation pipeline is valid.
+- A model working under `StarterCharacter` does not prove it will behave the same after runtime replacement.
+- The safest baseline is still Roblox-standard character initialization behavior.
+
+Current code response:
+- The formal code now ensures the replaced role has:
+  - `Humanoid`
+  - `HumanoidRootPart`
+  - `Animator`
+- The current replacement path also attempts to preserve locomotion startup by copying `Animate` from the source character when needed.
+
+Important engineering conclusion from this round:
+- Copying `Animate` from the temporary source character is a transitional compatibility measure, not the final best practice.
+- The stable long-term direction is:
+  - use a standard Roblox-compatible character skeleton baseline
+  - avoid relying on ad-hoc runtime whole-character replacement as the final production pattern
+  - prefer a standard base character plus hero appearance / weapon / animation package layering
+
+Current acceptance boundary for this round:
+- This round is considered successful if the specified hero can:
+  - be selected
+  - be replaced correctly on battle entry
+  - be viewed through the correct camera
+  - be controlled normally
+  - play normal locomotion (`Idle`, `Walk/Run`)
+- Full hero production pipeline (weapon mount, custom attack/cast animation, full asset layering, final best-practice character architecture) is intentionally left for later slices.
+
+Fast debug checklist for future "hero not replaced / not moving / not animating" issues:
+
+1. Replacement
+- Check `HeroArchetype` on player.
+- Check `Constants.HeroModels` entry.
+- Check `ServerStorage.Heroes.<TemplateName>`.
+- Check whether `player:LoadCharacter()` was called.
+- Check whether `setupCharacter(...)` executed.
+
+2. Camera
+- Check whether the client rebound `CurrentCamera.CameraSubject` to the new humanoid.
+
+3. Control
+- Check `Humanoid`, `HumanoidRootPart`, anchoring, collisions, and root ownership.
+- Check that replacement is not happening repeatedly.
+
+4. Locomotion animation
+- Check `Animator`.
+- Check `Animate`.
+- Check whether the model is using a Roblox-standard rig path.
+- If the same model works in `StarterCharacter` but not after runtime replacement, focus on initialization path differences first, not on combat logic.
+
+Bottom-line lessons:
+
+- Runtime role replacement is easy to make "look successful" while still breaking camera, control, or locomotion.
+- "Can move" and "can animate" are separate acceptance criteria and must be tested separately.
+- For future hero work, always verify in this order:
+  - replacement
+  - camera
+  - movement control
+  - locomotion animation
+  - combat/skill presentation
+
+## 2026-03-31 Formal Hero Animation Binding Closure: Stiff Character On Battle Entry
+
+Date:
+
+- 2026-03-31
+
+Problem:
+
+- The hero template was correctly replaced when entering battle.
+- The camera followed correctly, and the character could move.
+- But after battle entry the character remained stiff: no `Idle`, no `Walk/Run`, visually sliding with rigid legs.
+
+Why this happened:
+
+1. Successful character replacement did not mean the animation system was formally connected.
+- The formal runtime path already solved:
+  - `HeroArchetype -> template selection`
+  - `ServerStorage.Heroes -> template clone`
+  - `player.Character = newChar`
+  - camera follow and movement control
+- But the animation layer still did not have a stable, hero-specific locomotion binding.
+
+2. The old path still depended on the default character's `Animate` as a compatibility fallback.
+- `HeroService.ensureAnimateScript(...)` copied `Animate` from the default source character when the new role did not already contain one.
+- That was only a fallback, not a stable production animation pipeline for runtime hero replacement.
+
+3. The first formal animation binding pass used incomplete lookup rules.
+- The initial `HeroAnimationBindings` implementation searched only by direct names:
+  - `Idle`
+  - `Walk`
+  - `Run`
+- But the real hero template used the more standard Roblox-style organization:
+  - `Animate > idle > Animation`
+  - `Animate > walk > Animation`
+  - `Animate > run > Animation`
+- Because the binding layer did not recognize that structure, it failed to find valid locomotion animations, so the role stayed stiff after entering battle.
+
+What fixed it:
+
+- Added a formal client locomotion module: `StarterPlayerScripts/Client/HeroAnimationBindings.luau`
+- Bound formal locomotion in `ClientMain.local.luau` on `CharacterAdded`
+- Wrote hero identity onto the live replaced character in `HeroService`:
+  - `HeroTemplateName`
+  - `HeroArchetype`
+- Updated animation lookup order to:
+  1. Prefer `Constants.HeroAnimations[HeroArchetype]`
+  2. If config is still placeholder-only, fall back to embedded character `Animation` objects
+- Expanded embedded animation lookup to support:
+  - `HeroAnimations`
+  - `Animations`
+  - `Animate`
+- Added compatibility for standard Roblox node names:
+  - `idle`
+  - `walk`
+  - `run`
+
+Result:
+
+- The formal in-battle hero now correctly plays:
+  - `Idle`
+  - `Walk`
+  - `Run`
+- This means the current formal path has now been proven through first-pass acceptance for:
+  - template replacement
+  - camera follow
+  - movement control
+  - basic locomotion animation
+
+Engineering lesson:
+
+1. "Can replace" and "can move" are not the same as "animation is formally connected".
+2. Formal hero animation binding must not assume only one naming scheme; it must support the real directory structure used by the template.
+3. Template animation organization must be part of the production contract, otherwise the same hero may look correct in Studio preview but enter battle stiff.
+4. At the current stage, `HeroAnimationBindings` can serve as the formal `Idle/Walk/Run` binding layer; later it should extend to:
+- `BasicAttack`
+- `Cast_Q`
+- `Cast_E`
+- `Cast_R`
+- `Death`
+- `Recall`
+
+Fast future check:
+
+- If a future hero enters battle stiff:
+  1. Confirm character replacement actually succeeded
+  2. Confirm `HeroArchetype` was written onto the new live character
+  3. Confirm the template contains valid `Animation` objects
+  4. Confirm the animation lookup rules cover the real template structure:
+     - `HeroAnimations`
+     - `Animations`
+     - `Animate > idle/walk/run`
+
+Supplemental lesson:
+
+- This issue looked like "the role was replaced but could not animate", but the real cause was that animation lookup rules did not match the template's actual naming structure.
+- The first formal binding searched by direct names `Idle / Walk / Run`, while the template followed the more standard Roblox structure `Animate > idle / walk / run`.
+- The result was not a broken model and not broken movement logic; the program simply failed to find playable animations using the correct names and hierarchy.
+- Lesson: future hero animation integration must validate not only that animations exist, but also that program lookup rules cover the template's real naming and directory structure.
+- Short memory rule: many "stiff on battle entry" bugs are not movement bugs; they are animation lookup bugs.
+
+## 2026-04-01 Embedded Weapon Convention For Phase 5
+
+Decision:
+- Do not maintain per-hero weapon template names such as `HumMage_Weapon` or `ElfArcher_Weapon` during the current Phase 5 stage.
+- Treat the weapon as part of the hero model for now.
+- Use one shared convention instead:
+  - embedded weapon object name: `Weapon`
+  - shared attach point name: `WeaponSocket`
+
+Why this changed:
+- `Constants.HeroWeapons` was only a declaration layer and was not yet driving a real runtime weapon mounting pipeline.
+- Keeping per-hero weapon template names increased naming and maintenance cost without providing real system value at the current stage.
+- The actual workflow in Studio is still to place or weld the hero weapon directly onto the model hand/socket.
+
+What changed in config:
+- Replaced hero-specific weapon config entries with a shared convention block:
+  - `EmbeddedWeaponName = "Weapon"`
+  - `DefaultAttachPoint = "WeaponSocket"`
+
+Current practical rule:
+- Each hero model should contain its own embedded weapon if needed.
+- The weapon object should be named `Weapon`.
+- The hero model should expose `WeaponSocket` as the shared socket name.
+
+Future note:
+- If later development requires swappable weapons, skins, upgrades, or a real equipment pipeline, then weapon templates can be split back into a separate runtime system.
+- Until that requirement is real, embedded weapons are the lower-cost and more stable production choice.
+
+## 2026-04-01 Action Timing Integration Follow-Up
+
+This pass closed several design gaps that were not fully covered in the first implementation of the action timing system.
+
+What was missing:
+
+1. Client pre-checks did not yet cover all obvious invalid-cast cases.
+- The initial local gating handled cooldown and target/range in some paths, but it still allowed animations to play in cases where the server would immediately reject the action.
+- The clearest example was `ElfArcher R`: with insufficient mana, the action animation still played locally even though the skill could not actually start.
+
+2. Basic attack and ability validation were being treated too similarly.
+- Basic attack needs to preserve server-side auto-target behavior.
+- Abilities should not rely on server-side target substitution in the same way.
+- That distinction was not explicit enough in the earlier iteration.
+
+3. Channeling animation stop conditions were incomplete on the client.
+- The server correctly updated `IsChanneling` and `ChannelingEndsAt`.
+- But the client-side `Cast_R` track did not stop when the server ended the channel early.
+- Result: the skill was already interrupted, but the animation visually kept playing.
+
+4. Basic attack local gating was first too strict, then too permissive.
+- The strict version blocked attacks when there was no locked target, which unintentionally removed the older “auto attack nearby valid target” behavior.
+- The permissive version restored server auto-targeting, but then allowed empty swings when there were no nearby valid targets at all.
+
+What was implemented:
+
+1. Formal local ability-readiness now includes mana.
+- `HeroSelectionBindings.isAbilityReadyLocally()` now checks:
+  - ability exists
+  - ability is unlocked
+  - mana is sufficient
+  - cooldown is finished
+- Result: if a skill is clearly invalid locally, the client no longer plays the animation first.
+
+2. Basic attack local gating now preserves server auto-targeting without allowing empty swings.
+- If the locked target is valid and in range, the client allows the attack.
+- If the locked target is invalid or out of range, the client now checks whether there is another nearby valid basic-attack target before allowing the request.
+- If there is no nearby valid target at all, the client blocks the action and does not play the attack animation.
+
+3. Channeling action playback now watches real server state.
+- For channeling abilities, client action playback records that the server channel has actually started.
+- Once the channel had been observed, if `IsChanneling` later becomes false, the client immediately stops the matching channel animation track.
+- This fixed the mismatch where interrupted channeling still visually persisted.
+
+4. Server-side windup logic stayed authoritative.
+- We did not move authority to “client waits until windup finishes and then sends the request”.
+- The final model remains:
+  - client does light validation and starts predicted visuals
+  - server accepts or rejects
+  - server owns authoritative windup lock
+  - client aligns to server state
+
+Design conclusions that should be preserved:
+
+1. “No animation if the action is obviously invalid” is now a hard client rule.
+- This includes:
+  - no mana
+  - cooldown active
+  - no valid target for target-required skills
+  - out of cast range
+  - no nearby valid target for basic attack auto-targeting
+
+2. Basic attack and abilities must keep different local validation policies.
+- Basic attack may still rely on server auto-target selection.
+- Abilities should remain strict and explicit.
+
+3. Channeling requires an extra synchronization layer beyond normal startup/commit/recovery logic.
+- Normal action timing is not enough for channeling.
+- The client must also stop visuals when the server ends the channel.
+
+4. Recall and channeling are separate interrupt systems.
+- Recall should be interrupted by enemy damage.
+- Channeling should only be interrupted by its own intended rules.
+- Those systems must not be conflated.
+
+## 2026-04-01 StatusService Tick Optimization Gate
+
+`StatusService.Tick` does not need immediate optimization in the current project scale because it only performs expired-status cleanup and does not own DoT ticking.
+
+Revisit this loop only if at least one of the following becomes true:
+
+1. Three-lane minion waves are enabled and server frame time rises noticeably.
+2. Total active status counts increase substantially.
+3. Profiler data shows visible `StatusService.Tick` cost.
+4. High-frequency status cleanup starts causing measurable hitching or jitter.
+
+When that threshold is reached, prefer a lightweight optimization first:
+
+1. Lower cleanup frequency.
+2. Skip work when there are no tracked statuses.
+3. Schedule cleanup closer to the nearest expiration time.
+
+## 2026-04-01 Review Follow-Up: Status, UI Cleanup, Team Size, and Animation Diagnostics
+
+This review pass identified a mix of real bugs, misleading naming, dead fields, and deferred optimization items. The important outcome is that several low-level systems are now more explicit and less fragile.
+
+Confirmed and fixed:
+
+1. Refresh-vs-stack semantics in `StatusService.ApplyStatus()` were wrong.
+- The refresh path was incrementing `StackCount` even though the intended rule was "refresh duration only, do not stack".
+- That branch now refreshes expiry/duration only.
+
+2. `StatusService` carried dead periodic-tick fields that were never consumed.
+- `TickInterval` and `NextTickAt` were present in status records even though actual DoT ticking already lives in `CombatService`.
+- Those unused fields were removed to avoid misleading future maintenance.
+
+3. `shouldRefreshInsteadOfStack()` had a `SourceId` matching bug.
+- When `normalized.SourceId` was `nil`, the old comparison effectively became always true for same-key records.
+- That incorrectly merged unrelated same-key statuses into a refresh path.
+- The function now refuses refresh matching when the incoming status has no explicit `SourceId`.
+
+4. Transient-status cleanup naming was misleading.
+- `TRANSIENT_STATUS_WHITELIST` was behaving as a "remove these on cleanup/death" set, not a preserve list.
+- It was renamed to `CLEAR_ON_DEATH_STATUS_TYPES` to match behavior.
+
+5. Hero health bar cleanup was incomplete on character replacement/removal.
+- `heroHealthGuiByRoot` entries were cleared on death but not reliably on `CharacterRemoving`.
+- Character-removal cleanup now also removes the matching health billboard entry.
+
+6. Team-size resolution was still split between old global constants and room mode config.
+- A unified resolution path was added:
+  - `Constants.ResolveRoomModeConfig(modeKey)`
+  - `Constants.ResolveTeamSize(modeKey)`
+- Direct reads of `Constants.Teams.TeamSize` in gameplay/UI code were replaced with the resolver so room modes do not accidentally inherit the legacy `1v1` default.
+
+7. Missing action animation resources now warn once instead of spamming.
+- `HeroAnimationBindings` now emits one-time warnings for:
+  - missing action animations
+  - animation load failures
+- This keeps diagnostics visible without flooding output.
+
+Reviewed and intentionally not changed:
+
+1. `HeroService.RecordKill()` and `MatchStatsService.RecordKill()` are not duplicate kill accounting.
+- They update different data layers:
+  - player attributes
+  - match stats aggregation
+
+2. `StatusService.Tick` is not currently a DoT bug.
+- DoT damage still happens through `CombatService.startDotEffect()`.
+- The current concern is architectural split, not broken tick damage.
+
+3. `pendingBasicAttackStateByPlayer` / `pendingCastStateByPlayer` do not currently leak just because they use `player` as the key.
+- `Players.PlayerRemoving` explicitly clears both tables.
+
+Deferred optimization reminder:
+
+- Keep `StatusService.Tick` under observation as the match scale grows.
+- Revisit only if one of the following becomes true:
+  1. Three-lane minion waves increase server frame cost noticeably.
+  2. Active status counts grow substantially.
+  3. Profiler output shows visible `StatusService.Tick` cost.
+  4. Frequent status cleanup introduces hitching or jitter.
+
+## 2026-04-02 Friendly Target Locking And Target-Type Enforcement
+
+We expanded the target locking model so friendly units can now be selected, but we did not relax ability legality. The key design decision is that "lockable" and "valid to cast on" are no longer the same concept.
+
+What changed:
+
+- Friendly units are now lockable targets on the client.
+- This includes friendly heroes, friendly minions, friendly towers, and the friendly base.
+- Basic attack logic still treats only enemy units as legal attack targets.
+- Auto basic attack behavior remains intact when the current locked target is friendly.
+
+Ability legality is now split by target type:
+
+- Targeted damage abilities can only be cast on enemy targets.
+- Blink-to-target offensive abilities can only be cast on enemy targets.
+- Targeted ally-support abilities can only be cast on friendly heroes.
+- Target-required channeling abilities currently still require enemy targets unless the ability explicitly sets `RequireTarget = false`.
+
+This distinction matters because selection UX and gameplay legality serve different purposes:
+
+- Selection should be permissive enough to support support gameplay and future ally-targeted skills.
+- Execution must remain strict so offensive targeted abilities cannot be cast on allied heroes, minions, towers, or the allied base.
+
+Implementation notes:
+
+- Client target locking was widened to accept friendly combat units and structures.
+- Client local action validation now enforces target-side rules by ability type.
+- Server-side ability execution was tightened so targeted offensive skills still require enemy targets even if the locked target is friendly.
+
+Current intended behavior:
+
+- Friendly heroes can be selected and are valid targets for ally-support targeted skills.
+- Friendly minions can be selected, but ally-support targeted skills do not currently target them.
+- Friendly towers and base can be selected, but cannot be targeted by offensive or ally-support targeted skills.
+- Locking a friendly target does not let basic attack hit allies.

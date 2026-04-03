@@ -196,6 +196,53 @@ function SkillInputBindings.CreateFxHelpers(config)
 			return
 		end
 
+		if abilityRules and abilityRules.Type == constants.AbilityTypes.SelfCenteredAoeHeal then
+			local radius = math.max(tonumber(abilityRules.Radius) or 14, 1)
+			local pulse = Instance.new("Part")
+			pulse.Name = abilityKey .. "SelfHealPulseFx"
+			pulse.Shape = Enum.PartType.Cylinder
+			pulse.Anchored = true
+			pulse.CanCollide = false
+			pulse.CanTouch = false
+			pulse.CanQuery = false
+			pulse.Material = Enum.Material.Neon
+			pulse.Color = abilityRules.ImpactColor or abilityRules.ButtonColor or Color3.fromRGB(110, 255, 170)
+			pulse.Transparency = 0.2
+			pulse.Size = Vector3.new(0.35, radius * 2, radius * 2)
+			pulse.CFrame = CFrame.new(startPosition + Vector3.new(0, 0.15, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			pulse.Parent = workspaceService
+
+			task.delay(0.28, function()
+				if pulse.Parent then
+					pulse:Destroy()
+				end
+			end)
+			return
+		end
+
+		if abilityRules and abilityRules.Type == constants.AbilityTypes.Channeling and abilityRules.RequireTarget == false then
+			local pulse = Instance.new("Part")
+			pulse.Name = abilityKey .. "ChannelHealFx"
+			pulse.Shape = Enum.PartType.Ball
+			pulse.Anchored = true
+			pulse.CanCollide = false
+			pulse.CanTouch = false
+			pulse.CanQuery = false
+			pulse.Material = Enum.Material.Neon
+			pulse.Color = (visualConfig and visualConfig.Color) or Color3.fromRGB(60, 255, 120)
+			pulse.Transparency = 0.18
+			pulse.Size = (visualConfig and visualConfig.Size) or Vector3.new(4.5, 4.5, 4.5)
+			pulse.CFrame = CFrame.new(startPosition)
+			pulse.Parent = workspaceService
+
+			task.delay(0.25, function()
+				if pulse.Parent then
+					pulse:Destroy()
+				end
+			end)
+			return
+		end
+
 		if visualConfig.PartName == "AssassinRFx" then
 			local slashLength = math.max((visualConfig.StepDistance or 3.4) * (visualConfig.StepCount or 4) * 1.8, 18)
 			local slash = Instance.new("Part")
@@ -488,6 +535,7 @@ function SkillInputBindings.CreateGroundTargetingHelpers(config)
 	local mouse = config.mouse
 	local requestCastAbility = config.requestCastAbility
 	local preserveMovementIfRecent = config.preserveMovementIfRecent
+	local playAbilityAnimation = config.playAbilityAnimation
 	local getCurrentAbilityRules = config.getCurrentAbilityRules
 	local isAbilityReadyLocally = config.isAbilityReadyLocally
 	local isMatchEnded = config.isMatchEnded
@@ -734,8 +782,10 @@ function SkillInputBindings.CreateGroundTargetingHelpers(config)
 			end
 		end
 
+		if playAbilityAnimation and playAbilityAnimation(activeAbilityKey) == false then
+			return
+		end
 		requestCastAbility:FireServer(activeAbilityKey, targetPosition)
-		preserveMovementIfRecent()
 		helpers.cancelGroundTargeting()
 	end
 
@@ -778,6 +828,7 @@ function SkillInputBindings.Bind(config)
 	local requestCastAbility = config.requestCastAbility
 	local preserveMovementIfRecent = config.preserveMovementIfRecent
 	local setActiveSkillTouchInput = config.setActiveSkillTouchInput
+	local playAbilityAnimation = config.playAbilityAnimation
 
 	for abilityKey, button in skillButtons do
 		button.MouseButton1Click:Connect(function()
@@ -798,9 +849,14 @@ function SkillInputBindings.Bind(config)
 				end
 				return
 			end
+			if not isAbilityReadyLocally(abilityKey) then
+				return
+			end
 			syncCurrentTargetForAbilityCast(abilityKey)
+			if playAbilityAnimation and playAbilityAnimation(abilityKey) == false then
+				return
+			end
 			requestCastAbility:FireServer(abilityKey)
-			preserveMovementIfRecent()
 		end)
 
 		button.InputBegan:Connect(function(inputObject)

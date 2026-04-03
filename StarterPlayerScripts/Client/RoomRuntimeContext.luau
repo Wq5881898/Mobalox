@@ -13,6 +13,7 @@ function RoomRuntimeContext.Create(config)
 	context.clientRemotes = config.clientRemotes
 
 	local ROOM_TRACE_PREFIX = "[ROOM-TRACE-20260325]"
+	local ROOM_TRACE_ENABLED = false
 	local ROOM_FORCE_PANEL_DEBUG = false
 
 	context.state = {
@@ -34,7 +35,9 @@ function RoomRuntimeContext.Create(config)
 	}
 
 	function context.trace(...)
-		print(ROOM_TRACE_PREFIX, ...)
+		if ROOM_TRACE_ENABLED then
+			print(ROOM_TRACE_PREFIX, ...)
+		end
 	end
 
 	context.trace("boot", "roomModeEnabled", context.roomModeEnabled, "roomSystemAvailable", context.roomSystemAvailable)
