@@ -108,6 +108,7 @@ local MatchAndLoopBindings = requireClientModule("MatchAndLoopBindings")
 local BattleRoomEventBindings = requireClientModule("BattleRoomEventBindings")
 local BillboardBindings = requireClientModule("BillboardBindings")
 HeroAnimationBindings = requireClientModule("HeroAnimationBindings")
+local MinionVisualBindings = requireClientModule("MinionVisualBindings")
 local HudBarsBindings = requireClientModule("HudBarsBindings")
 local HeroHealthWatcherBindings = requireClientModule("HeroHealthWatcherBindings")
 local CombatActionButtonsBindings = requireClientModule("CombatActionButtonsBindings")
@@ -194,6 +195,7 @@ RunService.RenderStepped:Connect(function()
 end)
 
 refreshVisionButton()
+MinionVisualBindings.Start(Constants)
 
 local roomSystemAvailable = roomModeEnabled
 	and clientRemotes.createBattle ~= nil
@@ -967,6 +969,7 @@ UserInputBindings.Bind({
 	requestRecall = clientRemotes.recall,
 	mouse = mouse,
 	isLockableTarget = targetingHelpers.isLockableTarget,
+	resolveLockableTargetFromHit = targetingHelpers.resolveLockableTargetFromHit,
 	clearTargetAndSync = targetingHelpers.clearTargetAndSync,
 	requestBasicAttack = clientRemotes.basicAttack,
 	playBasicAttackAnimation = function()

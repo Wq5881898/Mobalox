@@ -4373,3 +4373,72 @@ Key lessons from this work:
 Open follow-up:
 
 - If side-lane minions still pause after clearing the clash at the turn, the next check should be the exact logical tower names present under `Workspace.Towers`, not path distance or waypoint geometry.
+
+## 2026-04-04 Minion Visual Model Replacement And Template Rules
+
+We completed the first formal pass of minion visual-model replacement and separated minion logic from minion presentation.
+
+The previous stopgap approach attached full visual models on the server to anchored logical minion parts. That was useful for fast bring-up, but it created obvious quality problems:
+
+- visual models could lag behind or remain at the original position
+- facing looked mechanical
+- animation playback was brittle
+- selection and highlight had to be retrofitted around a hidden logical part
+- overhead UI stayed tied to the old logical placeholder instead of the real visible head position
+
+We replaced that with a cleaner split:
+
+- the server keeps authoritative logical minions in `Workspace.Minions`
+- the client creates and manages the visible minion models locally
+
+Server responsibilities remain:
+
+- lane spawning
+- lane routing and turn progression
+- aggro and target selection
+- combat timing
+- health and death
+- status attributes and objective progression
+
+Client responsibilities now include:
+
+- cloning the visible minion template from `ReplicatedStorage/Assets/Minions`
+- following the logical minion transform
+- playing `Idle`, `Walk`, and `Attack`
+- applying slight local presentation offsets to avoid overly synchronized motion
+- mapping click selection from visible body parts back to the logical minion via `LogicMinionRef`
+- placing highlight and overhead UI on the visible model rather than the hidden logical placeholder
+
+Template naming rules were formalized:
+
+- `BlueMeleeMinionVisual`
+- `RedMeleeMinionVisual`
+- `BlueRangedMinionVisual`
+- `RedRangedMinionVisual`
+
+Fallback names remain supported:
+
+- `MeleeMinionVisual`
+- `RangedMinionVisual`
+
+The required template structure was also clarified:
+
+- `PrimaryPart` should be `HumanoidRootPart`
+- `Head` should contain `OverheadAnchor`
+- `Animations` should contain `Idle`, `Walk`, and `Attack`
+- `ProjectileOrigin` is optional for now and deferred until ranged-projectile presentation is revisited
+
+Implementation lessons from this pass:
+
+- do not use `GetDebugId()` for runtime animation variation in normal client code, because it requires plugin capability
+- selection must resolve from visible minion body parts back to the logical minion root
+- the highlight must adorn the visible minion model, not the invisible server logic part
+- `OverheadAnchor` only becomes useful after the health billboard is explicitly re-adorneed to the client visual model
+- repeated missing-animation logs should be downgraded to warn-once behavior to keep output readable
+
+Result:
+
+- minion visuals are now client-driven
+- selection and highlight work through the visible model
+- overhead minion UI can follow the real head position
+- lane logic remains server-authoritative

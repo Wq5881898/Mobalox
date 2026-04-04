@@ -258,6 +258,32 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		setCurrentTargetHighlight(nil)
 	end
 
+	local function resolveHighlightAdornee(target)
+		if not target then
+			return nil
+		end
+
+		if target.Name == "HumanoidRootPart" then
+			return target.Parent
+		end
+
+		if target.Name == constants.Minions.Name or target.Name == constants.Minions.RedName then
+			local visualsFolder = workspaceService:FindFirstChild("ClientMinionVisuals")
+			if visualsFolder then
+				for _, visualModel in ipairs(visualsFolder:GetChildren()) do
+					if visualModel:IsA("Model") then
+						local logicRef = visualModel:FindFirstChild("LogicMinionRef")
+						if logicRef and logicRef:IsA("ObjectValue") and logicRef.Value == target then
+							return visualModel
+						end
+					end
+				end
+			end
+		end
+
+		return target
+	end
+
 	function helpers.setTargetHighlight(target)
 		helpers.clearTargetHighlight()
 		if not target then
@@ -266,7 +292,7 @@ function UserInputBindings.CreateTargetingHelpers(config)
 
 		local highlight = Instance.new("Highlight")
 		highlight.Name = "LockedTargetHighlight"
-		highlight.Adornee = target.Name == "HumanoidRootPart" and target.Parent or target
+		highlight.Adornee = resolveHighlightAdornee(target)
 		highlight.FillColor = constants.Targeting.HighlightFillColor
 		highlight.FillTransparency = constants.Targeting.HighlightFillTransparency
 		highlight.OutlineColor = constants.Targeting.HighlightOutlineColor
@@ -319,6 +345,16 @@ function UserInputBindings.CreateTargetingHelpers(config)
 			return nil
 		end
 
+		if hitInstance:IsA("BasePart") then
+			local directLogicRef = hitInstance:FindFirstChild("LogicMinionRef")
+			if directLogicRef and directLogicRef:IsA("ObjectValue") then
+				local logicMinion = directLogicRef.Value
+				if logicMinion and logicMinion:IsA("BasePart") and helpers.isLockableTarget(logicMinion) then
+					return logicMinion
+				end
+			end
+		end
+
 		if hitInstance:IsA("BasePart") and helpers.isLockableTarget(hitInstance) then
 			return hitInstance
 		end
@@ -332,6 +368,13 @@ function UserInputBindings.CreateTargetingHelpers(config)
 					return rootPart
 				end
 			elseif current:IsA("Model") then
+				local logicMinionRef = current:FindFirstChild("LogicMinionRef")
+				if logicMinionRef and logicMinionRef:IsA("ObjectValue") then
+					local logicMinion = logicMinionRef.Value
+					if logicMinion and logicMinion:IsA("BasePart") and helpers.isLockableTarget(logicMinion) then
+						return logicMinion
+					end
+				end
 				local rootPart = current:FindFirstChild("HumanoidRootPart")
 				if rootPart and helpers.isLockableTarget(rootPart) then
 					return rootPart
@@ -609,6 +652,7 @@ function UserInputBindings.Bind(config)
 	local requestRecall = config.requestRecall
 	local mouse = config.mouse
 	local isLockableTarget = config.isLockableTarget
+	local resolveLockableTargetFromHit = config.resolveLockableTargetFromHit
 	local clearTargetAndSync = config.clearTargetAndSync
 	local requestBasicAttack = config.requestBasicAttack
 	local playBasicAttackAnimation = config.playBasicAttackAnimation
@@ -655,7 +699,6 @@ function UserInputBindings.Bind(config)
 		end
 
 		if input.KeyCode == Enum.KeyCode.Q then
-			print("Client pressed Q")
 			if not isAbilityReadyLocally(constants.AbilityKeys.Q) then
 				return
 			end
@@ -665,7 +708,6 @@ function UserInputBindings.Bind(config)
 			end
 			requestCastAbility:FireServer(constants.AbilityKeys.Q)
 		elseif input.KeyCode == Enum.KeyCode.E then
-			print("Client pressed E")
 			if not isAbilityReadyLocally(constants.AbilityKeys.E) then
 				return
 			end
@@ -675,10 +717,8 @@ function UserInputBindings.Bind(config)
 			end
 			requestCastAbility:FireServer(constants.AbilityKeys.E)
 		elseif input.KeyCode == Enum.KeyCode.R and isAbilityUnlockedLocally(constants.AbilityKeys.R) then
-			print("Client pressed R")
 			local useGroundTargeting = shouldUseGroundTargeting(constants.AbilityKeys.R)
 			local isReady = isAbilityReadyLocally(constants.AbilityKeys.R)
-			print("[R-TRACE]", "ground", useGroundTargeting, "ready", isReady)
 			if useGroundTargeting then
 				if isReady then
 					beginGroundTargeting(constants.AbilityKeys.R, false)
@@ -714,14 +754,14 @@ function UserInputBindings.Bind(config)
 		elseif input.KeyCode == Enum.KeyCode.B then
 			requestRecall:FireServer()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-			local clickedTarget = mouse.Target
-			if isLockableTarget(clickedTarget) then
+			local rawTarget = mouse.Target
+			local clickedTarget = resolveLockableTargetFromHit and resolveLockableTargetFromHit(rawTarget) or rawTarget
+			if clickedTarget and isLockableTarget(clickedTarget) then
 				setTargetAndSync(clickedTarget)
 			else
 				clearTargetAndSync()
 			end
 
-			print("Client basic attack")
 			if playBasicAttackAnimation and playBasicAttackAnimation() == false then
 				return
 			end

@@ -1,6 +1,5 @@
 local Workspace = game:GetService("Workspace")
 local ServerScriptService = game:GetService("ServerScriptService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MinionService = {}
 
@@ -9,7 +8,6 @@ local activeMinions = {}
 local minionStates = {}
 local respawningTargets = {}
 local warnedLaneObjectiveLookup = {}
-local warnedMissingMinionVisualTemplate = {}
 local TowerService = nil
 local HeroService = nil
 local EnemyHeroService = nil
@@ -929,106 +927,6 @@ local function getMinionVisualConfig(Constants, minion)
 	}
 end
 
-local function findMinionVisualFolder()
-	local assetsFolder = ReplicatedStorage:FindFirstChild("Assets")
-	local assetsMinions = assetsFolder and assetsFolder:FindFirstChild("Minions")
-	if assetsMinions and assetsMinions:IsA("Folder") then
-		return assetsMinions
-	end
-
-	local directFolder = ReplicatedStorage:FindFirstChild("MinionVisuals")
-	if directFolder and directFolder:IsA("Folder") then
-		return directFolder
-	end
-
-	return nil
-end
-
-local function getMinionVisualTemplate(_Constants, teamName, minionClass)
-	local visualFolder = findMinionVisualFolder()
-	if not visualFolder then
-		return nil
-	end
-
-	local teamPrefix = tostring(teamName or "")
-	local classKey = tostring(minionClass or "Melee")
-	local candidateNames = {
-		teamPrefix .. classKey .. "MinionVisual",
-		classKey .. "MinionVisual",
-	}
-
-	for _, candidateName in ipairs(candidateNames) do
-		local template = visualFolder:FindFirstChild(candidateName)
-		if template and (template:IsA("Model") or template:IsA("BasePart")) then
-			return template
-		end
-	end
-
-	return nil
-end
-
-local function syncMinionVisual(minion)
-	local visual = minion and minion:FindFirstChild("MinionVisual")
-	if not visual then
-		return
-	end
-
-	if visual:IsA("BasePart") then
-		visual.CFrame = minion.CFrame
-		return
-	end
-
-	if visual:IsA("Model") then
-		visual:PivotTo(minion.CFrame)
-	end
-end
-
-local function attachMinionVisual(_Constants, minion, teamName, minionClass)
-	local template = getMinionVisualTemplate(_Constants, teamName, minionClass)
-	if not template then
-		local warnKey = tostring(teamName or "?") .. ":" .. tostring(minionClass or "?")
-		if not warnedMissingMinionVisualTemplate[warnKey] then
-			warnedMissingMinionVisualTemplate[warnKey] = true
-			warn(("[MinionVisual] template not found for team=%s class=%s; checked ReplicatedStorage/Assets/Minions and ReplicatedStorage/MinionVisuals")
-				:format(tostring(teamName), tostring(minionClass)))
-		end
-		return
-	end
-
-	print(("[MinionVisual] attaching template=%s to minion=%s team=%s class=%s")
-		:format(template:GetFullName(), minion.Name, tostring(teamName), tostring(minionClass)))
-
-	local visualClone = template:Clone()
-	visualClone.Name = "MinionVisual"
-
-	if visualClone:IsA("BasePart") then
-		visualClone.Anchored = true
-		visualClone.CanCollide = false
-		visualClone.CanQuery = false
-		visualClone.Massless = true
-		visualClone.CFrame = minion.CFrame
-		visualClone.Parent = minion
-	else
-		visualClone.Parent = minion
-
-		for _, descendant in ipairs(visualClone:GetDescendants()) do
-			if descendant:IsA("BasePart") then
-				descendant.Anchored = true
-				descendant.CanCollide = false
-				descendant.CanQuery = false
-				descendant.Massless = true
-			end
-		end
-
-		visualClone:PivotTo(minion.CFrame)
-	end
-
-	minion.Transparency = 1
-	syncMinionVisual(minion)
-	print(("[MinionVisual] attached child=%s parent=%s")
-		:format(tostring(minion:FindFirstChild("MinionVisual")), minion:GetFullName()))
-end
-
 local function isMinionStunned(minion)
 	local nowTime = Workspace:GetServerTimeNow()
 	return (minion:GetAttribute("StunnedUntil") or 0) > nowTime
@@ -1088,6 +986,7 @@ local function applyDamageToMinion(Constants, minion, damage, sourcePlayer)
 
 	minion.Color = visualConfig.DeadColor
 	minion.Transparency = 0.3
+	minion:SetAttribute("State", "Dead")
 	print(minion.Name .. " died")
 	if HeroService and minion.Name == Constants.Minions.Name then
 		HeroService.AwardExperienceToNearbyHeroes(Constants, minion.Position, Constants.Heroes.MinionKillExperience)
@@ -1132,11 +1031,14 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 		or minionInfo.AliveColor
 	minion.Anchored = true
 	minion.CanCollide = classProfile.CanCollide ~= false
+	minion.Transparency = 1
 	local spawnOffset = (spawnPart.CFrame.RightVector * forwardOffset)
 		+ (spawnPart.CFrame.LookVector * lateralOffset)
 		- (spawnPart.CFrame.RightVector * backwardOffset)
 		+ Vector3.new(0, (config.Size.Y * 0.5) + 0.5, 0)
-	minion.Position = spawnPart.Position + spawnOffset
+	local spawnPosition = spawnPart.Position + spawnOffset
+	local spawnFacing = spawnPart.CFrame.LookVector
+	minion.CFrame = CFrame.lookAt(spawnPosition, spawnPosition + Vector3.new(spawnFacing.X, 0, spawnFacing.Z))
 	minion.Parent = minionFolder
 
 	local maxHealth = getMinionMaxHealth(Constants, minionClass)
@@ -1149,7 +1051,8 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	minion:SetAttribute("SlowFactor", 0)
 	minion:SetAttribute("AttackBuffUntil", 0)
 	minion:SetAttribute("AttackBuffValue", 0)
-	attachMinionVisual(Constants, minion, minionInfo.TeamName, minionClass)
+	minion:SetAttribute("State", "Move")
+	minion:SetAttribute("LastAttackAt", 0)
 	updateMinionHealthBar(Constants, minion)
 
 	activeMinions[minion] = true
@@ -1171,6 +1074,7 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 			end
 
 			if isMinionStunned(minion) then
+				minion:SetAttribute("State", "Idle")
 				task.wait(0.1)
 				continue
 			end
@@ -1227,12 +1131,24 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 					(config.MoveSpeed * 0.1) * getMinionSlowMultiplier(minion),
 					math.max(distance, 0)
 				)
-				minion.Position += Vector3.new(moveDirection.X, 0, moveDirection.Z) * step
-				syncMinionVisual(minion)
+				local planarDirection = Vector3.new(moveDirection.X, 0, moveDirection.Z)
+				local nextPosition = minion.Position + planarDirection * step
+				if planarDirection.Magnitude > 0.001 then
+					minion.CFrame = CFrame.lookAt(nextPosition, nextPosition + planarDirection)
+				else
+					minion.Position = nextPosition
+				end
+				minion:SetAttribute("State", "Move")
 			else
 				local now = os.clock()
 				if now - lastAttackTime >= attackInterval then
 					lastAttackTime = now
+					local lookTarget = Vector3.new(targetTower.Position.X, minion.Position.Y, targetTower.Position.Z)
+					if (lookTarget - minion.Position).Magnitude > 0.001 then
+						minion.CFrame = CFrame.lookAt(minion.Position, lookTarget)
+					end
+					minion:SetAttribute("State", "Attack")
+					minion:SetAttribute("LastAttackAt", Workspace:GetServerTimeNow())
 					local visualConfig = getMinionVisualConfig(Constants, minion)
 					minion.Color = visualConfig.HitColor
 					print(("%s attacked %s"):format(minion.Name, targetTower.Name))
@@ -1262,6 +1178,8 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 							minion.Color = aliveVisualConfig.AliveColor
 						end
 					end)
+				else
+					minion:SetAttribute("State", "Idle")
 				end
 			end
 
@@ -1276,6 +1194,8 @@ function MinionService.Start(Constants)
 	if started then
 		return
 	end
+
+	table.clear(warnedLaneObjectiveLookup)
 
 	assert(TowerService ~= nil, "[MinionService] Missing TowerService dependency. Call MinionService.BindDependencies() before Start().")
 	assert(HeroService ~= nil, "[MinionService] Missing HeroService dependency. Call MinionService.BindDependencies() before Start().")
