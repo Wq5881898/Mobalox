@@ -4442,3 +4442,204 @@ Result:
 - selection and highlight work through the visible model
 - overhead minion UI can follow the real head position
 - lane logic remains server-authoritative
+
+## 2026-04-04 Minimap Coordinate Mapping, Orientation Rules, And HUD Integration
+
+We completed the first usable minimap pass for the room-match build and clarified the mapping rules needed to make it readable for both teams.
+
+The first minimap attempt used a generic square canvas plus automatically inferred world bounds. That was fast to prototype, but it was not stable enough for this project because the battlefield had already gone through orientation adjustments and the player expectation was lane-relative readability rather than raw world-axis fidelity. The result was compressed placement, mirrored lateral orientation, and confusion about whether red or blue should appear in the lower-left corner.
+
+We corrected that by formalizing the minimap around real world-space X/Z coordinates instead of inventing a detached minimap-only coordinate system.
+
+The minimap now depends on explicit anchor points:
+
+- Blue spawn world coordinate: Vector2.new(19.307, -128.798)
+- Red spawn world coordinate: Vector2.new(361.221, 213.116)
+- Red top-turn world coordinate: Vector2.new(61.958, 168.787)
+- Red bottom-turn world coordinate: Vector2.new(320.054, -87.362)
+
+These anchors serve different purposes:
+
+- red and blue spawn define the mid-lane diagonal and world square extent
+- top-turn and bottom-turn disambiguate left/right orientation for lane interpretation
+
+A key UX rule was also adopted:
+
+- regardless of local team, the local spawn should appear in the minimap lower-left corner
+
+This means the minimap is not shown as a pure neutral world projection. Instead, it is oriented for player readability:
+
+- red team keeps the base projection
+- blue team receives a 180-degree local minimap reorientation so their own spawn also reads from lower-left
+
+That choice removes the need for players to mentally swap top and bottom lane labels depending on which team they joined.
+
+Display rules were also finalized for the current phase:
+
+- self hero uses a gold circular marker
+- allied heroes use green circular markers
+- visible enemy heroes use red circular markers
+- towers use brown triangle markers
+- bases use brown circular markers
+- minions are intentionally hidden for now
+- no fog-of-war mask is drawn on the minimap in this phase, but enemy hero marker visibility still follows current visibility rules
+
+HUD integration was updated at the same time:
+
+- minimap stays in the top-right corner
+- self HP/MP bars were moved to the top-left to avoid overlap
+- a target HP/MP block was added below the self bars
+
+Implementation lessons from this pass:
+
+- two-point square mapping is enough to place units roughly, but not enough to disambiguate mirrored lane orientation
+- once player-facing lane readability matters, at least one top-side and one bottom-side orientation anchor should be explicit
+- it is better to rotate the minimap for local readability than to force players to mentally invert lane interpretation every match
+- minimap icon language must avoid team-color ambiguity between heroes and structures, which is why towers were moved to brown triangle markers
+## 2026-04-04 Phase 5 Completion Summary Update
+
+Phase 5 can now be treated as functionally complete for the current project scope.
+
+Completed core items now include:
+
+- room-based match flow
+- hero selection and custom hero model integration
+- authoritative combat flow for basic attacks and abilities
+- validated complex ability framework including stun, root, DoT, channeling, and cone-based logic
+- three-lane minion spawning, turning, objective routing, and side-lane tower integration
+- client-driven minion visual replacement with template rules, selection, highlight, and overhead UI support
+- player-readable minimap with world-space coordinate mapping, structure markers, team-relative orientation rules, and HUD coexistence
+
+The following items are intentionally not part of the current Phase 5 closure:
+
+- ping / signal system
+- scoreboard expansion beyond the currently necessary battle HUD
+- full minimap fog rendering layer
+- minimap minion markers
+
+The important boundary for this summary is that those omissions are now scope decisions, not incomplete core-combat blockers.
+
+The remaining work after this point should be treated as polish, additional UX, or next-phase expansion rather than unfinished Phase 5 combat closure.
+
+## 2026-04-04 Target HUD And Info Panel Consolidation
+
+We completed a UI cleanup pass around target display and the top-left information panel.
+
+The first part of this pass was the target resource block. The original target HUD repeated the target name inside both the HP bar and the MP bar, which wasted limited space and made the block feel noisier than necessary. The display rule was simplified:
+
+- the title line now reads `Target: <name>`
+- the HP bar now shows only `HP current / max`
+- the MP bar now shows only `MP current / max`
+
+This kept the important name context visible while making the bars themselves easier to scan.
+
+The second part was the `Info` panel. The previous text block still reflected an older combat-debug style summary and duplicated information that already had dedicated HUD widgets. It was restructured so that the panel now combines:
+
+- a compact personal summary
+- the full scoreboard for both teams
+
+The personal section was intentionally reduced to only:
+
+- hero name
+- level
+- XP progress
+
+The following fields were removed from the `Info` panel because they are either obsolete or already represented elsewhere:
+
+- K / D / A from the personal block
+- HP / MP from the personal block
+- skill points
+- Q / E / R level display
+- recall hint
+
+Both team score blocks are now rendered directly inside the same `Info` panel, using the existing player and AI combat stat sources so the scoreboard stays aligned with match-end reporting. The local player row is highlighted with stronger emphasis so it can be found quickly in larger rosters.
+
+Because this panel now needs to support larger match sizes such as 5v5, the container was upgraded from a fixed `TextLabel` into a `ScrollingFrame` with an auto-sized text body. This prevents truncation as roster size or scoreboard fields grow.
+
+The `Info` and `Fog` buttons were also realigned for cleaner HUD structure:
+
+- they now sit on one horizontal row
+- their combined width matches the self HP/MP bar width
+- this keeps the left HUD column visually consistent
+
+One fog-of-war edge case was corrected during the same pass. Hidden enemy units could briefly appear in the target HUD because the click-selection path only checked target type, not current local visibility. The lockable-target check now rejects fog-hidden enemy minions, heroes, towers, and bases on the client side, so hidden enemies no longer flash into the target panel before being cleared by the next visibility refresh.
+
+## 2026-04-04 OrcWarrior Q Terrain Stop Rule
+
+We tightened the server-side landing rule for dash-style movement after terrain was introduced as a real world obstacle.
+
+The original OrcWarrior `Q` logic already respected explicit wall parts marked with `BlocksDash = true`, but that rule was not sufficient once terrain volumes became part of the battlefield. A dash could clear the custom wall check and still place the hero inside terrain, which created stuck states after the teleport finished.
+
+The movement helper used by dash-style abilities now treats terrain as a blocking obstacle during the forward raycast. When the dash path hits terrain, the server clamps the landing point to a small safety gap in front of the hit position instead of allowing the actor to finish inside the terrain body.
+
+The formal rule is now:
+
+- `BlocksDash = true` still blocks dash traversal for authored walls and special blockers
+- terrain also blocks dash landing even without a custom attribute
+- the dash resolves to the nearest safe point before the obstacle rather than entering the obstacle volume
+
+This keeps the original OrcWarrior `Q` behavior intact as a short forward blink/dash, while preventing terrain-assisted soft-locks and reducing the need for map-specific per-part tagging.
+
+## 2026-04-04 Slice 8 Result Panel Upgrade And Play Again Flow
+
+We upgraded the end-of-match panel from a single large text block into a structured result card.
+
+The previous implementation was functional but visually flat: one monolithic text label rendered victory or defeat, winner text, and both team score sections in a single surface. That was enough for early validation, but it did not scale well to fuller rosters and it did not give the local player enough visual emphasis.
+
+The result UI is now split into explicit layers:
+
+- a dedicated result frame
+- a title line for `Victory` / `Defeat`
+- a subtitle line for the winning team
+- a scrollable score body for both rosters
+- a `Play Again` button for room-mode rematches
+
+We also upgraded the team sections to use richer formatting:
+
+- team headers are color-coded by side
+- the local player row is highlighted in gold and bolded
+- the score columns now use the shorter `K / D / A / Obj / Heal` format for faster scanning
+
+This made the panel both easier to read and easier to extend.
+
+For rematches, we added a dedicated room-system flow behind `Play Again`. The button no longer acts as a local UI reset. Instead, it calls the server to:
+
+- leave the finished room
+- reset the player back to waiting-room state
+- respawn the player at the neutral spawn
+- create a fresh room using the previous room mode
+- restore the previous team and hero selection as the waiting-room default when possible
+
+On the client side, a successful `Play Again` response:
+
+- closes the result frame
+- clears the match-ended lock
+- re-enables HUD controls
+- reopens the battle-room panel flow for the new waiting room
+
+This keeps Slice 8 aligned with the actual room system instead of inventing a separate restart path just for the result screen.
+## 2026-04-05 Restart Button Replaced Local Fake Exit With Real Server Leave
+
+The top-center restart button is no longer a local fake-defeat shortcut. It now performs a real server-side room leave while the match keeps running.
+
+The previous temporary version only opened a local `Defeat` panel for testing. That was useful for UI iteration, but it was semantically wrong for long-term use because the player had not actually left the room and the room state on the server did not change.
+
+The final `Restart` flow now works like this:
+
+- the client shows a restart confirmation prompt
+- confirming calls a dedicated server remote instead of forcing a local match result
+- the server removes the player from the active room through the normal room-leave path
+- if the room was already playing, the player slot is converted into AI ownership through the existing leave-room logic
+- the player is reset back to neutral-spawn waiting state without settling the match
+- if no human players remain in the room, the existing empty-room destroy schedule continues to apply unchanged
+
+This keeps the restart button aligned with the room system instead of inventing a second pseudo-leave path.
+
+Because this is not a win/loss result, the result panel shown after restart is now a separate neutral state:
+
+- title: `Unfinished`
+- no winner subtitle
+- yellow-highlighted result frame instead of the normal victory green or defeat red
+- no `Play Again` button on this path
+
+An important implementation detail is that the panel data is snapshotted before the server leave is invoked. Otherwise the local player stats and room ownership data could already be reset by the time the result card is rendered, which would make the unfinished scoreboard inaccurate.

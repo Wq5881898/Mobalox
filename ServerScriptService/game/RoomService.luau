@@ -367,7 +367,6 @@ local function destroyRoom(Constants, room, reason)
 
 	roomsById[room.RoomId] = nil
 	updateGlobalRoomMatchActive()
-	print(("[RoomService] room destroyed roomId=%s reason=%s"):format(tostring(room.RoomId), tostring(reason)))
 	broadcastRoomEvent(Constants, "room_removed", {
 		RoomId = room.RoomId,
 		Reason = reason,
@@ -391,7 +390,6 @@ local function ensureEmptyRoomDestroySchedule(Constants, room)
 	local delaySeconds = getEmptyRoomDestroyDelay(Constants)
 	local token = ("%s:%s"):format(tostring(room.RoomId), tostring(os.clock()))
 	emptyRoomDestroyTokenByRoomId[room.RoomId] = token
-	print(("[RoomService] scheduled destroy roomId=%s after %ss (no humans)"):format(tostring(room.RoomId), tostring(delaySeconds)))
 
 	task.delay(delaySeconds, function()
 		if emptyRoomDestroyTokenByRoomId[room.RoomId] ~= token then
@@ -629,10 +627,6 @@ local function removePlayerFromCurrentRoom(Constants, player)
 	end
 
 	room.Spectators[player.UserId] = nil
-	print(
-		("[RoomService] remove player userId=%s from roomId=%s status=%s")
-			:format(tostring(player.UserId), tostring(room.RoomId), tostring(room.Status))
-	)
 
 	local slot = findSlotByUserId(room, player.UserId)
 	if slot then
@@ -652,6 +646,86 @@ local function removePlayerFromCurrentRoom(Constants, player)
 	end
 
 	return room
+end
+
+local function scrubPlayerFromAllRooms(Constants, player)
+	if not player then
+		return
+	end
+
+	local userId = player.UserId
+	playerRoomByUserId[userId] = nil
+	roomByOwnerUserId[userId] = nil
+
+	for _, room in roomsById do
+		local changed = false
+
+		if room.Spectators[userId] then
+			room.Spectators[userId] = nil
+			changed = true
+		end
+
+		local slot = findSlotByUserId(room, userId)
+		if slot then
+			if room.Status == "playing" then
+				markSlotAsAi(Constants, slot)
+			else
+				markSlotAsEmpty(Constants, slot)
+			end
+			changed = true
+		end
+
+		if room.OwnerUserId == userId then
+			room.OwnerUserId = nil
+			normalizeRoomOwnerMapping(room)
+			changed = true
+		end
+
+		if changed then
+			if room.Status == "waiting" then
+				maybeAutoStartCountdown(Constants, room)
+			end
+			ensureEmptyRoomDestroySchedule(Constants, room)
+			if roomsById[room.RoomId] then
+				broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
+			end
+		end
+	end
+
+end
+
+local function resetPlayerForPlayAgain(Constants, player)
+	if not player then
+		return
+	end
+
+	player:SetAttribute("HeroArchetype", nil)
+	player:SetAttribute("UnitHeroArchetype", nil)
+	player:SetAttribute("SelectedTeam", nil)
+	player:SetAttribute("TeamSide", nil)
+	player:SetAttribute("TeamSelectionLocked", false)
+	player:SetAttribute("HeroSelectionLocked", false)
+	player:SetAttribute("HeroSelectionEndsAt", 0)
+
+	player:SetAttribute("HeroLevel", Constants.Heroes.StartingLevel or 1)
+	player:SetAttribute("HeroExperience", Constants.Heroes.StartingExperience or 0)
+	player:SetAttribute("HeroExperienceToNextLevel", Constants.Heroes.ExperienceToNextLevel or 100)
+	player:SetAttribute("HeroSkillPoints", 0)
+	player:SetAttribute("HeroKills", 0)
+	player:SetAttribute("HeroDeaths", 0)
+	player:SetAttribute("HeroAssists", 0)
+	player:SetAttribute("HeroDestroy", 0)
+	player:SetAttribute("HeroHealingDone", 0)
+	player:SetAttribute("IsRecalling", false)
+	player:SetAttribute("RecallCountdown", 0)
+
+	for _, abilityKey in Constants.AbilityKeys do
+		local defaultLevel = abilityKey == Constants.AbilityKeys.R and 0 or 1
+		player:SetAttribute("AbilityLevel_" .. abilityKey, defaultLevel)
+		player:SetAttribute("CooldownEnd_" .. abilityKey, 0)
+	end
+
+	player:LoadCharacter()
 end
 
 local function getRoomMode(Constants, modeKey)
@@ -684,10 +758,6 @@ function RoomService.CreateRoom(Constants, ownerPlayer, modeKey, groupedPlayers)
 			-- Defensive cleanup for stale owner mapping.
 			roomByOwnerUserId[ownerPlayer.UserId] = nil
 		elseif not isUserMemberOfRoom(existingOwnerRoom, ownerPlayer.UserId) then
-			print(
-				("[RoomService] cleared stale owner mapping userId=%s roomId=%s")
-					:format(tostring(ownerPlayer.UserId), tostring(existingOwnerRoomId))
-			)
 			roomByOwnerUserId[ownerPlayer.UserId] = nil
 			if playerRoomByUserId[ownerPlayer.UserId] == existingOwnerRoomId then
 				playerRoomByUserId[ownerPlayer.UserId] = nil
@@ -698,14 +768,6 @@ function RoomService.CreateRoom(Constants, ownerPlayer, modeKey, groupedPlayers)
 			end
 			ensureEmptyRoomDestroySchedule(Constants, existingOwnerRoom)
 		else
-			print(
-				("[RoomService] create denied: owner_has_room userId=%s roomId=%s status=%s")
-					:format(
-						tostring(ownerPlayer.UserId),
-						tostring(existingOwnerRoomId),
-						tostring(existingOwnerRoom.Status)
-					)
-			)
 			return false, "owner_has_room", getRoomDetails(existingOwnerRoom)
 		end
 	end
@@ -901,16 +963,6 @@ function RoomService.StartRoom(Constants, player)
 			playerCount += 1
 		end
 	end
-	print(("[RoomService] start rebalance roomId=%s mode=%s redSlots=%d blueSlots=%d player=%d ai=%d")
-		:format(
-			tostring(room.RoomId),
-			tostring(room.ModeLabel),
-			redCount,
-			blueCount,
-			playerCount,
-			aiCount
-		))
-
 	room.Status = "playing"
 	cancelCountdown(room)
 	room.StartedAt = Workspace:GetServerTimeNow()
@@ -1007,9 +1059,65 @@ function RoomService.LeaveRoom(Constants, player)
 	return true
 end
 
+function RoomService.PlayAgain(Constants, player)
+	local room = findRoomByPlayer(player)
+	if not room then
+		return false, "not_in_room"
+	end
+
+	local modeKey = room.ModeKey or "1v1"
+	local previousTeam = player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")
+	local previousHeroArchetype = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
+		or Constants.Heroes.DefaultArchetype
+
+	local leaveOk, leaveErr = RoomService.LeaveRoom(Constants, player)
+	if leaveOk ~= true then
+		return false, leaveErr
+	end
+
+	resetPlayerForPlayAgain(Constants, player)
+
+	local createOk, createdRoom, createExtra = RoomService.CreateRoom(Constants, player, modeKey, {})
+	if createOk ~= true then
+		return false, createdRoom, createExtra
+	end
+
+	local finalRoom = createdRoom
+	if (previousTeam == Constants.Teams.Red or previousTeam == Constants.Teams.Blue)
+		and previousHeroArchetype
+		and Constants.HeroArchetypes[previousHeroArchetype]
+	then
+		local selectOk, selectedRoom = RoomService.SelectWaitingSlot(Constants, player, previousTeam, previousHeroArchetype)
+		if selectOk == true then
+			finalRoom = selectedRoom
+		end
+	end
+
+	return true, getRoomDetails(finalRoom), {
+		ModeKey = modeKey,
+		Team = previousTeam,
+		HeroArchetype = previousHeroArchetype,
+	}
+end
+
+function RoomService.RestartBattle(Constants, player)
+	local room = findRoomByPlayer(player)
+	if not room then
+		return false, "not_in_room"
+	end
+
+	local leaveOk, leaveErr = RoomService.LeaveRoom(Constants, player)
+	if leaveOk ~= true then
+		return false, leaveErr
+	end
+
+	scrubPlayerFromAllRooms(Constants, player)
+	resetPlayerForPlayAgain(Constants, player)
+	return true
+end
+
 local function createRemotes(Constants)
 	remotesFolder = getOrCreateFolder(ReplicatedStorage, Constants.Remotes.FolderName)
-	print("[RoomService] createRemotes in", remotesFolder:GetFullName())
 	local battleRoomEvent = getOrCreateRemoteEvent(remotesFolder, Constants.Remotes.BattleRoomEvent)
 	local requestCreateBattle = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestCreateBattle)
 	local requestListBattles = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestListBattles)
@@ -1020,19 +1128,8 @@ local function createRemotes(Constants)
 	local requestStartBattle = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestStartBattle)
 	local requestClaimAiSlot = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestClaimAiSlot)
 	local requestGetBattleState = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestGetBattleState)
-	print(
-		"[RoomService] remotes ready",
-		battleRoomEvent.Name,
-		requestCreateBattle.Name,
-		requestListBattles.Name,
-		requestJoinBattle.Name,
-		requestLeaveBattle.Name,
-		requestSelectBattleTeam.Name,
-		requestSelectBattleHero.Name,
-		requestStartBattle.Name,
-		requestClaimAiSlot.Name,
-		requestGetBattleState.Name
-	)
+	local requestPlayAgain = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestPlayAgain)
+	local requestRestartBattle = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestRestartBattle)
 
 	requestCreateBattle.OnServerInvoke = function(player, modeKey, groupedUserIds)
 		local groupedPlayers = {}
@@ -1100,12 +1197,19 @@ local function createRemotes(Constants)
 		if not room then
 			if lastGetStateInRoomByUserId[player.UserId] ~= false then
 				lastGetStateInRoomByUserId[player.UserId] = false
-				print(("[RoomService] get_state not_in_room userId=%s"):format(tostring(player.UserId)))
 			end
 			return false, "not_in_room"
 		end
 		lastGetStateInRoomByUserId[player.UserId] = true
 		return true, getRoomDetails(room)
+	end
+
+	requestPlayAgain.OnServerInvoke = function(player)
+		return RoomService.PlayAgain(Constants, player)
+	end
+
+	requestRestartBattle.OnServerInvoke = function(player)
+		return RoomService.RestartBattle(Constants, player)
 	end
 
 	battleRoomEvent:FireAllClients("room_service_ready", nil)
@@ -1117,7 +1221,6 @@ function RoomService.Start(Constants)
 	end
 
 	started = true
-	print("[RoomService] started")
 	Workspace:SetAttribute("RoomMatchActive", false)
 	Workspace:SetAttribute("RoomAiSlots", 0)
 	createRemotes(Constants)

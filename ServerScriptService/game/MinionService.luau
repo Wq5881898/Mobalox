@@ -521,7 +521,6 @@ local function respawnDummyTarget(Constants, dummyTarget)
 		dummyTarget:SetAttribute("Health", dummyTarget:GetAttribute("MaxHealth") or dummyTargetConfig.MaxHealth)
 		dummyTarget.Color = dummyTargetConfig.AliveColor
 		dummyTarget.Transparency = 0
-		print("DummyTarget respawned with full health after minion kill")
 	end)
 end
 
@@ -539,8 +538,6 @@ local function applyDamageToDummyTarget(Constants, dummyTarget, damage)
 
 	if newHealth > 0 then
 		dummyTarget.Color = dummyTargetConfig.HitColor
-		print(("DummyTarget took %d damage from minion. Health: %d/%d")
-			:format(damage, newHealth, dummyTarget:GetAttribute("MaxHealth") or dummyTargetConfig.MaxHealth))
 		task.delay(0.2, function()
 			if dummyTarget.Parent and (dummyTarget:GetAttribute("Health") or 0) > 0 then
 				dummyTarget.Color = dummyTargetConfig.AliveColor
@@ -551,7 +548,6 @@ local function applyDamageToDummyTarget(Constants, dummyTarget, damage)
 
 	dummyTarget.Color = dummyTargetConfig.DeadColor
 	dummyTarget.Transparency = 0.4
-	print("DummyTarget died from minion damage")
 	respawnDummyTarget(Constants, dummyTarget)
 	return true
 end
@@ -801,13 +797,8 @@ getNextObjective = function(Constants, towerFolder, minionInfo)
 	local warnKey = laneKey .. ":" .. teamName .. ":objective_lookup"
 	if not warnedLaneObjectiveLookup[warnKey] then
 		warnedLaneObjectiveLookup[warnKey] = true
-		warn(("[MinionService] No alive tower objective found for lane=%s team=%s targetNames=%s towers=%s")
-			:format(
-				laneKey,
-				teamName,
-				table.concat(minionInfo.TargetTowerNames or {}, ", "),
-				getTowerFolderChildNames(towerFolder)
-			))
+		print(("[MinionService] Lane %s has no more alive towers for team=%s. Switching to base attack.")
+			:format(laneKey, teamName))
 	end
 
 	if BaseService then
@@ -974,8 +965,6 @@ local function applyDamageToMinion(Constants, minion, damage, sourcePlayer)
 
 	if newHealth > 0 then
 		minion.Color = visualConfig.HitColor
-		print(("%s took %d damage. Health: %d/%d")
-			:format(minion.Name, damage, newHealth, minion:GetAttribute("MaxHealth") or visualConfig.MaxHealth))
 		task.delay(0.3, function()
 			if minion.Parent and (minion:GetAttribute("Health") or 0) > 0 then
 				minion.Color = visualConfig.AliveColor
@@ -987,7 +976,6 @@ local function applyDamageToMinion(Constants, minion, damage, sourcePlayer)
 	minion.Color = visualConfig.DeadColor
 	minion.Transparency = 0.3
 	minion:SetAttribute("State", "Dead")
-	print(minion.Name .. " died")
 	if HeroService and minion.Name == Constants.Minions.Name then
 		HeroService.AwardExperienceToNearbyHeroes(Constants, minion.Position, Constants.Heroes.MinionKillExperience)
 	end
@@ -1056,8 +1044,6 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	updateMinionHealthBar(Constants, minion)
 
 	activeMinions[minion] = true
-	print(minion.Name .. " spawned")
-
 	task.spawn(function()
 		local lastAttackTime = 0
 		local state = getMinionState(minion)
@@ -1151,7 +1137,6 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 					minion:SetAttribute("LastAttackAt", Workspace:GetServerTimeNow())
 					local visualConfig = getMinionVisualConfig(Constants, minion)
 					minion.Color = visualConfig.HitColor
-					print(("%s attacked %s"):format(minion.Name, targetTower.Name))
 					if minionClassName == "Ranged" then
 						playRangedAttackFx(Constants, minion, targetTower, minionInfo.TeamName)
 					end
@@ -1206,12 +1191,10 @@ function MinionService.Start(Constants)
 	if Constants.Rooms and Constants.Rooms.Enabled == true then
 		local roomMatchActive = Workspace:GetAttribute("RoomMatchActive") == true
 		if not roomMatchActive then
-			print("[MinionService] waiting for RoomMatchActive=true before spawning minions")
 			while Workspace:GetAttribute("RoomMatchActive") ~= true do
 				Workspace:GetAttributeChangedSignal("RoomMatchActive"):Wait()
 			end
 		end
-		print("[MinionService] RoomMatchActive=true, minion spawning enabled")
 	end
 
 	local selectionEndsAt = Workspace:GetAttribute("HeroSelectionEndsAt")

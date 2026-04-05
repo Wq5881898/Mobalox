@@ -93,7 +93,7 @@ function UserInputBindings.CreateMovementHelpers(config)
 end
 
 function UserInputBindings.CreateUiStateHelpers(config)
-	local statsLabel = config.statsLabel
+	local statsPanel = config.statsPanel
 	local infoToggleButton = config.infoToggleButton
 	local visionToggleButton = config.visionToggleButton
 	local getInfoExpanded = config.getInfoExpanded
@@ -102,10 +102,10 @@ function UserInputBindings.CreateUiStateHelpers(config)
 	local helpers = {}
 
 	function helpers.refreshInfoPanelVisibility()
-		if not statsLabel or not infoToggleButton then
+		if not statsPanel or not infoToggleButton then
 			return
 		end
-		statsLabel.Visible = getInfoExpanded()
+		statsPanel.Visible = getInfoExpanded()
 		infoToggleButton.Text = getInfoExpanded() and "Close" or "Info"
 	end
 
@@ -142,6 +142,8 @@ function UserInputBindings.CreateTargetingHelpers(config)
 	local getCurrentTargetHighlight = config.getCurrentTargetHighlight
 	local setCurrentTargetHighlight = config.setCurrentTargetHighlight
 	local getCurrentAbilityRules = config.getCurrentAbilityRules
+	local hiddenVisionTargets = config.hiddenVisionTargets
+	local getVisionEnabled = config.getVisionEnabled
 
 	local helpers = {}
 
@@ -200,13 +202,23 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		return targets
 	end
 
+	local function isTargetHiddenByFog(target)
+		if not getVisionEnabled or getVisionEnabled() ~= true then
+			return false
+		end
+		if not hiddenVisionTargets or not target then
+			return false
+		end
+		return hiddenVisionTargets[target] == true
+	end
+
 	function helpers.isLockableTarget(target)
 		if not target or not target:IsA("BasePart") then
 			return false
 		end
 
 		if target.Name == getEnemyMinionName() then
-			return true
+			return not isTargetHiddenByFog(target)
 		end
 
 		if target.Name == getFriendlyMinionName() then
@@ -214,7 +226,7 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		end
 
 		if target.Name == "HumanoidRootPart" and isEnemyPlayerHeroRootPart(target) then
-			return true
+			return not isTargetHiddenByFog(target)
 		end
 
 		if target.Name == "HumanoidRootPart" and isFriendlyPlayerHeroRootPart(target) then
@@ -222,13 +234,13 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		end
 
 		if target.Name == constants.EnemyHero.Name and isEnemyVisionHero(target) then
-			return true
+			return not isTargetHiddenByFog(target)
 		end
 
 		if target:GetAttribute("IsTower") == true then
 			for _, towerName in getEnemyTowerNames() do
 				if towerName == target.Name then
-					return true
+					return not isTargetHiddenByFog(target)
 				end
 			end
 			for _, towerName in getFriendlyTowerNames() do
@@ -239,7 +251,7 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		end
 
 		if target:GetAttribute("IsBase") == true and target.Name == getEnemyBaseName() then
-			return true
+			return not isTargetHiddenByFog(target)
 		end
 
 		if target:GetAttribute("IsBase") == true and target.Name == getFriendlyBaseName() then
@@ -559,6 +571,11 @@ function UserInputBindings.BindHudButtons(config)
 	local getInfoExpanded = config.getInfoExpanded
 	local setInfoExpanded = config.setInfoExpanded
 	local refreshInfoPanelVisibility = config.refreshInfoPanelVisibility
+	local exitMatchButton = config.exitMatchButton
+	local exitConfirmFrame = config.exitConfirmFrame
+	local exitConfirmYesButton = config.exitConfirmYesButton
+	local exitConfirmNoButton = config.exitConfirmNoButton
+	local triggerLocalExitResult = config.triggerLocalExitResult
 	local holdBasicAttackActive = false
 	local holdBasicAttackLoopRunning = false
 
@@ -623,6 +640,26 @@ function UserInputBindings.BindHudButtons(config)
 		infoToggleButton.MouseButton1Click:Connect(function()
 			setInfoExpanded(not getInfoExpanded())
 			refreshInfoPanelVisibility()
+		end)
+	end
+
+	if exitMatchButton and exitConfirmFrame and exitConfirmYesButton and exitConfirmNoButton then
+		exitMatchButton.MouseButton1Click:Connect(function()
+			if isMatchEnded() then
+				return
+			end
+			exitConfirmFrame.Visible = not exitConfirmFrame.Visible
+		end)
+
+		exitConfirmNoButton.MouseButton1Click:Connect(function()
+			exitConfirmFrame.Visible = false
+		end)
+
+		exitConfirmYesButton.MouseButton1Click:Connect(function()
+			exitConfirmFrame.Visible = false
+			if triggerLocalExitResult then
+				triggerLocalExitResult()
+			end
 		end)
 	end
 end

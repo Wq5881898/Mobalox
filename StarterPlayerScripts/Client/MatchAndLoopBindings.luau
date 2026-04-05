@@ -487,8 +487,10 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 	local canSelectTeam = config.canSelectTeam
 	local canSelectHero = config.canSelectHero
 	local buildTeamListText = config.buildTeamListText
+	local buildInfoScoreboardTeamBlock = config.buildInfoScoreboardTeamBlock
 	local getCurrentBattleRoomState = config.getCurrentBattleRoomState
 	local isMatchEnded = config.isMatchEnded
+	local statsPanel = config.statsPanel
 	local statsLabel = config.statsLabel
 	local respawnLabel = config.respawnLabel
 	local heroSelectFrame = config.heroSelectFrame
@@ -506,29 +508,48 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 	local recallButton = config.recallButton
 	local skillButtons = config.skillButtons
 	local matchTimerLabel = config.matchTimerLabel
+	local selfBarsTitle = config.selfBarsTitle
 	local healthBarFrame = config.healthBarFrame
 	local healthBarFill = config.healthBarFill
 	local healthBarLabel = config.healthBarLabel
 	local manaBarFrame = config.manaBarFrame
 	local manaBarFill = config.manaBarFill
 	local manaBarLabel = config.manaBarLabel
+	local targetBarsTitle = config.targetBarsTitle
+	local targetHealthBarFrame = config.targetHealthBarFrame
+	local targetManaBarFrame = config.targetManaBarFrame
+	local infoToggleButton = config.infoToggleButton
+	local visionToggleButtonTopLeft = config.visionToggleButtonTopLeft
+	local exitMatchButton = config.exitMatchButton
+	local exitConfirmFrame = config.exitConfirmFrame
 
 	local helpers = {}
 
+	local function escapeRichText(text)
+		return tostring(text)
+			:gsub("&", "&amp;")
+			:gsub("<", "&lt;")
+			:gsub(">", "&gt;")
+	end
+
+	local function refreshStatsPanelCanvas()
+		if not statsPanel or not statsLabel then
+			return
+		end
+		local textHeight = math.max(statsLabel.AbsoluteSize.Y + 16, statsPanel.AbsoluteSize.Y)
+		statsPanel.CanvasSize = UDim2.fromOffset(0, textHeight)
+	end
+
 	function helpers.refreshHud()
 		local heroConfig = getCurrentHeroConfig()
+		local selectionOpen = isPreMatchSelectionOpen()
+		local currentBattleRoomState = getCurrentBattleRoomState()
+		local roomStatus = currentBattleRoomState and currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status
+		local blockCombatHudByRoomState = roomModeEnabled and roomStatus ~= "playing"
+		local shouldShowCombatHud = (not selectionOpen) and (not blockCombatHudByRoomState)
 		local level = localPlayer:GetAttribute("HeroLevel") or 1
 		local xp = localPlayer:GetAttribute("HeroExperience") or 0
 		local xpToNext = localPlayer:GetAttribute("HeroExperienceToNextLevel") or constants.Heroes.ExperienceToNextLevel
-		local skillPoints = localPlayer:GetAttribute("HeroSkillPoints") or 0
-		local qLevel = localPlayer:GetAttribute("AbilityLevel_" .. constants.AbilityKeys.Q) or 1
-		local eLevel = localPlayer:GetAttribute("AbilityLevel_" .. constants.AbilityKeys.E) or 1
-		local rRules = heroConfig.Abilities and heroConfig.Abilities[constants.AbilityKeys.R]
-		local rLevelValue = localPlayer:GetAttribute("AbilityLevel_" .. constants.AbilityKeys.R)
-		local rLevel = rRules and (rLevelValue or 1) or 0
-		local kills = localPlayer:GetAttribute("HeroKills") or 0
-		local deaths = localPlayer:GetAttribute("HeroDeaths") or 0
-		local assists = localPlayer:GetAttribute("HeroAssists") or 0
 		local character = localPlayer.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local maxHealth = humanoid and math.max(humanoid.MaxHealth, 1) or 1
@@ -538,35 +559,66 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 		local maxMana = math.max(tonumber(localPlayer:GetAttribute("MaxMana")) or 0, 0)
 		local manaRatio = maxMana > 0 and math.clamp(mana / maxMana, 0, 1) or 0
 
-		statsLabel.Text = string.format(
-			"Hero: %s\nLevel: %d\nXP: %d / %d\nK / D / A: %d / %d / %d\nHealth: %d / %d\nMana: %d / %d\nSkill Points: %d\nQ Level: %d  [1]\nE Level: %d  [2]\nR Level: %s  [3]\nRecall: [B]",
-			heroConfig.DisplayName or getCurrentHeroArchetypeName(),
+		local personalInfo = string.format(
+			"<b>Hero:</b> %s\n<b>Level / XP:</b> %d   %d / %d",
+			escapeRichText(heroConfig.DisplayName or getCurrentHeroArchetypeName()),
 			level,
 			xp,
-			xpToNext,
-			kills,
-			deaths,
-			assists,
-			math.floor(health + 0.5),
-			math.floor(maxHealth + 0.5),
-			math.floor(mana + 0.5),
-			math.floor(maxMana + 0.5),
-			skillPoints,
-			qLevel,
-			eLevel,
-			(not isAbilityUnlockedLocally(constants.AbilityKeys.R)) and "Locked<5" or tostring(math.max(rLevel, 0))
+			xpToNext
 		)
+		local redScoreBlock = buildInfoScoreboardTeamBlock
+			and buildInfoScoreboardTeamBlock(constants.Teams.Red)
+			or "<b>Red Team</b>\n  No scoreboard data"
+		local blueScoreBlock = buildInfoScoreboardTeamBlock
+			and buildInfoScoreboardTeamBlock(constants.Teams.Blue)
+			or "<b>Blue Team</b>\n  No scoreboard data"
+		statsLabel.Text = table.concat({
+			personalInfo,
+			"",
+			redScoreBlock,
+			"",
+			blueScoreBlock,
+		}, "\n")
+		task.defer(refreshStatsPanelCanvas)
 
+		if selfBarsTitle then
+			selfBarsTitle.Visible = shouldShowCombatHud
+		end
 		if healthBarFrame and healthBarFill and healthBarLabel then
-			healthBarFrame.Visible = true
+			healthBarFrame.Visible = shouldShowCombatHud
 			healthBarFill.Size = UDim2.fromScale(healthRatio, 1)
 			healthBarLabel.Text = ("HP %d / %d"):format(math.floor(health + 0.5), math.floor(maxHealth + 0.5))
 		end
 
 		if manaBarFrame and manaBarFill and manaBarLabel then
-			manaBarFrame.Visible = maxMana > 0
+			manaBarFrame.Visible = shouldShowCombatHud and maxMana > 0
 			manaBarFill.Size = UDim2.fromScale(manaRatio, 1)
 			manaBarLabel.Text = ("MP %d / %d"):format(math.floor(mana + 0.5), math.floor(maxMana + 0.5))
+		end
+
+		if targetBarsTitle and not shouldShowCombatHud then
+			targetBarsTitle.Visible = false
+		end
+		if targetHealthBarFrame and not shouldShowCombatHud then
+			targetHealthBarFrame.Visible = false
+		end
+		if targetManaBarFrame and not shouldShowCombatHud then
+			targetManaBarFrame.Visible = false
+		end
+		if infoToggleButton then
+			infoToggleButton.Visible = shouldShowCombatHud
+		end
+		if visionToggleButtonTopLeft then
+			visionToggleButtonTopLeft.Visible = shouldShowCombatHud
+		end
+		if matchTimerLabel then
+			matchTimerLabel.Visible = shouldShowCombatHud
+		end
+		if exitMatchButton then
+			exitMatchButton.Visible = shouldShowCombatHud
+		end
+		if exitConfirmFrame and not shouldShowCombatHud then
+			exitConfirmFrame.Visible = false
 		end
 
 		local respawnCountdown = localPlayer:GetAttribute("RespawnCountdown") or 0
@@ -761,8 +813,16 @@ function MatchAndLoopBindings.Bind(config)
 	local matchEvent = config.matchEvent
 	local setMatchEnded = config.setMatchEnded
 	local clearTargetAndSync = config.clearTargetAndSync
-	local buildMatchEndText = config.buildMatchEndText
-	local matchLabel = config.matchLabel
+	local buildMatchEndPanelData = config.buildMatchEndPanelData
+	local buildUnfinishedPanelData = config.buildUnfinishedPanelData
+	local matchResultFrame = config.matchResultFrame
+	local matchResultTitle = config.matchResultTitle
+	local matchResultSubtitle = config.matchResultSubtitle
+	local matchResultAccent = config.matchResultAccent
+	local matchResultStroke = config.matchResultStroke
+	local matchResultBodyScroll = config.matchResultBodyScroll
+	local matchResultBodyLabel = config.matchResultBodyLabel
+	local matchResultPlayAgainButton = config.matchResultPlayAgainButton
 	local cancelGroundTargeting = config.cancelGroundTargeting
 	local visionToggleButton = config.visionToggleButton
 	local heroSelectFrame = config.heroSelectFrame
@@ -774,6 +834,7 @@ function MatchAndLoopBindings.Bind(config)
 	local refreshMatchTimer = config.refreshMatchTimer
 	local roomModeEnabled = config.roomModeEnabled
 	local roomSystemAvailable = config.roomSystemAvailable
+	local getCurrentBattleRoomState = config.getCurrentBattleRoomState
 	local refreshCurrentBattleState = config.refreshCurrentBattleState
 	local refreshBattleRoomLists = config.refreshBattleRoomLists
 	local refreshBattlePanel = config.refreshBattlePanel
@@ -781,19 +842,180 @@ function MatchAndLoopBindings.Bind(config)
 	local updateGroundTargetIndicator = config.updateGroundTargetIndicator
 	local getCurrentGroundTargetPosition = config.getCurrentGroundTargetPosition
 	local updateInterval = config.updateInterval
+	local requestPlayAgain = config.requestPlayAgain
+	local requestRestartBattle = config.requestRestartBattle
+	local invokeRemote = config.invokeRemote
+	local setCurrentBattleRoomState = config.setCurrentBattleRoomState
+	local setSelectedModeKey = config.setSelectedModeKey
+	local setSelectedWaitingTeam = config.setSelectedWaitingTeam
+	local setSelectedWaitingHeroArchetype = config.setSelectedWaitingHeroArchetype
+	local setSelectedClaimSlotId = config.setSelectedClaimSlotId
+	local setSelectedJoinRoomId = config.setSelectedJoinRoomId
+	local setBattlePanelManuallyClosed = config.setBattlePanelManuallyClosed
+	local refreshVisionButton = config.refreshVisionButton
+	local getLocalTeamName = config.getLocalTeamName
+	local setTriggerLocalExitResult = config.setTriggerLocalExitResult
+	local pendingResultAction = "play_again"
+
+	local function refreshMatchResultCanvas()
+		if not matchResultBodyScroll or not matchResultBodyLabel then
+			return
+		end
+		local canvasHeight = math.max(math.floor(matchResultBodyLabel.AbsoluteSize.Y + 20), matchResultBodyScroll.AbsoluteWindowSize.Y)
+		matchResultBodyScroll.CanvasSize = UDim2.fromOffset(0, canvasHeight)
+	end
+
+	local function hideMatchResult()
+		if matchResultFrame then
+			matchResultFrame.Visible = false
+		end
+	end
+
+	local function showMatchResult(panelData, allowPlayAgain, resultAction)
+		local accentColor = panelData.accentColor
+			or (panelData.didWin and Color3.fromRGB(120, 255, 140) or Color3.fromRGB(255, 120, 120))
+		pendingResultAction = resultAction or "play_again"
+		matchResultTitle.Text = panelData.title
+		matchResultTitle.TextColor3 = accentColor
+		matchResultSubtitle.Text = panelData.subtitle
+		matchResultSubtitle.Visible = panelData.subtitle ~= nil and panelData.subtitle ~= ""
+		matchResultBodyLabel.Text = panelData.bodyText
+		matchResultAccent.BackgroundColor3 = accentColor
+		matchResultStroke.Color = accentColor
+		matchResultPlayAgainButton.Visible = allowPlayAgain == true
+			and roomModeEnabled
+			and ((resultAction == "restart" and requestRestartBattle ~= nil) or requestPlayAgain ~= nil)
+		matchResultFrame.Visible = true
+		task.defer(refreshMatchResultCanvas)
+	end
+
+	if matchResultBodyLabel then
+		matchResultBodyLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(refreshMatchResultCanvas)
+	end
+
+	if setTriggerLocalExitResult then
+		setTriggerLocalExitResult(function()
+			if not buildUnfinishedPanelData then
+				return
+			end
+
+			local unfinishedPanelData = buildUnfinishedPanelData()
+			showMatchResult(unfinishedPanelData, true, "restart")
+		end)
+	end
+
+	local playAgainBusy = false
+	if matchResultPlayAgainButton then
+		matchResultPlayAgainButton.MouseButton1Click:Connect(function()
+			if playAgainBusy or not invokeRemote then
+				return
+			end
+
+			playAgainBusy = true
+			local isRestartFlow = pendingResultAction == "restart"
+			matchResultPlayAgainButton.Text = isRestartFlow and "Leaving..." or "Rebuilding..."
+			matchResultPlayAgainButton.Active = false
+			matchResultPlayAgainButton.AutoButtonColor = false
+
+			local ok, payload, extra
+			if isRestartFlow then
+				if not requestRestartBattle then
+					ok, payload = false, "remote_unavailable"
+				else
+					ok, payload = invokeRemote(requestRestartBattle)
+				end
+			else
+				if not requestPlayAgain then
+					ok, payload = false, "remote_unavailable"
+				else
+					ok, payload, extra = invokeRemote(requestPlayAgain)
+				end
+			end
+
+			if ok == true then
+				if isRestartFlow then
+					if setCurrentBattleRoomState then
+						setCurrentBattleRoomState(nil)
+					end
+					if setSelectedWaitingTeam then
+						setSelectedWaitingTeam(nil)
+					end
+					if setSelectedWaitingHeroArchetype then
+						setSelectedWaitingHeroArchetype(nil)
+					end
+					if setSelectedClaimSlotId then
+						setSelectedClaimSlotId(nil)
+					end
+					if setSelectedJoinRoomId then
+						setSelectedJoinRoomId(nil)
+					end
+					if setBattlePanelManuallyClosed then
+						setBattlePanelManuallyClosed(false)
+					end
+				else
+					if setCurrentBattleRoomState then
+						setCurrentBattleRoomState(payload)
+					end
+					if setSelectedModeKey and extra and extra.ModeKey then
+						setSelectedModeKey(extra.ModeKey)
+					end
+					if setSelectedWaitingTeam then
+						setSelectedWaitingTeam(extra and extra.Team or nil)
+					end
+					if setSelectedWaitingHeroArchetype then
+						setSelectedWaitingHeroArchetype(extra and extra.HeroArchetype or nil)
+					end
+					if setSelectedClaimSlotId then
+						setSelectedClaimSlotId(nil)
+					end
+					if setSelectedJoinRoomId then
+						setSelectedJoinRoomId(nil)
+					end
+					if setBattlePanelManuallyClosed then
+						setBattlePanelManuallyClosed(false)
+					end
+				end
+
+				setMatchEnded(false)
+				hideMatchResult()
+				visionToggleButton.Active = true
+				visionToggleButton.AutoButtonColor = true
+				refreshVisionButton()
+				refreshVisionState()
+				refreshSkillButtons()
+				refreshHud()
+				refreshHeroSelectionUi()
+				refreshMatchTimer()
+				refreshCurrentBattleState()
+				refreshBattleRoomLists()
+				refreshBattlePanel()
+			else
+				if matchResultSubtitle then
+					matchResultSubtitle.Text = (isRestartFlow and "Restart failed: %s" or "Play Again failed: %s"):format(tostring(payload))
+					matchResultSubtitle.Visible = true
+				end
+			end
+
+			playAgainBusy = false
+			matchResultPlayAgainButton.Text = "Play Again"
+			matchResultPlayAgainButton.Active = true
+			matchResultPlayAgainButton.AutoButtonColor = true
+		end)
+	end
 
 	matchEvent.OnClientEvent:Connect(function(eventName, winner)
 		if eventName == "match_end" then
+			if roomModeEnabled and getCurrentBattleRoomState then
+				local currentBattleRoomState = getCurrentBattleRoomState()
+				local roomStatus = currentBattleRoomState and currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status
+				if roomStatus ~= "playing" then
+					return
+				end
+			end
 			setMatchEnded(true)
 			clearTargetAndSync()
-			local resultText, didWin = buildMatchEndText(winner)
-			matchLabel.Text = resultText
-			if didWin then
-				matchLabel.TextColor3 = Color3.fromRGB(120, 255, 140)
-			else
-				matchLabel.TextColor3 = Color3.fromRGB(255, 120, 120)
-			end
-			matchLabel.Visible = true
+			local panelData = buildMatchEndPanelData(winner)
+			showMatchResult(panelData, true, "play_again")
 			cancelGroundTargeting()
 			visionToggleButton.Active = false
 			visionToggleButton.AutoButtonColor = false

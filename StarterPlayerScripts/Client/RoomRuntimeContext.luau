@@ -316,6 +316,9 @@ function RoomRuntimeContext.Create(config)
 			getSelectedJoinRoomId = function()
 				return context.state.selectedJoinRoomId
 			end,
+			setSelectedJoinRoomId = function(nextRoomId)
+				context.state.selectedJoinRoomId = nextRoomId
+			end,
 			requestJoinBattle = context.clientRemotes.joinBattle,
 			requestLeaveBattle = context.clientRemotes.leaveBattle,
 			requestStartBattle = context.clientRemotes.startBattle,

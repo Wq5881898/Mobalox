@@ -134,14 +134,11 @@ CombatService.BindDependencies(
 	StatusService,
 	MatchStatsService
 )
-print("[Main] DI wired: MinionService + CombatService")
 local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
-print("[Main] roomModeEnabled =", roomModeEnabled)
 
 if RoomService and RoomService.Start then
 	RoomService.Start(Constants)
 else
-	print("[Main] RoomService missing or invalid")
 end
 if not roomModeEnabled then
 	MatchService.Start(Constants)
@@ -149,12 +146,10 @@ end
 if StatusService and StatusService.Start then
 	StatusService.Start(Constants)
 else
-	print("[Main] StatusService missing or invalid")
 end
 if MatchStatsService and MatchStatsService.Start then
 	MatchStatsService.Start(Constants)
 else
-	print("[Main] MatchStatsService missing or invalid")
 end
 HeroService.Start(Constants)
 BaseService.Start(Constants, MinionService, HeroService, EnemyHeroService)

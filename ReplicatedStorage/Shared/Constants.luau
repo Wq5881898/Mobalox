@@ -18,6 +18,8 @@ Constants.Remotes = {
 	RequestStartBattle = "RequestStartBattle",
 	RequestClaimAiSlot = "RequestClaimAiSlot",
 	RequestGetBattleState = "RequestGetBattleState",
+	RequestPlayAgain = "RequestPlayAgain",
+	RequestRestartBattle = "RequestRestartBattle",
 	BattleRoomEvent = "BattleRoomEvent",
 	PlayAbilityFx = "PlayAbilityFx",
 	PlayCombatFx = "PlayCombatFx",
@@ -1233,6 +1235,18 @@ Constants.Vision = {
 	UpdateInterval = 0.2,
 	Radius = 50,
 	BrushFolderName = "Brush",
+}
+
+Constants.Minimap = {
+	FrameSize = Vector2.new(184, 202),
+	CanvasSize = Vector2.new(164, 164),
+	WorldSquare = {
+		Enabled = true,
+		CornerA = Vector2.new(19.307, -128.798),
+		CornerB = Vector2.new(361.221, 213.116),
+		OrientationTop = Vector2.new(61.958, 168.787),
+		OrientationBottom = Vector2.new(320.054, -87.362),
+	},
 }
 
 return Constants

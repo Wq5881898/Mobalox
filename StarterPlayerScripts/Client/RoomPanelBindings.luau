@@ -519,6 +519,7 @@ function RoomPanelBindings.Bind(config)
 	local joinRoomButton = config.joinRoomButton
 	local getSelectedJoinRoomId = config.getSelectedJoinRoomId
 	local requestJoinBattle = config.requestJoinBattle
+	local setSelectedJoinRoomId = config.setSelectedJoinRoomId
 	local leaveRoomButton = config.leaveRoomButton
 	local requestLeaveBattle = config.requestLeaveBattle
 	local startRoomButton = config.startRoomButton
@@ -603,12 +604,15 @@ function RoomPanelBindings.Bind(config)
 		roomTrace("create_result", "ok", tostring(ok), "payload", tostring(payload))
 		if ok == true then
 			setCurrentBattleRoomState(payload)
+			if setSelectedJoinRoomId then
+				setSelectedJoinRoomId(nil)
+			end
 			battleStatus.Text = "Created room."
 		else
 			roomTrace("create_failed", tostring(payload), "mode", tostring(getSelectedModeKey()))
 			if payload == "owner_has_room" and type(extra) == "table" and extra.Summary then
 				setCurrentBattleRoomState(extra)
-				battleStatus.Text = ("Already owns room: %s"):format(tostring(extra.Summary.RoomName or extra.Summary.RoomId or "?"))
+				battleStatus.Text = ("Still mapped to room %s. Please retry."):format(tostring(extra.Summary.RoomName or extra.Summary.RoomId or "?"))
 				refreshCurrentBattleState()
 				if not getCurrentBattleRoomState() then
 					battleStatus.Text = "Owned room not found locally, please refresh."
@@ -645,6 +649,9 @@ function RoomPanelBindings.Bind(config)
 		local ok, err = invokeRemote(requestLeaveBattle)
 		if ok == true then
 			setCurrentBattleRoomState(nil)
+			if setSelectedJoinRoomId then
+				setSelectedJoinRoomId(nil)
+			end
 			battleStatus.Text = "Left room."
 		else
 			battleStatus.Text = ("Leave failed: %s"):format(tostring(err))

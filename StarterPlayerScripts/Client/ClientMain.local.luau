@@ -52,6 +52,14 @@ local isTouchGroundTargeting = false
 local suppressSkillButtonClickUntil = 0
 local HeroAnimationBindings
 local canAttemptLocalAction
+local refreshTargetHud = function() end
+local getLocalTeamName = function()
+	return Constants.Teams.Default or Constants.Teams.Red
+end
+local getLocalTargetTeamName = function()
+	return nil
+end
+local triggerLocalExitResult = function() end
 
 local function bindCameraToCharacter(character, tag)
 	local camera = Workspace.CurrentCamera
@@ -109,6 +117,7 @@ local BattleRoomEventBindings = requireClientModule("BattleRoomEventBindings")
 local BillboardBindings = requireClientModule("BillboardBindings")
 HeroAnimationBindings = requireClientModule("HeroAnimationBindings")
 local MinionVisualBindings = requireClientModule("MinionVisualBindings")
+local MinimapBindings = requireClientModule("MinimapBindings")
 local HudBarsBindings = requireClientModule("HudBarsBindings")
 local HeroHealthWatcherBindings = requireClientModule("HeroHealthWatcherBindings")
 local CombatActionButtonsBindings = requireClientModule("CombatActionButtonsBindings")
@@ -160,11 +169,12 @@ local hudGui = hudView.hudGui
 local infoExpanded = false
 local refreshInfoPanelVisibility = function() end
 local refreshVisionButton = function() end
+local refreshInfoPanelContents = function() end
 
 local hudBars = HudBarsBindings.Create(hudGui)
 
 local uiStateHelpers = UserInputBindings.CreateUiStateHelpers({
-	statsLabel = hudView.statsLabel,
+	statsPanel = hudView.statsPanel,
 	infoToggleButton = hudView.infoToggleButton,
 	visionToggleButton = hudView.visionToggleButton,
 	getInfoExpanded = function()
@@ -192,6 +202,7 @@ end)
 
 RunService.RenderStepped:Connect(function()
 	recordCurrentMoveDirection()
+	refreshTargetHud()
 end)
 
 refreshVisionButton()
@@ -263,6 +274,150 @@ local function resolveTargetWorldPosition(target)
 	return nil
 end
 
+local function getDisplayNameForTarget(target)
+	if not target then
+		return "Target"
+	end
+
+	if target.Name == "HumanoidRootPart" then
+		local character = target.Parent
+		local player = character and Players:GetPlayerFromCharacter(character)
+		if player then
+			return player.DisplayName or player.Name
+		end
+		return character and character.Name or "Hero"
+	end
+
+	if target:GetAttribute("IsEnemyHero") == true then
+		local archetypeName = target:GetAttribute("UnitHeroArchetype")
+		local heroConfig = archetypeName and Constants.HeroArchetypes[archetypeName]
+		return (heroConfig and heroConfig.DisplayName) or archetypeName or target.Name
+	end
+
+	return target.Name
+end
+
+local function getTargetResourceState(target)
+	if not target or not target.Parent then
+		return nil
+	end
+
+	if target.Name == "HumanoidRootPart" then
+		local character = target.Parent
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid then
+			return nil
+		end
+
+		local player = character and Players:GetPlayerFromCharacter(character)
+		local mana = 0
+		local maxMana = 0
+		if player then
+			mana = math.max(tonumber(player:GetAttribute("Mana")) or 0, 0)
+			maxMana = math.max(tonumber(player:GetAttribute("MaxMana")) or 0, 0)
+		end
+
+		return {
+			name = getDisplayNameForTarget(target),
+			health = math.max(humanoid.Health, 0),
+			maxHealth = math.max(humanoid.MaxHealth, 1),
+			mana = mana,
+			maxMana = maxMana,
+		}
+	end
+
+	local health = tonumber(target:GetAttribute("Health"))
+	local maxHealth = tonumber(target:GetAttribute("MaxHealth"))
+	if health == nil and maxHealth == nil then
+		return nil
+	end
+
+	return {
+		name = getDisplayNameForTarget(target),
+		health = math.max(health or 0, 0),
+		maxHealth = math.max(maxHealth or health or 1, 1),
+		mana = math.max(tonumber(target:GetAttribute("Mana")) or 0, 0),
+		maxMana = math.max(tonumber(target:GetAttribute("MaxMana")) or 0, 0),
+	}
+end
+
+refreshTargetHud = function()
+	local currentBattleRoomState = roomRuntime and roomRuntime.state and roomRuntime.state.currentBattleRoomState or nil
+	local roomStatus = currentBattleRoomState and currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status or nil
+	local blockCombatHudByRoomState = roomModeEnabled and roomStatus ~= "playing"
+	if heroHelpers.isPreMatchSelectionOpen() or blockCombatHudByRoomState then
+		local targetHealthBarFrame = hudBars.targetHealthBarFrame
+		local targetManaBarFrame = hudBars.targetManaBarFrame
+		local targetBarsTitle = hudBars.targetBarsTitle
+		if targetHealthBarFrame then
+			targetHealthBarFrame.Visible = false
+		end
+		if targetManaBarFrame then
+			targetManaBarFrame.Visible = false
+		end
+		if targetBarsTitle then
+			targetBarsTitle.Visible = false
+		end
+		return
+	end
+
+	local target = currentTargetInstance
+	local state = getTargetResourceState(target)
+
+	local targetHealthBarFrame = hudBars.targetHealthBarFrame
+	local targetHealthBarFill = hudBars.targetHealthBarFill
+	local targetHealthBarLabel = hudBars.targetHealthBarLabel
+	local targetManaBarFrame = hudBars.targetManaBarFrame
+	local targetManaBarFill = hudBars.targetManaBarFill
+	local targetManaBarLabel = hudBars.targetManaBarLabel
+	local targetBarsTitle = hudBars.targetBarsTitle
+
+	if not targetHealthBarFrame or not targetHealthBarFill or not targetHealthBarLabel then
+		return
+	end
+
+	if not state then
+		targetHealthBarFrame.Visible = false
+		if targetBarsTitle then
+			targetBarsTitle.Visible = false
+		end
+		if targetManaBarFrame then
+			targetManaBarFrame.Visible = false
+		end
+		return
+	end
+
+	local healthRatio = math.clamp(state.health / math.max(state.maxHealth, 1), 0, 1)
+	local targetTeamName = getLocalTargetTeamName(target)
+	local isFriendlyTarget = targetTeamName ~= nil and targetTeamName == getLocalTeamName()
+	targetHealthBarFill.BackgroundColor3 = isFriendlyTarget
+		and Color3.fromRGB(95, 205, 110)
+		or Color3.fromRGB(205, 95, 95)
+	targetHealthBarFrame.Visible = true
+	if targetBarsTitle then
+		targetBarsTitle.Visible = true
+		targetBarsTitle.Text = ("Target: %s"):format(state.name)
+	end
+	targetHealthBarFill.Size = UDim2.fromScale(healthRatio, 1)
+	targetHealthBarLabel.Text = ("HP %d / %d"):format(
+		math.floor(state.health + 0.5),
+		math.floor(state.maxHealth + 0.5)
+	)
+
+	if targetManaBarFrame and targetManaBarFill and targetManaBarLabel then
+		local showMana = state.maxMana > 0
+		targetManaBarFrame.Visible = showMana
+		if showMana then
+			local manaRatio = math.clamp(state.mana / math.max(state.maxMana, 1), 0, 1)
+			targetManaBarFill.Size = UDim2.fromScale(manaRatio, 1)
+			targetManaBarLabel.Text = ("MP %d / %d"):format(
+				math.floor(state.mana + 0.5),
+				math.floor(state.maxMana + 0.5)
+			)
+		end
+	end
+end
+
 local function resolveTargetBasePart(target)
 	if not target or not target.Parent then
 		return nil
@@ -323,7 +478,7 @@ local function isTargetInRange(maxRange, target)
 	return getEdgeAwareDistanceToTarget(target) <= (tonumber(maxRange) or 0)
 end
 
-local function getLocalTeamName()
+getLocalTeamName = function()
 	local teamName = localPlayer:GetAttribute("TeamSide") or localPlayer:GetAttribute("SelectedTeam")
 	if teamName == Constants.Teams.Red or teamName == Constants.Teams.Blue then
 		return teamName
@@ -331,6 +486,16 @@ local function getLocalTeamName()
 
 	return Constants.Teams.Default or Constants.Teams.Red
 end
+
+MinimapBindings.Start({
+	hudGui = hudGui,
+	constants = Constants,
+	getLocalTeamName = getLocalTeamName,
+	getCurrentBattleRoomState = function()
+		return roomRuntime and roomRuntime.state and roomRuntime.state.currentBattleRoomState or nil
+	end,
+	hiddenVisionTargets = hiddenVisionTargets,
+})
 
 local function getEnemyMinionName()
 	return getLocalTeamName() == Constants.Teams.Red and Constants.Minions.Name or Constants.Minions.RedName
@@ -346,7 +511,7 @@ local function getEnemyBaseName()
 	return getLocalTeamName() == Constants.Teams.Red and Constants.Bases.BlueBaseName or Constants.Bases.RedBaseName
 end
 
-local function getLocalTargetTeamName(target)
+getLocalTargetTeamName = function(target)
 	local targetPart = resolveTargetBasePart(target)
 	if not targetPart then
 		return nil
@@ -492,6 +657,10 @@ local targetingHelpers = UserInputBindings.CreateTargetingHelpers({
 		currentTargetHighlight = value
 	end,
 	getCurrentAbilityRules = heroHelpers.getCurrentAbilityRules,
+	hiddenVisionTargets = hiddenVisionTargets,
+	getVisionEnabled = function()
+		return visionEnabled
+	end,
 })
 
 local function getNearestAutoBasicAttackTarget(attackRange)
@@ -748,6 +917,7 @@ local hudHelpers = MatchAndLoopBindings.CreateHudHelpers({
     canSelectTeam = heroHelpers.canSelectTeam,
     canSelectHero = heroHelpers.canSelectHero,
     buildTeamListText = heroHelpers.buildTeamListText,
+    buildInfoScoreboardTeamBlock = heroHelpers.buildInfoScoreboardTeamBlock,
     getCurrentBattleRoomState = function()
         return roomRuntime.state.currentBattleRoomState
     end,
@@ -757,6 +927,7 @@ local hudHelpers = MatchAndLoopBindings.CreateHudHelpers({
     isMatchEnded = function()
         return matchEnded
     end,
+    statsPanel = hudView.statsPanel,
     statsLabel = hudView.statsLabel,
     respawnLabel = hudView.respawnLabel,
     heroSelectFrame = hudView.heroSelectFrame,
@@ -774,13 +945,37 @@ local hudHelpers = MatchAndLoopBindings.CreateHudHelpers({
     recallButton = recallButton,
     skillButtons = skillButtons,
     matchTimerLabel = hudBars.matchTimerLabel,
+    selfBarsTitle = hudBars.selfBarsTitle,
     healthBarFrame = hudBars.healthBarFrame,
     healthBarFill = hudBars.healthBarFill,
     healthBarLabel = hudBars.healthBarLabel,
     manaBarFrame = hudBars.manaBarFrame,
     manaBarFill = hudBars.manaBarFill,
     manaBarLabel = hudBars.manaBarLabel,
+    targetBarsTitle = hudBars.targetBarsTitle,
+    targetHealthBarFrame = hudBars.targetHealthBarFrame,
+    targetManaBarFrame = hudBars.targetManaBarFrame,
+    infoToggleButton = hudView.infoToggleButton,
+    visionToggleButtonTopLeft = hudView.visionToggleButton,
+    exitMatchButton = hudBars.exitMatchButton,
+    exitConfirmFrame = hudBars.exitConfirmFrame,
 })
+
+refreshInfoPanelContents = hudHelpers.refreshHud
+
+do
+	local lastInfoPanelRefreshTime = 0
+	RunService.RenderStepped:Connect(function()
+		if not infoExpanded then
+			return
+		end
+		local now = os.clock()
+		if now - lastInfoPanelRefreshTime >= 0.25 then
+			lastInfoPanelRefreshTime = now
+			refreshInfoPanelContents()
+		end
+	end)
+end
 
 roomRuntime.CreateController(function()
 	hudHelpers.refreshSkillButtons()
@@ -799,6 +994,7 @@ HeroHealthWatcherBindings.Bind(localPlayer, hudHelpers.refreshHud)
 billboardController.bind(hudGui)
 
 hudHelpers.refreshHud()
+refreshTargetHud()
 hudHelpers.refreshSkillButtons()
 hudHelpers.refreshHeroSelectionUi()
 refreshInfoPanelVisibility()
@@ -878,8 +1074,16 @@ MatchAndLoopBindings.Bind({
 		matchEnded = value
 	end,
 	clearTargetAndSync = targetingHelpers.clearTargetAndSync,
-	buildMatchEndText = heroHelpers.buildMatchEndText,
-	matchLabel = hudView.matchLabel,
+	buildMatchEndPanelData = heroHelpers.buildMatchEndPanelData,
+	buildUnfinishedPanelData = heroHelpers.buildUnfinishedPanelData,
+	matchResultFrame = hudView.matchResultFrame,
+	matchResultTitle = hudView.matchResultTitle,
+	matchResultSubtitle = hudView.matchResultSubtitle,
+	matchResultAccent = hudView.matchResultAccent,
+	matchResultStroke = hudView.matchResultStroke,
+	matchResultBodyScroll = hudView.matchResultBodyScroll,
+	matchResultBodyLabel = hudView.matchResultBodyLabel,
+	matchResultPlayAgainButton = hudView.matchResultPlayAgainButton,
 	cancelGroundTargeting = groundTargetingHelpers.cancelGroundTargeting,
 	visionToggleButton = hudView.visionToggleButton,
 	heroSelectFrame = hudView.heroSelectFrame,
@@ -891,6 +1095,9 @@ MatchAndLoopBindings.Bind({
 	refreshMatchTimer = hudHelpers.refreshMatchTimer,
 	roomModeEnabled = roomModeEnabled,
 	roomSystemAvailable = roomSystemAvailable,
+	getCurrentBattleRoomState = function()
+		return roomRuntime.state.currentBattleRoomState
+	end,
 	refreshCurrentBattleState = function()
 		roomRuntime.RefreshCurrentBattleState()
 	end,
@@ -906,6 +1113,37 @@ MatchAndLoopBindings.Bind({
 	updateGroundTargetIndicator = groundTargetingHelpers.updateGroundTargetIndicator,
 	getCurrentGroundTargetPosition = groundTargetingHelpers.getCurrentGroundTargetPosition,
 	updateInterval = Constants.Vision.UpdateInterval,
+	requestPlayAgain = clientRemotes.playAgain,
+	requestRestartBattle = clientRemotes.restartBattle,
+	invokeRemote = roomRuntime.invokeRemote,
+	setCurrentBattleRoomState = function(nextState)
+		roomRuntime.state.currentBattleRoomState = nextState
+	end,
+	setSelectedModeKey = function(nextModeKey)
+		roomRuntime.state.selectedModeKey = nextModeKey
+	end,
+	setSelectedWaitingTeam = function(nextTeam)
+		roomRuntime.state.selectedWaitingTeam = nextTeam
+	end,
+	setSelectedWaitingHeroArchetype = function(nextHero)
+		roomRuntime.state.selectedWaitingHeroArchetype = nextHero
+	end,
+	setSelectedClaimSlotId = function(nextSlotId)
+		roomRuntime.state.selectedClaimSlotId = nextSlotId
+	end,
+	setSelectedJoinRoomId = function(nextRoomId)
+		roomRuntime.state.selectedJoinRoomId = nextRoomId
+	end,
+	setBattlePanelManuallyClosed = function(value)
+		roomRuntime.state.battlePanelManuallyClosed = value
+	end,
+	refreshVisionButton = refreshVisionButton,
+	getLocalTeamName = function()
+		return getLocalTeamName()
+	end,
+	setTriggerLocalExitResult = function(callback)
+		triggerLocalExitResult = callback or function() end
+	end,
 })
 
 UserInputBindings.BindHudButtons({
@@ -938,6 +1176,13 @@ UserInputBindings.BindHudButtons({
 		infoExpanded = value
 	end,
 	refreshInfoPanelVisibility = refreshInfoPanelVisibility,
+	exitMatchButton = hudBars.exitMatchButton,
+	exitConfirmFrame = hudBars.exitConfirmFrame,
+	exitConfirmYesButton = hudBars.exitConfirmYesButton,
+	exitConfirmNoButton = hudBars.exitConfirmNoButton,
+	triggerLocalExitResult = function()
+		triggerLocalExitResult()
+	end,
 })
 
 UserInputBindings.Bind({

@@ -28,6 +28,8 @@ function ClientRemotes.Load(replicatedStorage, constants)
 		startBattle = getRoomRemote(constants.Remotes.RequestStartBattle),
 		claimAiSlot = getRoomRemote(constants.Remotes.RequestClaimAiSlot),
 		getBattleState = getRoomRemote(constants.Remotes.RequestGetBattleState),
+		playAgain = getRoomRemote(constants.Remotes.RequestPlayAgain),
+		restartBattle = getRoomRemote(constants.Remotes.RequestRestartBattle),
 		battleRoomEvent = getRoomRemote(constants.Remotes.BattleRoomEvent),
 		playAbilityFx = remotesFolder:WaitForChild(constants.Remotes.PlayAbilityFx),
 		playCombatFx = remotesFolder:WaitForChild(constants.Remotes.PlayCombatFx),

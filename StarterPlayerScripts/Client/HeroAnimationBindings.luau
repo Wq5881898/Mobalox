@@ -404,8 +404,6 @@ local function beginActionPlayback(config)
 	if fullAnimationConfig and fullAnimationConfig[actionName] and fullAnimationConfig[actionName].Priority then
 		track.Priority = fullAnimationConfig[actionName].Priority
 	end
-
-	print(("[HeroAnim][%s] play %s %s"):format(actionName, archetypeName, actionAnimation:GetFullName()))
 	track:Play(0.05)
 	return true
 end

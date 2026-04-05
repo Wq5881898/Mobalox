@@ -135,7 +135,7 @@ local function getSpawnPart(Constants, player)
 end
 
 local function getHeroArchetypeName(player, Constants)
-	if matchServiceRef and matchServiceRef.GetPlayerHeroArchetype and player then
+	if not isRoomModeEnabled(Constants) and matchServiceRef and matchServiceRef.GetPlayerHeroArchetype and player then
 		local rosterArchetype = Constants.ResolveHeroArchetypeName(matchServiceRef.GetPlayerHeroArchetype(Constants, player))
 		if rosterArchetype and Constants.HeroArchetypes[rosterArchetype] then
 			return rosterArchetype
@@ -854,7 +854,6 @@ local function onHeroDied(Constants, player, deadCharacter)
 	-- 如果玩家已经有了新角色，说明是主动换角色（如选英雄）导致旧模型销毁
 	-- 不是真正的战斗死亡，直接忽略
 	if deadCharacter and player.Character ~= deadCharacter then
-		print("[HeroService] Ignoring phantom death for " .. player.Name .. " (character already replaced)")
 		return
 	end
 
@@ -865,7 +864,6 @@ local function onHeroDied(Constants, player, deadCharacter)
 
 	deadPlayers[player] = true
 	local deadCharacter = deadCharacter or player.Character
-	print(player.Name .. " died")
 	HeroService.CancelRecall(player)
 	HeroService.RecordDeath(player)
 
@@ -1042,6 +1040,11 @@ local function isCharacterUsingTemplate(character, templateName)
 end
 
 local function setupCharacter(Constants, player, character)
+	if player:GetAttribute("TeamSelectionLocked") ~= true then
+		setupCharacterInternal(Constants, player, character)
+		return
+	end
+
 	-- Replace the default character with the configured hero template before other initialization runs.
 	local archetypeName = Constants.ResolveHeroArchetypeName(player:GetAttribute("HeroArchetype"))
 	local modelConfig = archetypeName
@@ -1085,7 +1088,6 @@ local function setupCharacter(Constants, player, character)
 				if character and character ~= newChar then
 					character:Destroy()
 				end
-				print("[HeroService] Custom character loaded for " .. player.Name .. " (" .. archetypeName .. ")")
 				-- 直接用新角色进入内部初始化，传入 spawnPart 避免重复移动
 				setupCharacterInternal(Constants, player, newChar, spawnPart)
 				return
@@ -1668,7 +1670,6 @@ function HeroService.TryUpgradeAbility(Constants, player, abilityKey)
 
 	player:SetAttribute("HeroSkillPoints", currentPoints - 1)
 	player:SetAttribute("AbilityLevel_" .. abilityKey, currentLevel + 1)
-	print(("%s upgraded %s to level %d"):format(player.Name, abilityKey, currentLevel + 1))
 	return true, "ok"
 end
 
@@ -1710,7 +1711,6 @@ function HeroService.AwardExperience(Constants, player, amount)
 			humanoid.Health = math.min(currentHealth, scaledMaxHealth)
 			updateHeroHealthBar(Constants, humanoid, rootPart)
 		end
-		print(("%s leveled up to %d"):format(player.Name, currentLevel))
 	end
 
 	return leveledUp

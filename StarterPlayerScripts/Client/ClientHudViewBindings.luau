@@ -8,8 +8,8 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	hudGui.Parent = playerGui
 	local infoToggleButton = Instance.new("TextButton")
 	infoToggleButton.Name = "InfoToggleButton"
-	infoToggleButton.Size = UDim2.fromOffset(76, 30)
-	infoToggleButton.Position = UDim2.new(0.5, -122, 0, 0)
+	infoToggleButton.Size = UDim2.fromOffset(64, 30)
+	infoToggleButton.Position = UDim2.fromOffset(12, 168)
 	infoToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	infoToggleButton.BackgroundTransparency = 0.2
 	infoToggleButton.BorderSizePixel = 0
@@ -20,22 +20,43 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	infoToggleButton.Text = "Info"
 	infoToggleButton.Parent = hudGui
 
+	local statsPanel = Instance.new("ScrollingFrame")
+	statsPanel.Name = "StatsPanel"
+	statsPanel.Size = UDim2.fromOffset(430, 280)
+	statsPanel.Position = UDim2.fromOffset(16, 204)
+	statsPanel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	statsPanel.BackgroundTransparency = 0.25
+	statsPanel.BorderSizePixel = 0
+	statsPanel.ScrollBarThickness = 6
+	statsPanel.ScrollBarImageColor3 = Color3.fromRGB(170, 170, 170)
+	statsPanel.CanvasSize = UDim2.fromOffset(0, 0)
+	statsPanel.ScrollingDirection = Enum.ScrollingDirection.Y
+	statsPanel.AutomaticCanvasSize = Enum.AutomaticSize.None
+	statsPanel.Parent = hudGui
+
 	local statsLabel = Instance.new("TextLabel")
 	statsLabel.Name = "StatsLabel"
-	statsLabel.Size = UDim2.fromOffset(320, 170)
-	statsLabel.Position = UDim2.fromOffset(16, 58)
-	statsLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	statsLabel.BackgroundTransparency = 0.25
-	statsLabel.BorderSizePixel = 0
+	statsLabel.Size = UDim2.fromOffset(404, 0)
 	statsLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	statsLabel.BackgroundTransparency = 1
 	statsLabel.TextStrokeTransparency = 0.6
 	statsLabel.TextXAlignment = Enum.TextXAlignment.Left
 	statsLabel.TextYAlignment = Enum.TextYAlignment.Top
 	statsLabel.TextScaled = false
-	statsLabel.TextSize = 18
-	statsLabel.Font = Enum.Font.GothamBold
+	statsLabel.TextSize = 15
+	statsLabel.Font = Enum.Font.Code
+	statsLabel.RichText = true
+	statsLabel.TextWrapped = false
+	statsLabel.AutomaticSize = Enum.AutomaticSize.Y
 	statsLabel.Text = ""
-	statsLabel.Parent = hudGui
+	statsLabel.Parent = statsPanel
+
+	local statsLabelPadding = Instance.new("UIPadding")
+	statsLabelPadding.PaddingLeft = UDim.new(0, 10)
+	statsLabelPadding.PaddingRight = UDim.new(0, 10)
+	statsLabelPadding.PaddingTop = UDim.new(0, 8)
+	statsLabelPadding.PaddingBottom = UDim.new(0, 8)
+	statsLabelPadding.Parent = statsLabel
 
 	local heroSelectFrame = Instance.new("Frame")
 	heroSelectFrame.Name = "HeroSelectFrame"
@@ -161,38 +182,142 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	respawnLabel.Text = ""
 	respawnLabel.Parent = hudGui
 
-	local matchLabel = Instance.new("TextLabel")
-	matchLabel.Name = "MatchLabel"
-	matchLabel.AnchorPoint = Vector2.new(0.5, 0)
-	matchLabel.Size = UDim2.new(0.86, 0, 0, 400)
-	matchLabel.Position = UDim2.new(0.5, 0, 0.16, 0)
-	matchLabel.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
-	matchLabel.BackgroundTransparency = 0.2
-	matchLabel.BorderSizePixel = 0
-	matchLabel.ZIndex = 30
-	matchLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	matchLabel.TextStrokeTransparency = 0
-	matchLabel.TextWrapped = true
-	matchLabel.TextScaled = false
-	matchLabel.TextSize = 20
-	matchLabel.Font = Enum.Font.Code
-	matchLabel.TextXAlignment = Enum.TextXAlignment.Left
-	matchLabel.TextYAlignment = Enum.TextYAlignment.Top
-	matchLabel.Text = ""
-	matchLabel.Visible = false
-	matchLabel.Parent = hudGui
+	local matchResultFrame = Instance.new("Frame")
+	matchResultFrame.Name = "MatchResultFrame"
+	matchResultFrame.AnchorPoint = Vector2.new(0.5, 0)
+	matchResultFrame.Size = UDim2.fromOffset(620, 438)
+	matchResultFrame.Position = UDim2.new(0.5, 0, 0.12, 0)
+	matchResultFrame.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
+	matchResultFrame.BackgroundTransparency = 0.08
+	matchResultFrame.BorderSizePixel = 0
+	matchResultFrame.Visible = false
+	matchResultFrame.ZIndex = 30
+	matchResultFrame.Parent = hudGui
 
-	local matchLabelPadding = Instance.new("UIPadding")
-	matchLabelPadding.PaddingLeft = UDim.new(0, 32)
-	matchLabelPadding.PaddingRight = UDim.new(0, 24)
-	matchLabelPadding.PaddingTop = UDim.new(0, 14)
-	matchLabelPadding.PaddingBottom = UDim.new(0, 14)
-	matchLabelPadding.Parent = matchLabel
+	local matchResultCorner = Instance.new("UICorner")
+	matchResultCorner.CornerRadius = UDim.new(0, 16)
+	matchResultCorner.Parent = matchResultFrame
+
+	local matchResultStroke = Instance.new("UIStroke")
+	matchResultStroke.Name = "MatchResultStroke"
+	matchResultStroke.Thickness = 2
+	matchResultStroke.Transparency = 0.15
+	matchResultStroke.Color = Color3.fromRGB(255, 255, 255)
+	matchResultStroke.Parent = matchResultFrame
+
+	local matchResultGradient = Instance.new("UIGradient")
+	matchResultGradient.Rotation = 90
+	matchResultGradient.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 34, 42)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(12, 16, 22)),
+	})
+	matchResultGradient.Parent = matchResultFrame
+
+	local matchResultAccent = Instance.new("Frame")
+	matchResultAccent.Name = "MatchResultAccent"
+	matchResultAccent.Size = UDim2.new(1, 0, 0, 6)
+	matchResultAccent.BackgroundColor3 = Color3.fromRGB(120, 255, 140)
+	matchResultAccent.BorderSizePixel = 0
+	matchResultAccent.Visible = false
+	matchResultAccent.ZIndex = 31
+	matchResultAccent.Parent = matchResultFrame
+
+	local accentCorner = Instance.new("UICorner")
+	accentCorner.CornerRadius = UDim.new(0, 16)
+	accentCorner.Parent = matchResultAccent
+
+	local matchResultTitle = Instance.new("TextLabel")
+	matchResultTitle.Name = "MatchResultTitle"
+	matchResultTitle.Size = UDim2.new(1, -40, 0, 42)
+	matchResultTitle.Position = UDim2.fromOffset(20, 18)
+	matchResultTitle.BackgroundTransparency = 1
+	matchResultTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	matchResultTitle.TextScaled = false
+	matchResultTitle.TextSize = 31
+	matchResultTitle.Font = Enum.Font.GothamBlack
+	matchResultTitle.TextXAlignment = Enum.TextXAlignment.Left
+	matchResultTitle.Text = ""
+	matchResultTitle.ZIndex = 31
+	matchResultTitle.Parent = matchResultFrame
+
+	local matchResultSubtitle = Instance.new("TextLabel")
+	matchResultSubtitle.Name = "MatchResultSubtitle"
+	matchResultSubtitle.Size = UDim2.new(1, -40, 0, 22)
+	matchResultSubtitle.Position = UDim2.fromOffset(20, 60)
+	matchResultSubtitle.BackgroundTransparency = 1
+	matchResultSubtitle.TextColor3 = Color3.fromRGB(212, 212, 212)
+	matchResultSubtitle.TextScaled = false
+	matchResultSubtitle.TextSize = 16
+	matchResultSubtitle.Font = Enum.Font.GothamMedium
+	matchResultSubtitle.TextXAlignment = Enum.TextXAlignment.Left
+	matchResultSubtitle.Text = ""
+	matchResultSubtitle.ZIndex = 31
+	matchResultSubtitle.Parent = matchResultFrame
+
+	local matchResultBodyScroll = Instance.new("ScrollingFrame")
+	matchResultBodyScroll.Name = "MatchResultBodyScroll"
+	matchResultBodyScroll.Size = UDim2.new(1, -40, 1, -152)
+	matchResultBodyScroll.Position = UDim2.fromOffset(20, 92)
+	matchResultBodyScroll.BackgroundColor3 = Color3.fromRGB(8, 11, 14)
+	matchResultBodyScroll.BackgroundTransparency = 0.12
+	matchResultBodyScroll.BorderSizePixel = 0
+	matchResultBodyScroll.ScrollBarThickness = 6
+	matchResultBodyScroll.ScrollBarImageColor3 = Color3.fromRGB(170, 170, 170)
+	matchResultBodyScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	matchResultBodyScroll.ZIndex = 31
+	matchResultBodyScroll.Parent = matchResultFrame
+
+	local resultBodyCorner = Instance.new("UICorner")
+	resultBodyCorner.CornerRadius = UDim.new(0, 12)
+	resultBodyCorner.Parent = matchResultBodyScroll
+
+	local matchResultBodyLabel = Instance.new("TextLabel")
+	matchResultBodyLabel.Name = "MatchResultBodyLabel"
+	matchResultBodyLabel.Size = UDim2.new(1, -20, 0, 0)
+	matchResultBodyLabel.Position = UDim2.fromOffset(10, 10)
+	matchResultBodyLabel.BackgroundTransparency = 1
+	matchResultBodyLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+	matchResultBodyLabel.TextStrokeTransparency = 0.75
+	matchResultBodyLabel.TextWrapped = false
+	matchResultBodyLabel.TextScaled = false
+	matchResultBodyLabel.TextSize = 18
+	matchResultBodyLabel.Font = Enum.Font.Code
+	matchResultBodyLabel.RichText = true
+	matchResultBodyLabel.TextXAlignment = Enum.TextXAlignment.Left
+	matchResultBodyLabel.TextYAlignment = Enum.TextYAlignment.Top
+	matchResultBodyLabel.AutomaticSize = Enum.AutomaticSize.Y
+	matchResultBodyLabel.Text = ""
+	matchResultBodyLabel.ZIndex = 32
+	matchResultBodyLabel.Parent = matchResultBodyScroll
+
+	local matchResultPlayAgainButton = Instance.new("TextButton")
+	matchResultPlayAgainButton.Name = "MatchResultPlayAgainButton"
+	matchResultPlayAgainButton.Size = UDim2.fromOffset(160, 36)
+	matchResultPlayAgainButton.Position = UDim2.new(1, -180, 1, -48)
+	matchResultPlayAgainButton.BackgroundColor3 = Color3.fromRGB(76, 126, 78)
+	matchResultPlayAgainButton.BorderSizePixel = 0
+	matchResultPlayAgainButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	matchResultPlayAgainButton.TextScaled = false
+	matchResultPlayAgainButton.TextSize = 17
+	matchResultPlayAgainButton.Font = Enum.Font.GothamBold
+	matchResultPlayAgainButton.Text = "Play Again"
+	matchResultPlayAgainButton.ZIndex = 31
+	matchResultPlayAgainButton.Parent = matchResultFrame
+
+	local playAgainCorner = Instance.new("UICorner")
+	playAgainCorner.CornerRadius = UDim.new(0, 10)
+	playAgainCorner.Parent = matchResultPlayAgainButton
+
+	local playAgainStroke = Instance.new("UIStroke")
+	playAgainStroke.Thickness = 1
+	playAgainStroke.Transparency = 0.35
+	playAgainStroke.Color = Color3.fromRGB(210, 240, 210)
+	playAgainStroke.Parent = matchResultPlayAgainButton
 
 	local visionToggleButton = Instance.new("TextButton")
 	visionToggleButton.Name = "VisionToggleButton"
-	visionToggleButton.Size = UDim2.fromOffset(76, 30)
-	visionToggleButton.Position = UDim2.new(0.5, 46, 0, 0)
+	visionToggleButton.Size = UDim2.fromOffset(64, 30)
+	visionToggleButton.Position = UDim2.fromOffset(80, 168)
 	visionToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	visionToggleButton.BackgroundTransparency = 0.2
 	visionToggleButton.BorderSizePixel = 0
@@ -206,6 +331,7 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	return {
 		hudGui = hudGui,
 		infoToggleButton = infoToggleButton,
+		statsPanel = statsPanel,
 		statsLabel = statsLabel,
 		heroSelectFrame = heroSelectFrame,
 		heroSelectTitle = heroSelectTitle,
@@ -218,7 +344,14 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 		unassignedPlayersLabel = unassignedPlayersLabel,
 		heroSelectButtons = heroSelectButtons,
 		respawnLabel = respawnLabel,
-		matchLabel = matchLabel,
+		matchResultFrame = matchResultFrame,
+		matchResultTitle = matchResultTitle,
+		matchResultSubtitle = matchResultSubtitle,
+		matchResultAccent = matchResultAccent,
+		matchResultStroke = matchResultStroke,
+		matchResultBodyScroll = matchResultBodyScroll,
+		matchResultBodyLabel = matchResultBodyLabel,
+		matchResultPlayAgainButton = matchResultPlayAgainButton,
 		visionToggleButton = visionToggleButton,
 	}
 end

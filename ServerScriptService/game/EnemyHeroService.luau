@@ -1125,7 +1125,6 @@ local function awardExperience(Constants, amount, heroPart)
 		enemyHero:SetAttribute("MaxHealth", scaledMaxHealth)
 		enemyHero:SetAttribute("Health", math.min(currentHealth, scaledMaxHealth))
 		updateHealthBar(Constants, enemyHero)
-		print(("EnemyHero leveled up to %d"):format(enemyHeroLevel))
 	end
 	Workspace:SetAttribute("AiHeroLevel", enemyHeroLevel)
 	Workspace:SetAttribute("AiHeroExperience", enemyHeroExperience)
@@ -1845,7 +1844,6 @@ local function tryUseAbility(Constants, HeroService, TowerService, heroPart, tar
 	if minionService and minionService.NotifyHeroAggro then
 		minionService.NotifyHeroAggro(Constants, targetRootPart, enemyHeroTeam)
 	end
-	print(("EnemyHero used %s on player"):format(abilityKey))
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
 			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))
@@ -1978,9 +1976,6 @@ local function tryUseAbilityAgainstMinion(Constants, heroPart, targetMinion, abi
 	else
 		minionService.ApplyDamage(Constants, targetMinion, damage, heroPart)
 	end
-
-	print(("EnemyHero used %s on minion %s"):format(abilityKey, targetMinion.Name))
-
 	task.delay(0.15, function()
 		if heroPart.Parent and (heroPart:GetAttribute("Health") or 0) > 0 then
 			heroPart.Color = getEnemyHeroAliveColor(Constants, getEnemyHeroTeam(Constants, heroPart))

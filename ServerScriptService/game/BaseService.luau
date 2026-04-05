@@ -597,7 +597,6 @@ function BaseService.ApplyDamage(Constants, basePart, damage)
 	local remotes = getOrCreateRemotesFolder(Constants.Remotes.FolderName)
 	local matchEvent = getOrCreateRemoteEvent(remotes, Constants.Remotes.MatchEvent)
 	matchEvent:FireAllClients("match_end", winner)
-	print(("Match ended. Winner: %s"):format(winner))
 	return true
 end
 

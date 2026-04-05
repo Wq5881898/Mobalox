@@ -454,7 +454,6 @@ local function respawnDummyTarget(Constants, dummyTarget)
 		dummyTarget:SetAttribute("Health", dummyTarget:GetAttribute("MaxHealth") or dummyTargetConfig.MaxHealth)
 		dummyTarget.Color = dummyTargetConfig.AliveColor
 		dummyTarget.Transparency = 0
-		print("DummyTarget respawned with full health")
 	end)
 end
 
@@ -468,8 +467,6 @@ local function applyDamageToDummyTarget(Constants, dummyTarget, damage)
 
 	if newHealth > 0 then
 		dummyTarget.Color = dummyTargetConfig.HitColor
-		print(("DummyTarget took %d damage. Health: %d/%d")
-			:format(damage, newHealth, dummyTarget:GetAttribute("MaxHealth") or dummyTargetConfig.MaxHealth))
 		task.delay(0.2, function()
 			if dummyTarget.Parent and (dummyTarget:GetAttribute("Health") or 0) > 0 then
 				dummyTarget.Color = dummyTargetConfig.AliveColor
@@ -480,7 +477,6 @@ local function applyDamageToDummyTarget(Constants, dummyTarget, damage)
 
 	dummyTarget.Color = dummyTargetConfig.DeadColor
 	dummyTarget.Transparency = 0.4
-	print("DummyTarget died")
 	respawnDummyTarget(Constants, dummyTarget)
 end
 
@@ -666,11 +662,9 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 	end
 
 	if (target.Name == Constants.Minions.Name or target.Name == Constants.Minions.RedName) and MinionService then
-		print(("%s skill hit: %s"):format(abilityKey, target.Name))
 		MinionService.ApplyDamage(Constants, target, damage, sourcePlayer)
 		recordDamage("hero")
 	elseif EnemyHeroService and target:GetAttribute("IsEnemyHero") == true then
-		print(("%s skill hit: EnemyHero"):format(abilityKey))
 		EnemyHeroService.ApplyDamageFromPlayer(Constants, target, damage, sourcePlayer)
 		recordDamage("hero")
 		TowerService.NotifyHeroAttackedEnemyHero(Constants, playerRootPart)
@@ -701,7 +695,6 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 			end
 		end
 	elseif TowerService and target:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, target.Name, sourcePlayer) then
-		print(("%s skill hit: %s"):format(abilityKey, target.Name))
 		recordDamage("tower")
 		if applyStructureDamageWithContribution then
 			applyStructureDamageWithContribution(Constants, sourcePlayer, target, damage, function()
@@ -712,7 +705,6 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 		end
 		TowerService.NotifyHeroAttackedTower(Constants, target, playerRootPart)
 	elseif BaseService and target:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, target.Name, sourcePlayer) then
-		print(("%s skill hit: %s"):format(abilityKey, target.Name))
 		recordDamage("tower")
 		if applyStructureDamageWithContribution then
 			applyStructureDamageWithContribution(Constants, sourcePlayer, target, damage, function()
@@ -723,7 +715,6 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 		end
 		BaseService.NotifyHeroAttackedBase(Constants, target, playerRootPart)
 	else
-		print(("%s skill hit: DummyTarget"):format(abilityKey))
 		applyDamageToDummyTarget(Constants, target, damage)
 	end
 end
@@ -1348,7 +1339,6 @@ local function handleChannelingAbility(Constants, playAbilityFx, player, rootPar
 		)
 		or nil
 	if requireTarget and not target then
-		warn(("Ability request rejected: %s requires a locked target in range"):format(abilityKey))
 		return
 	end
 
@@ -1359,7 +1349,6 @@ local function handleChannelingAbility(Constants, playAbilityFx, player, rootPar
 	end
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 
@@ -1470,7 +1459,6 @@ local function handleTargetedSingleAbility(Constants, playAbilityFx, player, roo
 		end
 	)
 	if not target then
-		warn(("Ability request rejected: %s requires a locked target in range"):format(abilityKey))
 		return
 	end
 
@@ -1480,7 +1468,6 @@ local function handleTargetedSingleAbility(Constants, playAbilityFx, player, roo
 	local scaledDamage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 	if visualConfig then
@@ -1504,7 +1491,6 @@ local function handleProjectilePierceAoeAbility(Constants, playAbilityFx, player
 	local scaledDamage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 	if visualConfig then
@@ -1600,6 +1586,18 @@ local function doesInstanceBlockDash(instance)
 	return false
 end
 
+local function doesRaycastResultBlockDash(result)
+	if not result then
+		return false
+	end
+
+	if result.Instance == Workspace.Terrain then
+		return true
+	end
+
+	return doesInstanceBlockDash(result.Instance)
+end
+
 local function getDashDestination(rootPart, dashDirection, dashDistance)
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
@@ -1618,7 +1616,7 @@ local function getDashDestination(rootPart, dashDirection, dashDistance)
 			return rootPart.Position + dashDirection * dashDistance
 		end
 
-		if doesInstanceBlockDash(result.Instance) then
+		if doesRaycastResultBlockDash(result) then
 			local traveledDistance = (result.Position - rootPart.Position).Magnitude
 			local allowedDistance = math.max(traveledDistance - safetyGap, 0)
 			return rootPart.Position + dashDirection * math.min(allowedDistance, dashDistance)
@@ -1649,7 +1647,6 @@ local function handleDashAbility(Constants, _playAbilityFx, player, rootPart, ab
 	local destination = getDashDestination(rootPart, dashDirection, dashDistance)
 	rootPart.CFrame = CFrame.new(destination, destination + dashDirection)
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 end
@@ -1676,10 +1673,6 @@ local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, 
 					hitTargets[candidate] = true
 					applyAbilityHit(Constants, rootPart, abilityKey, candidate, damage)
 					if MinionService and MinionService.ApplyStun then
-						if HeroService and HeroService.GetHeroArchetypeName(Constants, player) == "OrcWarrior" and abilityKey == Constants.AbilityKeys.E then
-							print(("[OrcWarriorE] stun minion=%s distance=%.2f radius=%.2f duration=%.2f")
-								:format(candidate.Name, distance, radius, abilityRules.StunDuration or 1.5))
-						end
 						MinionService.ApplyStun(Constants, candidate, abilityRules.StunDuration or 1.5)
 					end
 				end
@@ -1701,7 +1694,6 @@ local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, 
 	end)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 end
@@ -1713,7 +1705,6 @@ local function handleSelfBuffUltimate(Constants, _playAbilityFx, player, _rootPa
 	end
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 end
@@ -1721,14 +1712,12 @@ end
 local function handleGroundTargetDelayedAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey, targetPosition)
 	local abilityRules = getAbilityRules(Constants, player, abilityKey)
 	if typeof(targetPosition) ~= "Vector3" then
-		warn(("Ability request rejected: %s requires ground target position"):format(abilityKey))
 		return
 	end
 
 	local planarDistance = (Vector2.new(rootPart.Position.X, rootPart.Position.Z)
 		- Vector2.new(targetPosition.X, targetPosition.Z)).Magnitude
 	if planarDistance > (abilityRules.CastRange or 70) then
-		warn(("Ability request rejected: %s target out of range"):format(abilityKey))
 		return
 	end
 
@@ -1738,7 +1727,6 @@ local function handleGroundTargetDelayedAoeStunAbility(Constants, playAbilityFx,
 	local enemyMinionName = getEnemyMinionNameForPlayer(Constants, player)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 	playAbilityFx:FireAllClients(abilityKey, targetPosition)
@@ -1783,7 +1771,6 @@ local function handleFacingConeAoeAbility(Constants, playAbilityFx, player, root
 	local damage = HeroService.GetAbilityDamage(Constants, player, abilityKey, abilityRules.Damage or 0)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 
@@ -1872,7 +1859,6 @@ local function handleFacingWaveHealAbility(Constants, playAbilityFx, player, roo
 	local healAmount = math.max(tonumber(abilityRules.Heal) or 0, 0)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 
@@ -1901,7 +1887,6 @@ local function handleSelfCenteredAoeHealAbility(Constants, playAbilityFx, player
 	local healAmount = math.max(tonumber(abilityRules.Heal) or 0, 0)
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 
@@ -1925,12 +1910,10 @@ local function handleTargetedAllyBuffAbility(Constants, playAbilityFx, player, r
 		end
 	)
 	if not target then
-		warn(("Ability request rejected: %s requires a friendly hero or minion target in range"):format(abilityKey))
 		return
 	end
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 
@@ -1989,12 +1972,10 @@ local function handleBlinkToTargetAbility(Constants, playAbilityFx, player, root
 		end
 	)
 	if not target then
-		warn(("Ability request rejected: %s requires a locked target in range"):format(abilityKey))
 		return
 	end
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		warn(("Ability request rejected: not enough mana for %s"):format(abilityKey))
 		return
 	end
 
@@ -2394,10 +2375,8 @@ local function handleBasicAttack(Constants, playCombatFx, player, rootPart, atta
 		hitTargets[targetToHit] = true
 
 		if (targetToHit.Name == Constants.Minions.Name or targetToHit.Name == Constants.Minions.RedName) and MinionService then
-			print(("Basic attack hit: %s"):format(targetToHit.Name))
 			MinionService.ApplyDamage(Constants, targetToHit, basicAttackDamage, player)
 		elseif EnemyHeroService and targetToHit:GetAttribute("IsEnemyHero") == true then
-			print("Basic attack hit: EnemyHero")
 			EnemyHeroService.ApplyDamageFromPlayer(Constants, targetToHit, basicAttackDamage, player)
 			TowerService.NotifyHeroAttackedEnemyHero(Constants, rootPart)
 			if BaseService then
@@ -2423,13 +2402,11 @@ local function handleBasicAttack(Constants, playCombatFx, player, rootPart, atta
 				end
 			end
 		elseif TowerService and targetToHit:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, targetToHit.Name, player) then
-			print(("Basic attack hit: %s"):format(targetToHit.Name))
 			applyStructureDamageWithContribution(Constants, player, targetToHit, basicAttackDamage, function()
 				return TowerService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
 			end)
 			TowerService.NotifyHeroAttackedTower(Constants, targetToHit, rootPart)
 		elseif BaseService and targetToHit:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, targetToHit.Name, player) then
-			print(("Basic attack hit: %s"):format(targetToHit.Name))
 			applyStructureDamageWithContribution(Constants, player, targetToHit, basicAttackDamage, function()
 				return BaseService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
 			end)
@@ -2666,48 +2643,36 @@ function CombatService.Start(Constants)
 	end)
 
 	requestCastAbility.OnServerEvent:Connect(function(player, abilityKey, targetPosition)
-		print("Server received ability request from:", player.Name, "ability:", abilityKey)
-
 		local character = player.Character
 		local humanoid, rootPart = getLivingHumanoidAndRootPart(character)
 		if not humanoid then
-			warn("Ability request rejected: player is dead or humanoid missing", player.Name)
 			return
 		end
 
 		if not isSupportedAbilityKey(Constants, abilityKey) then
-			warn("Ability request rejected: unsupported ability key", abilityKey)
 			return
 		end
 
 		if HeroService and not HeroService.IsAbilityUnlocked(Constants, player, abilityKey) then
-			warn(("Ability request rejected: %s is not unlocked for %s"):format(abilityKey, player.Name))
 			return
 		end
 
 		if HeroService and HeroService.GetAbilityLevel(Constants, player, abilityKey) <= 0 then
-			warn(("Ability request rejected: %s has not been learned by %s"):format(abilityKey, player.Name))
 			return
 		end
 
 		if isPlayerStunned(player) then
-			warn("Ability request rejected: player is stunned", player.Name)
 			return
 		end
 		if hasPendingAction(player) then
 			return
 		end
 		if activeChannelStateByPlayer[player] then
-			warn("Ability request rejected: player is channeling", player.Name)
 			return
 		end
 
 		local remainingCooldown = getRemainingCooldown(Constants, player, abilityKey)
 		if remainingCooldown > 0 then
-			warn(
-				("Ability request rejected: cooldown active for %s on %s (%.2fs remaining)")
-					:format(player.Name, abilityKey, remainingCooldown)
-			)
 			return
 		end
 
@@ -2717,7 +2682,6 @@ function CombatService.Start(Constants)
 			return
 		end
 		if not canPlayerCastWithMana(Constants, player, abilityRules) then
-			warn(("Ability request rejected: not enough mana for %s on %s"):format(abilityKey, player.Name))
 			return
 		end
 

@@ -420,7 +420,6 @@ local function attackMinionTower(Constants, MinionService, HeroService, EnemyHer
 
 	lastAttackTimeByTower[tower] = now
 	if target:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
-		print(("%s attacked %s"):format(tower.Name, target.Name))
 		tower.Color = towerConfig.AttackFlashColor
 		playTowerBeam(towerConfig, tower, target)
 		if EnemyHeroService.NotifyDamagedByTower then
@@ -443,8 +442,6 @@ local function attackMinionTower(Constants, MinionService, HeroService, EnemyHer
 			aggroTable[target] = nil
 			return
 		end
-
-		print(("%s attacked hero %s"):format(tower.Name, targetCharacter and targetCharacter.Name or "UnknownHero"))
 		tower.Color = towerConfig.AttackFlashColor
 		playTowerBeam(towerConfig, tower, target)
 		HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage)
@@ -455,8 +452,6 @@ local function attackMinionTower(Constants, MinionService, HeroService, EnemyHer
 		end)
 		return
 	end
-
-	print(("%s attacked %s"):format(tower.Name, target.Name))
 	tower.Color = towerConfig.AttackFlashColor
 	playTowerBeam(towerConfig, tower, target)
 	MinionService.ApplyDamage(Constants, target, towerConfig.AttackDamage)
@@ -489,7 +484,6 @@ local function attackHeroTower(Constants, MinionService, HeroService, EnemyHeroS
 
 	lastAttackTimeByTower[tower] = now
 	if targetRootPart:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
-		print(("%s attacked %s"):format(tower.Name, targetRootPart.Name))
 		tower.Color = towerConfig.AttackFlashColor
 			playTowerBeam(towerConfig, tower, targetRootPart)
 			if EnemyHeroService.NotifyDamagedByTower then
@@ -505,7 +499,6 @@ local function attackHeroTower(Constants, MinionService, HeroService, EnemyHeroS
 	end
 
 	if targetRootPart.Name == Constants.Towers.BlueTargetMinionName then
-		print(("%s attacked %s"):format(tower.Name, targetRootPart.Name))
 		tower.Color = towerConfig.AttackFlashColor
 		playTowerBeam(towerConfig, tower, targetRootPart)
 		MinionService.ApplyDamage(Constants, targetRootPart, towerConfig.AttackDamage)
@@ -525,8 +518,6 @@ local function attackHeroTower(Constants, MinionService, HeroService, EnemyHeroS
 		aggroTable[targetRootPart] = nil
 		return
 	end
-
-	print(("%s attacked hero %s"):format(tower.Name, targetPlayerName))
 	tower.Color = towerConfig.AttackFlashColor
 	playTowerBeam(towerConfig, tower, targetRootPart)
 	HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage)
@@ -613,8 +604,6 @@ function TowerService.ApplyDamage(Constants, tower, damage)
 
 	if newHealth > 0 then
 		tower.Color = towerConfig.HitColor
-		print(("%s took %d damage. Health: %d/%d")
-			:format(tower.Name, damage, newHealth, tower:GetAttribute("MaxHealth") or towerConfig.MaxHealth))
 		task.delay(0.2, function()
 			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
 				tower.Color = originalColorByTower[tower] or tower.Color
@@ -630,7 +619,6 @@ function TowerService.ApplyDamage(Constants, tower, damage)
 	tower.CanQuery = false
 	removeTowerHealthBar(tower)
 	aggroByTower[tower] = nil
-	print(tower.Name .. " destroyed")
 	task.delay(0.1, function()
 		if tower.Parent then
 			tower:Destroy()

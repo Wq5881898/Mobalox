@@ -150,12 +150,21 @@ function HeroSelectionBindings.CreateHelpers(config)
 		return player:GetAttribute("TeamSide") or player:GetAttribute("SelectedTeam")
 	end
 
-	function helpers.buildResultPanelTeamBlock(teamName)
+	local function escapeRichText(text)
+		return tostring(text)
+			:gsub("&", "&amp;")
+			:gsub("<", "&lt;")
+			:gsub(">", "&gt;")
+	end
+
+	local function collectTeamScoreRoster(teamName)
 		local roster = {}
 		for _, player in playersService:GetPlayers() do
 			if helpers.getPlayerLiveTeam(player) == teamName then
 				table.insert(roster, {
-					name = player.Name,
+					name = player.DisplayName or player.Name,
+					sortName = string.lower(player.DisplayName or player.Name),
+					isLocal = player == localPlayer,
 					kills = player:GetAttribute("HeroKills") or 0,
 					deaths = player:GetAttribute("HeroDeaths") or 0,
 					assists = player:GetAttribute("HeroAssists") or 0,
@@ -182,6 +191,8 @@ function HeroSelectionBindings.CreateHelpers(config)
 						local slotSuffix = slotIndex > 0 and (" #" .. tostring(slotIndex)) or ""
 						table.insert(roster, {
 							name = "AI - " .. aiDisplayName .. slotSuffix,
+							sortName = string.lower("AI - " .. aiDisplayName .. slotSuffix),
+							isLocal = false,
 							kills = tonumber(entry.Kills) or 0,
 							deaths = tonumber(entry.Deaths) or 0,
 							assists = tonumber(entry.Assists) or 0,
@@ -202,6 +213,8 @@ function HeroSelectionBindings.CreateHelpers(config)
 					or tostring(aiArchetype)
 				table.insert(roster, {
 					name = "AI - " .. aiDisplayName,
+					sortName = string.lower("AI - " .. aiDisplayName),
+					isLocal = false,
 					kills = workspaceService:GetAttribute("AiHeroKills") or 0,
 					deaths = workspaceService:GetAttribute("AiHeroDeaths") or 0,
 					assists = workspaceService:GetAttribute("AiHeroAssists") or 0,
@@ -212,27 +225,73 @@ function HeroSelectionBindings.CreateHelpers(config)
 		end
 
 		table.sort(roster, function(a, b)
-			return a.name < b.name
+			if a.isLocal ~= b.isLocal then
+				return a.isLocal
+			end
+			return a.sortName < b.sortName
 		end)
 
+		return roster
+	end
+
+	function helpers.buildResultPanelTeamBlock(teamName)
+		local roster = collectTeamScoreRoster(teamName)
+
 		if #roster == 0 then
-			return teamName .. " Team\n  No players"
+			return ("<b>%s Team</b>\n  <font color=\"#B7B7B7\">No players</font>"):format(teamName)
 		end
 
-		local lines = { teamName .. " Team", "  Player               Kills / Deaths / Assists / Destroy / Healing" }
+		local teamColor = teamName == constants.Teams.Red and "#FF9A9A" or "#92BBFF"
+		local lines = {
+			("<font color=\"%s\"><b>%s Team</b></font>"):format(teamColor, teamName),
+			"<font color=\"#C7C7C7\">  Player              K / D / A / Obj / Heal</font>",
+		}
 		for _, entry in roster do
-			table.insert(
-				lines,
-				string.format(
-					"  %-18s %5d / %6d / %7d / %7d / %7d",
-					entry.name,
-					entry.kills,
-					entry.deaths,
-					entry.assists,
-					entry.destroy or 0,
-					math.floor((entry.healing or 0) + 0.5)
-				)
+			local line = string.format(
+				"  %-18s %3d / %3d / %3d / %3d / %4d",
+				entry.name,
+				entry.kills,
+				entry.deaths,
+				entry.assists,
+				entry.destroy or 0,
+				math.floor((entry.healing or 0) + 0.5)
 			)
+			line = escapeRichText(line)
+			if entry.isLocal then
+				line = ("<b><font color=\"#FFD966\">%s</font></b>"):format(line)
+			end
+			table.insert(lines, line)
+		end
+
+		return table.concat(lines, "\n")
+	end
+
+	function helpers.buildInfoScoreboardTeamBlock(teamName)
+		local roster = collectTeamScoreRoster(teamName)
+		if #roster == 0 then
+			return ("<b>%s Team</b>\n  No players"):format(teamName)
+		end
+
+		local lines = {
+			("<font color=\"#D9D4C7\"><b>%s Team</b></font>"):format(teamName),
+			"<font color=\"#BDBDBD\">  Player              K / D / A / Obj / Heal</font>",
+		}
+
+		for _, entry in roster do
+			local line = string.format(
+				"  %-18s %3d / %3d / %3d / %3d / %4d",
+				entry.name,
+				entry.kills,
+				entry.deaths,
+				entry.assists,
+				entry.destroy or 0,
+				math.floor((entry.healing or 0) + 0.5)
+			)
+			line = escapeRichText(line)
+			if entry.isLocal then
+				line = ("<b><font color=\"#FFD966\">%s</font></b>"):format(line)
+			end
+			table.insert(lines, line)
 		end
 
 		return table.concat(lines, "\n")
@@ -245,6 +304,33 @@ function HeroSelectionBindings.CreateHelpers(config)
 		local redBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Red)
 		local blueBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Blue)
 		return string.format("%s\nWinner: %s\n\n%s\n\n%s", title, tostring(winner), redBlock, blueBlock), didWin
+	end
+
+	function helpers.buildMatchEndPanelData(winner)
+		local localTeam = helpers.getPlayerLiveTeam(localPlayer)
+		local didWin = winner ~= nil and localTeam ~= nil and winner == localTeam
+		local title = didWin and "Victory" or "Defeat"
+		local subtitle = winner and ("Winner: %s Team"):format(tostring(winner)) or "Winner: Unknown"
+		local redBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Red)
+		local blueBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Blue)
+		return {
+			didWin = didWin,
+			title = title,
+			subtitle = subtitle,
+			bodyText = string.format("%s\n\n%s", redBlock, blueBlock),
+		}
+	end
+
+	function helpers.buildUnfinishedPanelData()
+		local redBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Red)
+		local blueBlock = helpers.buildResultPanelTeamBlock(constants.Teams.Blue)
+		return {
+			didWin = nil,
+			title = "Unfinished",
+			subtitle = "",
+			accentColor = Color3.fromRGB(255, 212, 92),
+			bodyText = string.format("%s\n\n%s", redBlock, blueBlock),
+		}
 	end
 
 	return helpers
