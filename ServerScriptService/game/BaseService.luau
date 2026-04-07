@@ -1,7 +1,23 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 
 local BaseService = {}
+local gameFolder = ServerScriptService:FindFirstChild("Game")
+	or ServerScriptService:FindFirstChild("game")
+
+if not gameFolder then
+	error("Missing Game folder under ServerScriptService. Expected 'Game' or 'game'.")
+end
+
+local roomServiceModule = gameFolder:FindFirstChild("RoomService")
+	or gameFolder:FindFirstChild("RoomService.legacy")
+
+if not roomServiceModule or not roomServiceModule:IsA("ModuleScript") then
+	error("Missing RoomService ModuleScript under ServerScriptService.Game.")
+end
+
+local RoomService = require(roomServiceModule)
 
 local started = false
 local matchEnded = false
@@ -596,6 +612,7 @@ function BaseService.ApplyDamage(Constants, basePart, damage)
 	local winner = basePart.Name == Constants.Bases.RedBaseName and "Blue" or "Red"
 	local remotes = getOrCreateRemotesFolder(Constants.Remotes.FolderName)
 	local matchEvent = getOrCreateRemoteEvent(remotes, Constants.Remotes.MatchEvent)
+	RoomService.MarkActiveBattleFinished(Constants, winner)
 	matchEvent:FireAllClients("match_end", winner)
 	return true
 end

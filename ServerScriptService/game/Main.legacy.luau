@@ -135,6 +135,11 @@ CombatService.BindDependencies(
 	MatchStatsService
 )
 local roomModeEnabled = Constants.Rooms and Constants.Rooms.Enabled == true
+local placeRole = RoomService and RoomService.GetPlaceRole and RoomService.GetPlaceRole(Constants) or "shared"
+local studioTeleportFallbackEnabled = game:GetService("RunService"):IsStudio()
+	and Constants.Rooms
+	and Constants.Rooms.AllowStudioTeleportFallback == true
+local shouldStartBattleServices = not roomModeEnabled or placeRole ~= "lobby" or studioTeleportFallbackEnabled
 
 if RoomService and RoomService.Start then
 	RoomService.Start(Constants)
@@ -152,11 +157,14 @@ if MatchStatsService and MatchStatsService.Start then
 else
 end
 HeroService.Start(Constants)
-BaseService.Start(Constants, MinionService, HeroService, EnemyHeroService)
-TowerService.Start(Constants, MinionService, HeroService, EnemyHeroService)
-EnemyHeroService.Start(Constants, HeroService, TowerService)
 CombatService.Start(Constants)
-MinionService.Start(Constants)
+
+if shouldStartBattleServices then
+	BaseService.Start(Constants, MinionService, HeroService, EnemyHeroService)
+	TowerService.Start(Constants, MinionService, HeroService, EnemyHeroService)
+	EnemyHeroService.Start(Constants, HeroService, TowerService)
+	MinionService.Start(Constants)
+end
 
 if not roomModeEnabled then
 	task.spawn(function()

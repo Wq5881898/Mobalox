@@ -15,6 +15,7 @@ function RoomPanelRuntimeBindings.BindCloseButton(params)
 		requestLeaveBattle = params.requestLeaveBattle,
 		setCurrentBattleRoomState = params.setCurrentBattleRoomState,
 		refreshBattleRoomLists = params.refreshBattleRoomLists,
+		setTeleportInProgress = params.setTeleportInProgress,
 	})
 end
 
@@ -40,6 +41,8 @@ function RoomPanelRuntimeBindings.BindMain(params)
 		setCurrentBattleRoomState = params.setCurrentBattleRoomState,
 		getCurrentBattleRoomState = params.getCurrentBattleRoomState,
 		battleStatus = roomPanelView.battleStatus,
+		getTeleportInProgress = params.getTeleportInProgress,
+		setTeleportInProgress = params.setTeleportInProgress,
 		refreshCurrentBattleState = params.refreshCurrentBattleState,
 		refreshBattleRoomLists = params.refreshBattleRoomLists,
 		refreshBattlePanel = params.refreshBattlePanel,

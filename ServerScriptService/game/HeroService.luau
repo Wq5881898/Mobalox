@@ -11,6 +11,7 @@ local selectionEndsAt = nil
 local selectionFinalized = false
 local selectionFinalizeScheduled = false
 local deadPlayers = {}
+local lastDamageSourceByPlayer = setmetatable({}, { __mode = "k" })
 local heroHealthGuiByRoot = {}
 local regenStateByHumanoid = {}
 local recallTokensByPlayer = {}
@@ -23,6 +24,11 @@ local baseServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("BaseService.legacy")
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
+local matchAnnouncementModule = gameFolder and (
+	gameFolder:FindFirstChild("MatchAnnouncementService")
+	or gameFolder:FindFirstChild("MatchAnnouncementService.legacy")
+)
+local MatchAnnouncementService = matchAnnouncementModule and require(matchAnnouncementModule) or nil
 
 local function isRoomModeEnabled(Constants)
 	return Constants.Rooms and Constants.Rooms.Enabled == true
@@ -854,18 +860,25 @@ local function onHeroDied(Constants, player, deadCharacter)
 	-- 如果玩家已经有了新角色，说明是主动换角色（如选英雄）导致旧模型销毁
 	-- 不是真正的战斗死亡，直接忽略
 	if deadCharacter and player.Character ~= deadCharacter then
+		lastDamageSourceByPlayer[player] = nil
 		return
 	end
 
 	if BaseService and BaseService.IsMatchEnded() then
+		lastDamageSourceByPlayer[player] = nil
 		player:SetAttribute("RespawnCountdown", 0)
 		return
 	end
 
 	deadPlayers[player] = true
 	local deadCharacter = deadCharacter or player.Character
+	local killerActor = lastDamageSourceByPlayer[player]
+	lastDamageSourceByPlayer[player] = nil
 	HeroService.CancelRecall(player)
 	HeroService.RecordDeath(player)
+	if killerActor and MatchAnnouncementService then
+		MatchAnnouncementService.AnnounceHeroKill(Constants, killerActor, player)
+	end
 
 	player:SetAttribute("RespawnCountdown", Constants.Heroes.RespawnDelay)
 	task.spawn(function()
@@ -922,6 +935,7 @@ local function setupCharacterInternal(Constants, player, character, spawnPart)
 		return
 	end
 	character:SetAttribute("HeroSetupDone", true)
+	lastDamageSourceByPlayer[player] = nil
 
 	local defaultHealthScript = character:FindFirstChild("Health")
 	if defaultHealthScript and (defaultHealthScript:IsA("Script") or defaultHealthScript:IsA("LocalScript")) then
@@ -1290,7 +1304,7 @@ function HeroService.GetLivingHeroesInRange(Constants, range, towerPosition, tar
 	return heroes
 end
 
-function HeroService.ApplyDamage(_Constants, humanoid, damage)
+function HeroService.ApplyDamage(_Constants, humanoid, damage, sourceActor)
 	if not humanoid or humanoid.Health <= 0 then
 		return false
 	end
@@ -1298,6 +1312,7 @@ function HeroService.ApplyDamage(_Constants, humanoid, damage)
 	local player = Players:GetPlayerFromCharacter(humanoid.Parent)
 	if player then
 		HeroService.CancelRecall(player)
+		lastDamageSourceByPlayer[player] = sourceActor
 	end
 
 	humanoid:TakeDamage(damage)
@@ -1972,7 +1987,7 @@ end
 
 function HeroService.SetHeroArchetype(Constants, player, archetypeName)
 	archetypeName = Constants.ResolveHeroArchetypeName(archetypeName)
-	if not player or not Constants.HeroArchetypes[archetypeName] then
+	if not player or not Constants.CanUseHeroArchetype(archetypeName) then
 		return false, "invalid_archetype"
 	end
 

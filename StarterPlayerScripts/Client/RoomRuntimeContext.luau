@@ -18,6 +18,7 @@ function RoomRuntimeContext.Create(config)
 
 	context.state = {
 		currentBattleRoomState = nil,
+		teleportInProgress = false,
 		selectedModeKey = "1v1",
 		selectedJoinRoomId = nil,
 		selectedWaitingTeam = nil,
@@ -185,6 +186,12 @@ function RoomRuntimeContext.Create(config)
 			getCurrentBattleRoomState = function()
 				return context.state.currentBattleRoomState
 			end,
+			getTeleportInProgress = function()
+				return context.state.teleportInProgress
+			end,
+			setTeleportInProgress = function(value)
+				context.state.teleportInProgress = value == true
+			end,
 			setCurrentBattleRoomState = function(value)
 				context.state.currentBattleRoomState = value
 			end,
@@ -300,6 +307,12 @@ function RoomRuntimeContext.Create(config)
 			requestCreateBattle = context.clientRemotes.createBattle,
 			setCurrentBattleRoomState = function(nextState)
 				context.state.currentBattleRoomState = nextState
+			end,
+			getTeleportInProgress = function()
+				return context.state.teleportInProgress
+			end,
+			setTeleportInProgress = function(value)
+				context.state.teleportInProgress = value == true
 			end,
 			getCurrentBattleRoomState = function()
 				return context.state.currentBattleRoomState

@@ -182,7 +182,17 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		return playerTeam == getLocalTeamName()
 	end
 
-	local function getAllEnemyVisionHeroes()
+	local function isFriendlyAiHero(target)
+		if not target or not target:IsA("BasePart") then
+			return false
+		end
+		if target:GetAttribute("IsEnemyHero") ~= true then
+			return false
+		end
+		return target:GetAttribute("TeamSide") == getLocalTeamName()
+	end
+
+	local function getAllAiHeroes()
 		local targets = {}
 		local heroesFolder = workspaceService:FindFirstChild(constants.EnemyHero.FolderName)
 		if not heroesFolder then
@@ -193,7 +203,6 @@ function UserInputBindings.CreateTargetingHelpers(config)
 			if candidate:IsA("BasePart")
 				and candidate:GetAttribute("IsEnemyHero") == true
 				and (candidate:GetAttribute("Health") or 0) > 0
-				and isEnemyVisionHero(candidate)
 			then
 				table.insert(targets, candidate)
 			end
@@ -230,6 +239,10 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		end
 
 		if target.Name == "HumanoidRootPart" and isFriendlyPlayerHeroRootPart(target) then
+			return true
+		end
+
+		if isFriendlyAiHero(target) then
 			return true
 		end
 
@@ -446,8 +459,8 @@ function UserInputBindings.CreateTargetingHelpers(config)
 			end
 		end
 
-		for _, enemyHero in getAllEnemyVisionHeroes() do
-			considerTarget(enemyHero, enemyHero:GetAttribute("Health") or 0)
+		for _, aiHero in getAllAiHeroes() do
+			considerTarget(aiHero, aiHero:GetAttribute("Health") or 0)
 		end
 
 		local towersFolder = workspaceService:FindFirstChild(constants.Towers.TowerFolderName)
@@ -530,15 +543,15 @@ function UserInputBindings.CreateTargetingHelpers(config)
 		end
 
 		if not bestTarget then
-			for _, enemyHero in getAllEnemyVisionHeroes() do
-				if helpers.isLockableTarget(enemyHero) then
-					local screenPos = camera:WorldToScreenPoint(enemyHero.Position)
+			for _, aiHero in getAllAiHeroes() do
+				if helpers.isLockableTarget(aiHero) then
+					local screenPos = camera:WorldToScreenPoint(aiHero.Position)
 					if screenPos.Z > 0 then
 						local screenDistance = (Vector2.new(screenPos.X, screenPos.Y) - screenPosition).Magnitude
 						if screenDistance < searchRadius then
-							local health = enemyHero:GetAttribute("Health") or 0
+							local health = aiHero:GetAttribute("Health") or 0
 							if health > 0 then
-								bestTarget = enemyHero
+								bestTarget = aiHero
 								break
 							end
 						end
@@ -776,16 +789,22 @@ function UserInputBindings.Bind(config)
 		elseif input.KeyCode == Enum.KeyCode.Three and isAbilityUnlockedLocally(constants.AbilityKeys.R) then
 			requestUpgradeAbility:FireServer(constants.AbilityKeys.R)
 		elseif input.KeyCode == Enum.KeyCode.H and canSelectHero() then
+			local selectableHeroes = type(constants.GetSelectableHeroArchetypes) == "function"
+				and constants.GetSelectableHeroArchetypes()
+				or constants.HeroArchetypeOrder
+			if #selectableHeroes == 0 then
+				return
+			end
 			local currentName = getCurrentHeroArchetypeName()
 			local currentIndex = 1
-			for index, archetypeName in constants.HeroArchetypeOrder do
+			for index, archetypeName in selectableHeroes do
 				if archetypeName == currentName then
 					currentIndex = index
 					break
 				end
 			end
-			local nextIndex = (currentIndex % #constants.HeroArchetypeOrder) + 1
-			requestSetHeroArchetype:FireServer(constants.HeroArchetypeOrder[nextIndex])
+			local nextIndex = (currentIndex % #selectableHeroes) + 1
+			requestSetHeroArchetype:FireServer(selectableHeroes[nextIndex])
 		elseif input.KeyCode == Enum.KeyCode.T then
 			cycleVisiblePriorityTarget()
 		elseif input.KeyCode == Enum.KeyCode.B then

@@ -6,7 +6,10 @@ function HeroSelectionBindings.BuildHeroSelectButtons(config)
 	local parent = config.parent
 
 	local heroSelectButtons = {}
-	local buttonCount = #constants.HeroArchetypeOrder
+	local selectableHeroes = type(constants.GetSelectableHeroArchetypes) == "function"
+		and constants.GetSelectableHeroArchetypes()
+		or constants.HeroArchetypeOrder
+	local buttonCount = #selectableHeroes
 	local columns = buttonCount >= 3 and 3 or 2
 	local buttonWidth = columns == 3 and 130 or 180
 	local horizontalGap = 10
@@ -14,7 +17,7 @@ function HeroSelectionBindings.BuildHeroSelectButtons(config)
 	local startY = 186
 	local rowGap = 32
 
-	for index, archetypeName in constants.HeroArchetypeOrder do
+	for index, archetypeName in selectableHeroes do
 		local col = (index - 1) % columns
 		local row = math.floor((index - 1) / columns)
 		local button = Instance.new("TextButton")

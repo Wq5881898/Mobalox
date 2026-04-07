@@ -4643,3 +4643,516 @@ Because this is not a win/loss result, the result panel shown after restart is n
 - no `Play Again` button on this path
 
 An important implementation detail is that the panel data is snapshotted before the server leave is invoked. Otherwise the local player stats and room ownership data could already be reset by the time the result card is rendered, which would make the unfinished scoreboard inaccurate.
+## 2026-04-05 Lobby-To-Battle Teleport Split And Battle Instance Bootstrap
+The room system now follows the original place-split architecture instead of sharing one global battle Workspace across many logical rooms.
+- mobalox is the lobby/start place (138711255543061).
+- Battle is the combat-instance place (83056801455272).
+- Waiting rooms remain a lobby concern.
+- Starting a room now reserves a Battle server and teleports all human room members with room/slot handoff data.
+- The lobby room is destroyed after successful teleport dispatch so lobby state no longer pretends to own an active battlefield.
+- Battle-side RoomService rebuilds a local playing room from teleport data and reapplies hero/team/level state to arriving players.
+- PlayAgain and RestartBattle now return the player from Battle back to Lobby instead of rebuilding inside the same battle server.
+- Battle-only services are no longer started in the lobby place.
+This is the first real decoupling step between logical room orchestration and physical battle instances.
+
+## 2026-04-05 To 2026-04-06 Battle Place Split Debugging, Join Semantics, And Cross-Server Room Directory
+
+This block records the full process used to get the lobby/battle split into a working state, including the mistakes, the operational constraints in Studio/Roblox publishing, and the final service semantics that now exist in code.
+
+### 1. The actual root problem
+
+The original room system could create many logical rooms, but all of them still pointed at one shared battle Workspace in the same server.
+
+That meant:
+
+- new room ids were real and different
+- the actual battlefield was still shared
+- AI level, minions, towers, and bases were all global
+- leaving one room and creating another could still land the player back on the same progressed battlefield
+
+This was not a small room-mapping bug. It was the missing `Lobby place -> Battle place` split that had already been described in the March room-system roadmap.
+
+### 2. The place split that was finally wired
+
+The final place structure is now:
+
+- `mobalox`
+  - role: lobby / default entry place
+  - place id: `138711255543061`
+- `battle_place`
+  - role: battle instance place
+  - place id: `120123526610139`
+
+Important clarification:
+
+- `mobalox` remains the top-level experience
+- `battle_place` is a place under that same experience
+- old standalone `Battle`/backup places should not be used as runtime targets
+
+### 3. The practical Studio/Creator workflow that actually worked
+
+The working sequence was:
+
+1. Keep the original `mobalox` battlefield as the local/source project.
+2. Create a new empty place under the same experience.
+3. Rename that new place to `battle_place`.
+4. Verify the new place from Creator Dashboard using the breadcrumb:
+   - `作品 / mobalox / 场景 / battle_place / 基本设置`
+5. Record the real place id from the URL:
+   - `https://create.roblox.com/dashboard/creations/experiences/9899784096/places/120123526610139/configure`
+6. Open `battle_place` in Studio.
+7. Publish the full current project into `battle_place`, not just the map shell.
+
+This last point was critical.
+
+An empty place with only map geometry is not a valid battle runtime place. A usable battle place must contain:
+
+- Workspace battle map and terrain
+- ReplicatedStorage shared constants/remotes/assets
+- ServerScriptService battle services
+- StarterPlayer client scripts
+- StarterGui / HUD / UI support
+
+The failure mode before this full publish was:
+
+- teleport succeeded
+- the player landed in `battle_place`
+- no minions spawned
+- no battle bootstrap logs appeared
+
+That was caused by publishing a place with map content but without the full gameplay/service runtime.
+
+### 4. Teleport/handoff implementation that now exists
+
+The transport path now works like this:
+
+1. Lobby owner creates a waiting room in `mobalox`.
+2. Human owner picks team and hero.
+3. `StartRoom` validates the owner slot.
+4. Empty slots are converted into AI slots before battle launch.
+5. Lobby reserves a `battle_place` server.
+6. All human room members are teleported with room/slot handoff data.
+7. Lobby destroys the waiting-room copy after successful dispatch.
+8. `battle_place` rebuilds a local `playing` room from teleport data.
+9. `battle_place` reapplies team/hero/level/skill state to arriving players.
+10. Battle-only services start on the battle place and the match proceeds there.
+
+This is the point where the room system stopped pretending that one server could host many isolated battlefields inside one shared Workspace.
+
+### 5. Major bugs found while bringing the split online
+
+#### 5.1 Wrong battle place id
+
+An older battle place id was still used during early testing. That produced:
+
+- `CrossExperience` / `Cannot find executable`
+- `HTTP 400 (Bad Request)`
+
+The fix was not another code rewrite; it was correcting the actual runtime target to:
+
+- `BattlePlaceId = 120123526610139`
+
+#### 5.2 Battle place had no current code
+
+The newly created battle place did not automatically inherit the latest scripts/resources.
+
+Symptoms:
+
+- teleport worked
+- no minions
+- no battle bootstrap logs
+
+Fix:
+
+- publish the full current project into `battle_place`
+
+#### 5.3 Bootstrap nil call on battle entry
+
+`updateGlobalRoomMatchActive()` called `getConnectedHumanMemberCount(...)` before that helper had been made safely available to earlier code.
+
+Fix:
+
+- forward-declare `getConnectedHumanMemberCount`
+- assign the helper later instead of relying on a too-late local function definition
+
+#### 5.4 Remote join path crashed on second entry
+
+When joining an already running remote battle, the join teleport payload used `RoomBattleJoinV1`, which does not carry the full `teleportData.Room` table.
+
+The old battle init path still attempted to read:
+
+- `teleportData.Room.RoomId`
+
+Fix:
+
+- split bootstrap semantics:
+  - `RoomBattleV1` bootstraps a new local battle room
+  - `RoomBattleJoinV1` joins an existing battle room
+- safely resolve room ids from either:
+  - `teleportData.Room.RoomId`
+  - or `teleportData.RoomId`
+
+#### 5.5 Teleport path forgot to fill AI before dispatch
+
+The in-server battle start path converted empty slots to AI before starting the match.
+
+The lobby-to-battle teleport path originally did not.
+
+Symptoms:
+
+- battle UI showed `AI --`
+- players who joined as spectator could not correctly claim a live AI slot
+
+Fix:
+
+- `teleportRoomToBattle(...)` now fills all empty slots with AI before building teleport payload
+
+#### 5.6 Re-opening the battle panel from inside battle
+
+If a spectator joined a running battle, closed the panel, and later stepped on `StartPoint` again, the panel could fall back to lobby-like create/join UI.
+
+That was wrong for battle-place semantics.
+
+Fix:
+
+- on `battle_place`, `GetBattleState` now returns the active local `playing` room as spectator fallback when appropriate
+- this restores the AI-claim panel instead of dropping the player into lobby-style room creation UI
+
+### 6. Global battle room directory
+
+The original local room list could only see waiting rooms in the current lobby server.
+
+That was insufficient once matches moved into separate battle instances.
+
+The current implementation now adds a cross-server battle directory using `MemoryStoreService`.
+
+Current behavior:
+
+- Lobby lists local waiting rooms.
+- Lobby also reads remote active battle summaries.
+- Battle servers heartbeat their room summary into the directory.
+- Room entries carry battle join information, including reserved-server access code.
+- Lobby can use that summary to join an already running remote battle.
+
+This directory is not an optional polish layer. It is the minimum needed to make split battle instances visible from lobby.
+
+### 7. Current remote-join semantics
+
+Current intended semantics are:
+
+1. A player in lobby can see active `playing` battle entries.
+2. Selecting one and clicking `Join Selected Room` teleports the player into that battle server.
+3. On arrival, the player is treated as spectator if they do not yet own a player slot.
+4. The battle UI then lets them select an available AI slot and click `Join Battle`.
+
+Important note:
+
+- this semantic applies to the in-game lobby room system
+- it is distinct from Roblox external friend-join behavior
+
+External friend-join directly into a running reserved battle server is still considered a separate, riskier platform-facing problem and is not yet treated as the primary supported flow.
+
+### 8. Empty-room destroy and directory lifetime
+
+The directory and destroy logic were aligned so that the room system is not maintained by two unrelated timing knobs.
+
+The intended rule is:
+
+- `Constants.Rooms.EmptyRoomDestroyDelay` is the single duration to maintain
+- room destroy schedule and directory lifetime both derive from that one value
+
+This avoids the earlier problem where:
+
+- battle room destroy might be set to one timeout
+- global directory TTL might remain much longer
+- lobby would show stale active battle rows that were no longer meaningfully rejoinable
+
+### 9. Logging added during bring-up
+
+To support real published-environment debugging, the room system now has two server log families:
+
+- `[RoomTeleport]`
+  - cross-place dispatch
+  - reserve server
+  - teleport start/failure
+  - battle bootstrap
+- `[RoomFlow]`
+  - create/join/leave/claim
+  - room destroy
+  - empty-room scheduling
+  - directory fetch/set/remove
+  - battle-state fallback
+
+These logs were necessary because many failures only reproduced in published environments, not in Studio fallback.
+
+### 10. Important operational rule going forward
+
+After the split, place publishing must be treated explicitly.
+
+If a change touches:
+
+- lobby UI
+- room creation/join/list behavior
+- teleport dispatch from lobby
+
+publish:
+
+- `mobalox`
+
+If a change touches:
+
+- battle bootstrap
+- room runtime on battle place
+- minions/towers/bases/AI runtime
+- spectator/claim AI behavior
+
+publish:
+
+- `battle_place`
+
+If a change touches both transport and battle runtime semantics, publish both places.
+
+This is now a permanent part of the workflow.
+
+## 2026-04-06 Spectator Fallback Consistency, Remote Join Safety, And Log Noise Reduction
+
+Three follow-up corrections were applied to the split `mobalox` / `battle_place` room system after the first round of published-environment validation.
+
+### 1. Spectator fallback is now real membership, not UI-only state
+
+Previously, when a player in `battle_place` was not found in the room mapping table but there was still a local `playing` room, `RequestGetBattleState` would return that room as a spectator fallback for UI recovery. That fixed the panel UX, but it did not formally register the player as a spectator server-side.
+
+This created a state-consistency gap:
+
+- connected human counts could be wrong
+- empty-room destroy could trigger too early
+- active battle directory visibility could disappear too early
+- `LeaveRoom` could return `not_in_room`
+
+The fix was to make fallback registration explicit. Battle-side fallback now writes the player into `playerRoomByUserId`, adds them to `room.Spectators`, cancels empty-room destroy, refreshes global room match state, and broadcasts a room update.
+
+### 2. Remote join no longer destroys the player's current room state before teleport dispatch
+
+Previously, lobby-side remote join into a running `playing` battle removed the player from their current room before `TeleportAsync` was attempted. If teleport dispatch failed, the player would already have been stripped out of their previous room with no rollback.
+
+This was changed so that remote active-battle join keeps the player's current room state intact until teleport dispatch succeeds. Actual cleanup is then naturally handled by the normal leave path when the player leaves the server.
+
+This removes the worst failure mode where a remote-join error silently dropped the player into a no-room state.
+
+### 3. Directory fetch logging was reduced to signal-bearing transitions
+
+The cross-server active battle directory fetch path was previously logging every polling cycle. That made real error traces much harder to read.
+
+The logging was reduced so that directory fetch count is only logged when the observed count changes. This keeps enough visibility for room-list debugging while preventing the previous log spam.
+
+### Operational consequence
+
+These fixes improve correctness but do not change the larger product semantics that were already chosen:
+
+- lobby can list active remote battles
+- active battle rows are still driven by connected-human presence
+- battle-side spectator recovery remains supported through `StartPoint`
+
+### Validation focus after this patch
+
+The next validation should confirm three things in published environments:
+
+1. Closing the battle panel and stepping on `StartPoint` again restores the battle AI-claim panel and the player can also leave cleanly.
+2. A failed remote join attempt does not destroy the player's previous room membership.
+3. Server logs remain readable and no longer print directory fetch count every refresh tick.
+
+## 2026-04-06 Second Minimap Calibration After Studio Coordinate Rotation
+
+We had to recalibrate the minimap a second time after the physical red/blue battlefield orientation in Studio was rotated. This is worth recording because the failure mode was subtle: the old minimap system was not "randomly wrong"; it was still internally consistent with the first anchor set, but the underlying world-space relationship had changed.
+
+### 1. First-pass minimap mapping
+
+The first stable minimap mapping used these world anchors:
+
+- `CornerA = (19.307, -128.798)`
+- `CornerB = (361.221, 213.116)`
+- `OrientationTop = (61.958, 168.787)`
+- `OrientationBottom = (320.054, -87.362)`
+
+At that stage, the working rule was:
+
+- project the real battlefield `X/Z` into a diagonal square
+- keep red-side mapping as the base truth
+- rotate the blue local minimap view so each side still reads its own spawn from the lower-left
+
+That mapping was valid for the original Studio battlefield orientation.
+
+### 2. What changed in the second pass
+
+Later, the red/blue battlefield coordinates in Studio were rotated. After that change, the old minimap anchor basis was no longer aligned with the world.
+
+The new authoritative anchor set became:
+
+- `RedSpawn = (19.346, -128.836)`
+- `BlueSpawn = (361.838, 212.5)`
+- `RedTopTurn = (62.521, 174.373)`
+- `RedBottomTurn = (62.521, 174.373)`
+
+Notes:
+
+- `Y` was intentionally ignored; minimap mapping continues to use world `X/Z`
+- the supplied second-pass `RedBottomTurn` matched `RedTopTurn` numerically, so it was not a strong independent side-reference
+
+### 3. Why replacing the coordinates alone was not enough
+
+After the world anchors changed, simply swapping in the new `CornerA / CornerB / OrientationTop / OrientationBottom` values was not sufficient.
+
+Observed failure sequence:
+
+1. Red side could be made correct while blue still mirrored incorrectly.
+2. Then both sides could be made left/right correct, but spawn points moved to the upper-left instead of the lower-left.
+3. The final correct state required both:
+   - new world anchors
+   - a display-layer orientation correction
+
+This was the key lesson:
+
+- when the battlefield is rotated in Studio, the minimap problem is not only an anchor problem
+- it can also become a "anchor basis + display rotation" problem
+
+### 4. Final second-pass fix that worked
+
+The final working combination was:
+
+1. Replace the minimap world anchors with the new rotated battlefield coordinates.
+2. Keep the blue-side local-team correction so blue still reads its own spawn from the lower-left.
+3. Apply an additional display-layer counter-clockwise 90 degree rotation after the world projection and after local-team orientation.
+
+In code terms, the minimap now reaches the final marker position in this order:
+
+1. world `X/Z` -> diagonal-square projection
+2. blue-side local orientation correction
+3. final display-layer `90 degree CCW` rotation
+
+This was the combination that restored:
+
+- red spawn in the lower-left
+- blue spawn in the lower-left
+- correct left/right reading on both sides
+
+### 5. Practical rule for future minimap fixes
+
+If the battlefield layout is changed again later, the adjustment order should be:
+
+1. Re-record the real world anchors first.
+2. Verify whether red-side base projection is still internally consistent.
+3. Verify whether blue-side local orientation still preserves "own spawn at lower-left".
+4. If spawn corners are correct but the whole map still appears rotated or mirrored, fix the display layer before rewriting the projection math.
+
+The practical heuristic is:
+
+- if only points drift, re-anchor
+- if sides mirror, inspect local-team orientation
+- if both sides are internally consistent but the whole map appears quarter-turned, apply a display-layer rotation correction
+
+This gives us two concrete historical reference states now:
+
+1. original battlefield orientation -> anchor replacement was enough
+2. rotated battlefield orientation -> anchor replacement plus display-layer rotation was required
+
+That should make future minimap recalibration much faster and far less guess-driven.
+
+## 2026-04-06 Global Combat Announcements, Studio-Only Test Hero, And Base-Destroy Result Closure
+
+Three practical systems were closed in the same pass.
+
+### 1. Global kill / tower-destroy announcement channel
+
+We added a server-authored global announcement path for two events:
+
+- hero kill announcements
+- defense-tower destroy announcements
+
+The key rule is that the announcement owner is always the last-hit owner. We do not reinterpret that client-side.
+
+That means all of the following are now valid and intentional:
+- heroes can kill heroes
+- minions can kill heroes
+- towers can kill heroes
+- heroes can destroy towers
+- minions can destroy towers
+
+The implementation was intentionally kept server-authoritative. Damage provenance already existed in the combat pipeline, so the correct way to do this was not to infer kills from UI state but to reuse final server-side damage ownership and then format one shared English message.
+
+The data path is now:
+- combat resolution identifies final damage source
+- hero death or tower destroy path resolves the final owner
+- `MatchAnnouncementService` formats the message
+- server broadcasts through `MatchEvent`
+- client shows a centered yellow fade-in/fade-out announcement
+
+This was validated for hero, minion, and tower last-hit ownership.
+
+### 2. Studio-only fast-test hero
+
+The previous attempt to add explicit debug win buttons was removed. That path was too artificial and risked testing the wrong semantics.
+
+The replacement is better: a Studio-only test hero whose purpose is to end a match quickly while still using the real combat and base-destroy path.
+
+The final test-hero rules are:
+- Studio only
+- not visible in production selection lists
+- server rejects it outside Studio
+- very high health, damage, and basic-attack range
+
+This preserves realistic match flow while making base-destroy, result, and room-cleanup verification much faster.
+
+### 3. Base destroy now closes the room correctly and still shows the result UI
+
+We also fixed the gap between base destruction and room/result closure.
+
+There were two separate issues:
+
+1. server-side finished-room cleanup had to be enforced so that a destroyed match could not remain joinable
+2. client-side result display could be blocked if `room_updated(finished)` arrived before `match_end`
+
+The final correction was:
+- mark the active room finished when a base dies
+- make finished rooms non-joinable and remove them from active listings
+- immediately clean up finished empty rooms
+- on the client, prevent `finished` room-state updates from suppressing the real `match_end` result popup
+- clear battle room state when the match result arrives so the result panel is not overwritten by a stale finished-room panel
+
+After this pass, base destruction correctly leads to:
+- proper result popup
+- no `Battle Rooms (finished)` overlay stealing focus
+- room no longer being reused as if it were still active
+
+## 2026-04-06 Ability Commit Ordering Fix For Dash / Stun / Ultimate
+
+We identified and fixed a class of combat bugs caused by executing gameplay side effects before `commitAbilityManaAndCooldown(...)` succeeded in `CombatService`.
+
+Problem pattern:
+- A handler would apply a real gameplay effect first, such as moving the caster, firing the effect, or activating an ultimate state.
+- Only after that side effect had already happened would it call `commitAbilityManaAndCooldown(...)`.
+- If mana or cooldown commit failed, the ability would still partially execute, producing invalid world state.
+
+The concrete bug that exposed this was `handleDashAbility(...)`:
+- The code teleported the caster with `rootPart.CFrame = ...` first.
+- Mana / cooldown commit happened after the teleport.
+- Result: a low-mana cast could still move the player even though the ability should fail.
+
+Fix applied:
+- `handleDashAbility(...)`
+  - Now commits mana/cooldown first.
+  - Only teleports after commit succeeds.
+- `handleAoeStunAbility(...)`
+  - Now commits first.
+  - Visual FX, damage, and stun application happen only after commit succeeds.
+- `handleSelfBuffUltimate(...)`
+  - Now performs legality checks first, then commits mana/cooldown, then activates the ultimate.
+
+A review pass was also done on the other main ability handlers in `CombatService` to verify that they already followed the correct order.
+
+Rule captured from this fix:
+1. Validate target / state preconditions.
+2. Commit mana and cooldown.
+3. Apply gameplay side effects.
+4. Broadcast visuals after the commit if they represent a successfully cast ability.
+
+This rule now serves as the implementation standard for future dash, blink, stun, heal, buff, and ultimate handlers.

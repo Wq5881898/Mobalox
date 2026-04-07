@@ -30,6 +30,7 @@ local roomAiCombatStatsByUnitId = {}
 local roomAiProgressByUnitId = {}
 local roomAiSyncLoopRunning = false
 local lastRoomMatchActive = false
+local lastDamageSourceByHeroPart = setmetatable({}, { __mode = "k" })
 local gameFolder = ServerScriptService:FindFirstChild("Game")
 	or ServerScriptService:FindFirstChild("game")
 local baseServiceModule = gameFolder and (
@@ -37,6 +38,11 @@ local baseServiceModule = gameFolder and (
 	or gameFolder:FindFirstChild("BaseService.legacy")
 )
 local BaseService = baseServiceModule and require(baseServiceModule) or nil
+local matchAnnouncementModule = gameFolder and (
+	gameFolder:FindFirstChild("MatchAnnouncementService")
+	or gameFolder:FindFirstChild("MatchAnnouncementService.legacy")
+)
+local MatchAnnouncementService = matchAnnouncementModule and require(matchAnnouncementModule) or nil
 local ENABLE_TEAM_DEBUG = false
 local ENABLE_SIEGE_DEBUG = false
 local lastSiegeDebugByKey = {}
@@ -322,6 +328,8 @@ local function spawnRoomAiHero(Constants, unitId, teamName)
 	heroPart:SetAttribute("DotUntil", 0)
 	heroPart:SetAttribute("SlowUntil", 0)
 	heroPart:SetAttribute("SlowFactor", 0)
+	heroPart:SetAttribute("AttackBuffUntil", 0)
+	heroPart:SetAttribute("AttackBuffValue", 0)
 	heroPart:SetAttribute("RecentMinionDamage", 0)
 	heroPart:SetAttribute("RecentMinionDamageTime", 0)
 	heroPart:SetAttribute("RecentTowerDamageTime", 0)
@@ -733,13 +741,20 @@ end
 local function getScaledAttackDamage(Constants, heroPart)
 	local heroConfig = getEnemyHeroConfig(Constants)
 	local level = getCurrentLevelForHeroPart(Constants, heroPart)
+	local damage = nil
 	if heroConfig and heroConfig.BasicAttackDamage then
-		return heroConfig.BasicAttackDamage
+		damage = heroConfig.BasicAttackDamage
 			+ math.max(level - 1, 0) * Constants.Heroes.BasicAttackDamagePerLevel
+	else
+		damage = Constants.EnemyHero.AttackDamage
+			+ math.max(level - 1, 0) * Constants.EnemyHero.AttackDamagePerLevel
 	end
 
-	return Constants.EnemyHero.AttackDamage
-		+ math.max(level - 1, 0) * Constants.EnemyHero.AttackDamagePerLevel
+	if (heroPart:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() then
+		damage += math.max(tonumber(heroPart:GetAttribute("AttackBuffValue")) or 0, 0)
+	end
+
+	return damage
 end
 
 local function getScaledAbilityDamage(Constants, heroPart)
@@ -1642,6 +1657,22 @@ local function awardPlayerCombatStatsOnDeath(Constants, sourcePlayer)
 	table.clear(recentPlayerContributors)
 end
 
+local function getPlayerFromActor(actor)
+	if typeof(actor) ~= "Instance" then
+		return nil
+	end
+	if actor:IsA("Player") then
+		return actor
+	end
+	if actor:IsA("Model") then
+		return Players:GetPlayerFromCharacter(actor)
+	end
+	if actor:IsA("BasePart") and actor.Name == "HumanoidRootPart" then
+		return Players:GetPlayerFromCharacter(actor.Parent)
+	end
+	return nil
+end
+
 local function recordRoomAiKill(heroPart)
 	if not isRoomAiHeroPart(heroPart) then
 		return
@@ -1811,20 +1842,20 @@ local function tryUseAbility(Constants, HeroService, TowerService, heroPart, tar
 		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
 		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
 		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
-		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage, heroPart)
 	elseif abilityRules.Type == Constants.AbilityTypes.ProjectilePierceAoe then
 		local visual = abilityRules.Visual or Constants.AbilityVisuals[abilityKey]
 		local projectileStart = heroPart.Position + direction * ((visual and visual.StartOffset) or 6)
 		playAbilityProjectile(Constants, abilityRules, abilityKey, projectileStart, direction)
-		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage, heroPart)
 	elseif abilityRules.Type == Constants.AbilityTypes.AoeStun then
-		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage, heroPart)
 		local targetPlayer = Players:GetPlayerFromCharacter(targetHumanoid.Parent)
 		if targetPlayer then
 			HeroService.ApplyStun(Constants, targetPlayer, abilityRules.StunDuration or 1.5)
 		end
 	else
-		HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+		HeroService.ApplyDamage(Constants, targetHumanoid, damage, heroPart)
 	end
 
 	if willKill then
@@ -1862,7 +1893,7 @@ local function tryUseBasicAttack(Constants, HeroService, TowerService, heroPart,
 	playBasicAttackFx(Constants, heroPart, targetRootPart)
 	local attackDamage = getScaledAttackDamage(Constants, heroPart)
 	local willKill = targetHumanoid.Health <= attackDamage
-	HeroService.ApplyDamage(Constants, targetHumanoid, attackDamage)
+	HeroService.ApplyDamage(Constants, targetHumanoid, attackDamage, heroPart)
 	if willKill then
 		awardExperience(Constants, Constants.EnemyHero.HeroKillExperience, heroPart)
 		recordRoomAiKill(heroPart)
@@ -1925,7 +1956,7 @@ local function tryUseBasicAttackAgainstStructure(Constants, heroPart, targetStru
 	local healthBefore = targetStructure:GetAttribute("Health") or 0
 	local didDamage = false
 	if targetStructure:GetAttribute("IsTower") == true and towerServiceRef then
-		didDamage = towerServiceRef.ApplyDamage(Constants, targetStructure, damage) == true
+		didDamage = towerServiceRef.ApplyDamage(Constants, targetStructure, damage, heroPart) == true
 	elseif targetStructure:GetAttribute("IsBase") == true and BaseService then
 		didDamage = BaseService.ApplyDamage(Constants, targetStructure, damage) == true
 	else
@@ -2019,7 +2050,7 @@ local function tryUseAbilityAgainstStructure(Constants, heroPart, targetStructur
 	local healthBefore = targetStructure:GetAttribute("Health") or 0
 	local didDamage = false
 	if targetStructure:GetAttribute("IsTower") == true and towerServiceRef then
-		didDamage = towerServiceRef.ApplyDamage(Constants, targetStructure, damage) == true
+		didDamage = towerServiceRef.ApplyDamage(Constants, targetStructure, damage, heroPart) == true
 	elseif targetStructure:GetAttribute("IsBase") == true and BaseService then
 		didDamage = BaseService.ApplyDamage(Constants, targetStructure, damage) == true
 	else
@@ -2712,7 +2743,7 @@ function EnemyHeroService.Start(Constants, HeroService, TowerService)
 	started = true
 end
 
-function EnemyHeroService.ApplyDamage(Constants, heroPart, damage)
+function EnemyHeroService.ApplyDamage(Constants, heroPart, damage, sourceActor)
 	local targetHeroPart = heroPart
 	local now = os.clock()
 	if targetHeroPart and targetHeroPart.Parent then
@@ -2721,7 +2752,7 @@ function EnemyHeroService.ApplyDamage(Constants, heroPart, damage)
 	end
 	recentMinionDamage += damage
 	recentMinionDamageTime = now
-	return EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, nil)
+	return EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sourceActor)
 end
 
 function EnemyHeroService.NotifyDamagedByTower(heroPart)
@@ -2744,7 +2775,7 @@ function EnemyHeroService.NotifyDamagedByMinion(damage, heroPart)
 	recentMinionDamageTime = now
 end
 
-function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sourcePlayer)
+function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sourceActor)
 	if not heroPart or not heroPart.Parent then
 		return false
 	end
@@ -2754,6 +2785,8 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 		return false
 	end
 
+	local sourcePlayer = getPlayerFromActor(sourceActor)
+	lastDamageSourceByHeroPart[heroPart] = sourceActor
 	local newHealth = math.max(currentHealth - damage, 0)
 	heroPart:SetAttribute("Health", newHealth)
 	updateHealthBar(Constants, heroPart)
@@ -2773,8 +2806,13 @@ function EnemyHeroService.ApplyDamageFromPlayer(Constants, heroPart, damage, sou
 	heroPart.Color = Constants.EnemyHero.DeadColor
 	heroPart.Transparency = 0.3
 	setState(heroPart, "Dead")
+	local killerActor = lastDamageSourceByHeroPart[heroPart]
+	lastDamageSourceByHeroPart[heroPart] = nil
 	recordRoomAiDeath(heroPart)
 	awardPlayerCombatStatsOnDeath(Constants, sourcePlayer)
+	if killerActor and MatchAnnouncementService then
+		MatchAnnouncementService.AnnounceHeroKill(Constants, killerActor, heroPart)
+	end
 	Workspace:SetAttribute("AiHeroDeaths", (Workspace:GetAttribute("AiHeroDeaths") or 0) + 1)
 	syncEnemyHeroMatchStatsToWorkspace(Constants)
 	if heroServiceRef then
@@ -2926,6 +2964,76 @@ function EnemyHeroService.ApplySlow(_Constants, heroPart, duration, slowFactor)
 	end)
 
 	return true
+end
+
+function EnemyHeroService.ApplyHeal(Constants, heroPart, amount)
+	if not heroPart or not heroPart.Parent then
+		return 0
+	end
+
+	local healAmount = math.max(tonumber(amount) or 0, 0)
+	if healAmount <= 0 then
+		return 0
+	end
+
+	local maxHealth = math.max(tonumber(heroPart:GetAttribute("MaxHealth")) or 0, 0)
+	local currentHealth = math.max(tonumber(heroPart:GetAttribute("Health")) or 0, 0)
+	if maxHealth <= 0 or currentHealth <= 0 then
+		return 0
+	end
+
+	local healed = math.min(healAmount, maxHealth - currentHealth)
+	if healed <= 0 then
+		return 0
+	end
+
+	heroPart:SetAttribute("Health", currentHealth + healed)
+	updateHealthBar(Constants, heroPart)
+	return healed
+end
+
+function EnemyHeroService.ApplyAttackBuff(_Constants, heroPart, duration, amount)
+	if not heroPart or not heroPart.Parent or duration <= 0 then
+		return false
+	end
+
+	local buffValue = math.max(tonumber(amount) or 0, 0)
+	if buffValue <= 0 or (heroPart:GetAttribute("Health") or 0) <= 0 then
+		return false
+	end
+
+	local buffEndTime = Workspace:GetServerTimeNow() + duration
+	heroPart:SetAttribute("AttackBuffUntil", buffEndTime)
+	heroPart:SetAttribute("AttackBuffValue", buffValue)
+	updateEnemyHeroStunLabel(heroPart)
+
+	task.spawn(function()
+		while heroPart.Parent and (heroPart:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() do
+			updateEnemyHeroStunLabel(heroPart)
+			task.wait(0.1)
+		end
+
+		if heroPart.Parent then
+			heroPart:SetAttribute("AttackBuffUntil", 0)
+			heroPart:SetAttribute("AttackBuffValue", 0)
+			updateEnemyHeroStunLabel(heroPart)
+		end
+	end)
+
+	return true
+end
+
+function EnemyHeroService.GetAttackDamage(Constants, heroPart)
+	if not heroPart or not heroPart.Parent then
+		return 0
+	end
+
+	local damage = getScaledAttackDamage(Constants, heroPart)
+	if (heroPart:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() then
+		damage -= math.max(tonumber(heroPart:GetAttribute("AttackBuffValue")) or 0, 0)
+	end
+
+	return math.max(damage, 0)
 end
 
 function EnemyHeroService.RefreshStatusLabel(heroPart)

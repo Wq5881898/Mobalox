@@ -18,7 +18,11 @@ function BattleRoomEventBindings.Bind(config)
 			if payload and payload.Summary then
 				local currentState = getCurrentBattleRoomState()
 				if currentState and currentState.Summary and currentState.Summary.RoomId == payload.Summary.RoomId then
-					setCurrentBattleRoomState(payload)
+					local currentStatus = currentState.Summary.Status
+					local nextStatus = payload.Summary.Status
+					if not (currentStatus == "playing" and nextStatus == "finished") then
+						setCurrentBattleRoomState(payload)
+					end
 				end
 			end
 			refreshBattleRoomLists()

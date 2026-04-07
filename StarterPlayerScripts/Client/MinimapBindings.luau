@@ -375,7 +375,7 @@ local function worldToMinimap(bounds, worldPosition, canvasAbsoluteSize)
 		local dv = relative:Dot(bounds.v)
 		local diagonalLength = math.max(bounds.diagonalLength, 0.001)
 		local nx = math.clamp((du - dv) / diagonalLength, 0, 1)
-		local ny = math.clamp(1 - ((du + dv) / diagonalLength), 0, 1)
+		local ny = math.clamp((du + dv) / diagonalLength, 0, 1)
 		return Vector2.new(nx * canvasAbsoluteSize.X, ny * canvasAbsoluteSize.Y)
 	end
 
@@ -397,6 +397,10 @@ local function orientForLocalTeam(position, canvasAbsoluteSize, localTeamName, c
 		return Vector2.new(canvasAbsoluteSize.X - position.X, canvasAbsoluteSize.Y - position.Y)
 	end
 	return position
+end
+
+local function rotateDisplayCounterClockwise(position, canvasAbsoluteSize)
+	return Vector2.new(position.Y, canvasAbsoluteSize.Y - position.X)
 end
 
 local function buildMinimapUi(hudGui, constants)
@@ -547,6 +551,7 @@ function MinimapBindings.Start(config)
 			local marker = ensureMarker(key, markersFolder)
 			local pos = worldToMinimap(bounds, info.rootPart.Position, canvasSize)
 			pos = orientForLocalTeam(pos, canvasSize, localTeamName, constants)
+			pos = rotateDisplayCounterClockwise(pos, canvasSize)
 			local isLocal = info.player == localPlayer
 			styleMarker(marker, {
 				size = isLocal and 10 or 8,
@@ -563,6 +568,7 @@ function MinimapBindings.Start(config)
 			local marker = ensureMarker(info.key, markersFolder)
 			local pos = worldToMinimap(bounds, info.rootPart.Position, canvasSize)
 			pos = orientForLocalTeam(pos, canvasSize, localTeamName, constants)
+			pos = rotateDisplayCounterClockwise(pos, canvasSize)
 			styleMarker(marker, {
 				size = 8,
 				color = Color3.fromRGB(90, 220, 110),
@@ -578,6 +584,7 @@ function MinimapBindings.Start(config)
 			local marker = ensureMarker(info.key, markersFolder)
 			local pos = worldToMinimap(bounds, info.rootPart.Position, canvasSize)
 			pos = orientForLocalTeam(pos, canvasSize, localTeamName, constants)
+			pos = rotateDisplayCounterClockwise(pos, canvasSize)
 			styleMarker(marker, {
 				size = 8,
 				color = Color3.fromRGB(255, 95, 95),
@@ -593,6 +600,7 @@ function MinimapBindings.Start(config)
 			local marker = ensureMarker(info.key, markersFolder)
 			local pos = worldToMinimap(bounds, info.rootPart.Position, canvasSize)
 			pos = orientForLocalTeam(pos, canvasSize, localTeamName, constants)
+			pos = rotateDisplayCounterClockwise(pos, canvasSize)
 			styleMarker(marker, {
 				size = info.kind == "Base" and 9 or 10,
 				color = info.kind == "Base" and Color3.fromRGB(165, 150, 120) or Color3.fromRGB(122, 86, 56),

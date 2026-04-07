@@ -502,7 +502,7 @@ local function isFriendlyHeroTargetForPlayer(Constants, player, target)
 	if not isAliveCombatTarget(target) or not target or not target:IsA("BasePart") then
 		return false
 	end
-	if target.Name ~= "HumanoidRootPart" then
+	if target.Name ~= "HumanoidRootPart" and target:GetAttribute("IsEnemyHero") ~= true then
 		return false
 	end
 
@@ -527,6 +527,10 @@ local function isFriendlyHeroOrMinionTargetForPlayer(Constants, player, target)
 	end
 
 	if target.Name == "HumanoidRootPart" then
+		return true
+	end
+
+	if target:GetAttribute("IsEnemyHero") == true then
 		return true
 	end
 
@@ -675,7 +679,7 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 		local targetHumanoid = target.Parent and target.Parent:FindFirstChildOfClass("Humanoid")
 		if targetHumanoid and targetHumanoid.Health > 0 then
 			local targetHealthBefore = targetHumanoid.Health
-			HeroService.ApplyDamage(Constants, targetHumanoid, damage)
+			HeroService.ApplyDamage(Constants, targetHumanoid, damage, sourcePlayer)
 			recordDamage("hero")
 			if targetHealthBefore > 0 and targetHumanoid.Health <= 0 then
 				HeroService.RecordKill(sourcePlayer)
@@ -698,10 +702,10 @@ local function applyAbilityHit(Constants, playerRootPart, abilityKey, target, da
 		recordDamage("tower")
 		if applyStructureDamageWithContribution then
 			applyStructureDamageWithContribution(Constants, sourcePlayer, target, damage, function()
-				return TowerService.ApplyDamage(Constants, target, damage)
+				return TowerService.ApplyDamage(Constants, target, damage, sourcePlayer)
 			end)
 		else
-			TowerService.ApplyDamage(Constants, target, damage)
+			TowerService.ApplyDamage(Constants, target, damage, sourcePlayer)
 		end
 		TowerService.NotifyHeroAttackedTower(Constants, target, playerRootPart)
 	elseif BaseService and target:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, target.Name, sourcePlayer) then
@@ -1217,6 +1221,20 @@ local function healFriendlyHeroesInRange(Constants, sourcePlayer, centerPosition
 		end
 	end
 
+	local heroesFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if heroesFolder and EnemyHeroService and EnemyHeroService.ApplyHeal then
+		for _, candidate in heroesFolder:GetChildren() do
+			if candidate:IsA("BasePart")
+				and candidate:GetAttribute("IsEnemyHero") == true
+				and candidate:GetAttribute("TeamSide") == teamName
+				and (candidate:GetAttribute("Health") or 0) > 0
+				and (candidate.Position - centerPosition).Magnitude <= radius
+			then
+				totalHealed += EnemyHeroService.ApplyHeal(Constants, candidate, amount)
+			end
+		end
+	end
+
 	if MinionService then
 		local minionsFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
 		if minionsFolder then
@@ -1282,6 +1300,35 @@ local function healFriendlyHeroesInCone(Constants, sourcePlayer, rootPart, range
 				local previousHealth = humanoid.Health
 				humanoid.Health = math.min(humanoid.Health + amount, humanoid.MaxHealth)
 				totalHealed += math.max(humanoid.Health - previousHealth, 0)
+			end
+		end
+	end
+
+	local heroesFolder = Workspace:FindFirstChild(Constants.EnemyHero.FolderName)
+	if heroesFolder and EnemyHeroService and EnemyHeroService.ApplyHeal then
+		for _, candidate in heroesFolder:GetChildren() do
+			if candidate:IsA("BasePart")
+				and candidate:GetAttribute("IsEnemyHero") == true
+				and candidate:GetAttribute("TeamSide") == teamName
+				and (candidate:GetAttribute("Health") or 0) > 0
+			then
+				local planar = Vector3.new(
+					candidate.Position.X - rootPart.Position.X,
+					0,
+					candidate.Position.Z - rootPart.Position.Z
+				)
+				local planarMagnitude = planar.Magnitude
+				local inCone = false
+				if planarMagnitude <= 0.01 then
+					inCone = true
+				else
+					local direction = planar / planarMagnitude
+					inCone = direction:Dot(forward) >= minDot
+				end
+
+				if planarMagnitude <= range and inCone then
+					totalHealed += EnemyHeroService.ApplyHeal(Constants, candidate, amount)
+				end
 			end
 		end
 	end
@@ -1645,10 +1692,10 @@ local function handleDashAbility(Constants, _playAbilityFx, player, rootPart, ab
 	dashDirection = dashDirection.Unit
 	local dashDistance = abilityRules.DashDistance or 16
 	local destination = getDashDestination(rootPart, dashDirection, dashDistance)
-	rootPart.CFrame = CFrame.new(destination, destination + dashDirection)
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
 		return
 	end
+	rootPart.CFrame = CFrame.new(destination, destination + dashDirection)
 end
 
 local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
@@ -1657,6 +1704,10 @@ local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, 
 	local radius = abilityRules.Radius or 12
 	local hitTargets = {}
 	local enemyMinionName = getEnemyMinionNameForPlayer(Constants, player)
+
+	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
+		return
+	end
 
 	playAbilityFx:FireAllClients(abilityKey, rootPart.Position)
 
@@ -1693,18 +1744,26 @@ local function handleAoeStunAbility(Constants, playAbilityFx, player, rootPart, 
 		end
 	end)
 
-	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
-		return
-	end
 end
 
 local function handleSelfBuffUltimate(Constants, _playAbilityFx, player, _rootPart, abilityKey)
 	local abilityRules = getAbilityRules(Constants, player, abilityKey)
-	if not HeroService.ActivateUltimate(Constants, player, abilityRules.Duration or 20) then
+	local character = player and player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not player
+		or not character
+		or not humanoid
+		or humanoid.Health <= 0
+		or HeroService.GetHeroArchetypeName(Constants, player) ~= "OrcWarrior"
+	then
 		return
 	end
 
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
+		return
+	end
+
+	if not HeroService.ActivateUltimate(Constants, player, abilityRules.Duration or 20) then
 		return
 	end
 end
@@ -1920,6 +1979,19 @@ local function handleTargetedAllyBuffAbility(Constants, playAbilityFx, player, r
 	local duration = math.max(tonumber(abilityRules.Duration) or 0, 0)
 	local buffAmount = math.max(tonumber(abilityRules.BuffAmount) or 0, 0)
 
+	if target.Name == "HumanoidRootPart" then
+		local targetPlayer = Players:GetPlayerFromCharacter(target.Parent)
+		if targetPlayer and HeroService and HeroService.GetBasicAttackDamage then
+			buffAmount = math.max(buffAmount, HeroService.GetBasicAttackDamage(Constants, targetPlayer))
+		end
+	elseif target:GetAttribute("IsEnemyHero") == true then
+		if EnemyHeroService and EnemyHeroService.GetAttackDamage then
+			buffAmount = math.max(buffAmount, EnemyHeroService.GetAttackDamage(Constants, target))
+		end
+	elseif MinionService and MinionService.GetAttackDamage then
+		buffAmount = math.max(buffAmount, MinionService.GetAttackDamage(Constants, target))
+	end
+
 	if playAbilityFx then
 		local direction = target.Position - rootPart.Position
 		if direction.Magnitude <= 0.01 then
@@ -1952,6 +2024,11 @@ local function handleTargetedAllyBuffAbility(Constants, playAbilityFx, player, r
 		if targetPlayer and HeroService and HeroService.ApplyAttackBuff then
 			HeroService.ApplyAttackBuff(Constants, targetPlayer, duration, buffAmount)
 			HeroService.RefreshStatusLabel(targetPlayer)
+		end
+	elseif target:GetAttribute("IsEnemyHero") == true then
+		if EnemyHeroService and EnemyHeroService.ApplyAttackBuff then
+			EnemyHeroService.ApplyAttackBuff(Constants, target, duration, buffAmount)
+			EnemyHeroService.RefreshStatusLabel(target)
 		end
 	elseif MinionService and MinionService.ApplyAttackBuff then
 		MinionService.ApplyAttackBuff(Constants, target, duration, buffAmount)
@@ -2386,7 +2463,7 @@ local function handleBasicAttack(Constants, playCombatFx, player, rootPart, atta
 			local targetHumanoid = targetToHit.Parent and targetToHit.Parent:FindFirstChildOfClass("Humanoid")
 			if targetHumanoid and targetHumanoid.Health > 0 then
 				local targetHealthBefore = targetHumanoid.Health
-				HeroService.ApplyDamage(Constants, targetHumanoid, basicAttackDamage)
+				HeroService.ApplyDamage(Constants, targetHumanoid, basicAttackDamage, player)
 				if targetHealthBefore > 0 and targetHumanoid.Health <= 0 then
 					HeroService.RecordKill(player)
 				end
@@ -2403,7 +2480,7 @@ local function handleBasicAttack(Constants, playCombatFx, player, rootPart, atta
 			end
 		elseif TowerService and targetToHit:GetAttribute("IsTower") == true and isConfiguredTowerName(Constants, targetToHit.Name, player) then
 			applyStructureDamageWithContribution(Constants, player, targetToHit, basicAttackDamage, function()
-				return TowerService.ApplyDamage(Constants, targetToHit, basicAttackDamage)
+				return TowerService.ApplyDamage(Constants, targetToHit, basicAttackDamage, player)
 			end)
 			TowerService.NotifyHeroAttackedTower(Constants, targetToHit, rootPart)
 		elseif BaseService and targetToHit:GetAttribute("IsBase") == true and isConfiguredBaseName(Constants, targetToHit.Name, player) then
@@ -2603,6 +2680,7 @@ function CombatService.Start(Constants)
 	local requestSetTeam = getOrCreateRemoteEvent(remotes, Constants.Remotes.RequestSetTeam)
 	local playAbilityFx = getOrCreateRemoteEvent(remotes, Constants.Remotes.PlayAbilityFx)
 	local playCombatFx = getOrCreateRemoteEvent(remotes, Constants.Remotes.PlayCombatFx)
+	getOrCreateRemoteEvent(remotes, Constants.Remotes.MatchEvent)
 
 	local function initializeChannelingState(player)
 		if player:GetAttribute("IsChanneling") == nil then

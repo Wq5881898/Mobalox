@@ -1141,21 +1141,21 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 						playRangedAttackFx(Constants, minion, targetTower, minionInfo.TeamName)
 					end
 					if targetTower.Name == minionInfo.EnemyMinionName then
-						applyDamageToMinion(Constants, targetTower, attackDamage)
+						applyDamageToMinion(Constants, targetTower, attackDamage, minion)
 						elseif targetTower:GetAttribute("IsEnemyHero") == true and EnemyHeroService then
 							if EnemyHeroService.NotifyDamagedByMinion then
 								EnemyHeroService.NotifyDamagedByMinion(attackDamage, targetTower)
 							end
-							EnemyHeroService.ApplyDamage(Constants, targetTower, attackDamage)
+							EnemyHeroService.ApplyDamage(Constants, targetTower, attackDamage, minion)
 					elseif targetTower.Name == "HumanoidRootPart" and HeroService then
 						local targetHumanoid = targetTower.Parent and targetTower.Parent:FindFirstChildOfClass("Humanoid")
 						if targetHumanoid then
-							HeroService.ApplyDamage(Constants, targetHumanoid, attackDamage)
+							HeroService.ApplyDamage(Constants, targetHumanoid, attackDamage, minion)
 						end
 					elseif targetTower:GetAttribute("IsBase") == true and BaseService then
 						BaseService.ApplyDamage(Constants, targetTower, attackDamage)
 					elseif TowerService then
-						TowerService.ApplyDamage(Constants, targetTower, attackDamage)
+						TowerService.ApplyDamage(Constants, targetTower, attackDamage, minion)
 					end
 					task.delay(0.15, function()
 						if minion.Parent then
@@ -1461,6 +1461,19 @@ function MinionService.NotifyHeroAggro(Constants, victimRootPart, attackerTeamNa
 			end
 		end
 	end
+end
+
+function MinionService.GetAttackDamage(Constants, minion)
+	if not minion or not minion.Parent then
+		return 0
+	end
+
+	local damage = getMinionAttackDamage(Constants, minion)
+	if (minion:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() then
+		damage -= math.max(tonumber(minion:GetAttribute("AttackBuffValue")) or 0, 0)
+	end
+
+	return math.max(damage, 0)
 end
 
 return MinionService

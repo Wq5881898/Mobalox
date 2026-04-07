@@ -1,3 +1,5 @@
+local TweenService = game:GetService("TweenService")
+
 local MatchAndLoopBindings = {}
 
 function MatchAndLoopBindings.CreateVisionHelpers(config)
@@ -823,6 +825,7 @@ function MatchAndLoopBindings.Bind(config)
 	local matchResultBodyScroll = config.matchResultBodyScroll
 	local matchResultBodyLabel = config.matchResultBodyLabel
 	local matchResultPlayAgainButton = config.matchResultPlayAgainButton
+	local combatAnnouncementLabel = config.combatAnnouncementLabel
 	local cancelGroundTargeting = config.cancelGroundTargeting
 	local visionToggleButton = config.visionToggleButton
 	local heroSelectFrame = config.heroSelectFrame
@@ -856,6 +859,7 @@ function MatchAndLoopBindings.Bind(config)
 	local getLocalTeamName = config.getLocalTeamName
 	local setTriggerLocalExitResult = config.setTriggerLocalExitResult
 	local pendingResultAction = "play_again"
+	local activeAnnouncementToken = 0
 
 	local function refreshMatchResultCanvas()
 		if not matchResultBodyScroll or not matchResultBodyLabel then
@@ -889,6 +893,51 @@ function MatchAndLoopBindings.Bind(config)
 		task.defer(refreshMatchResultCanvas)
 	end
 
+	local function showCombatAnnouncement(message)
+		if not combatAnnouncementLabel or type(message) ~= "string" or message == "" then
+			return
+		end
+
+		activeAnnouncementToken += 1
+		local token = activeAnnouncementToken
+		combatAnnouncementLabel.Text = message
+		combatAnnouncementLabel.Visible = true
+		combatAnnouncementLabel.TextTransparency = 1
+		combatAnnouncementLabel.TextStrokeTransparency = 1
+
+		local fadeIn = TweenService:Create(
+			combatAnnouncementLabel,
+			TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{
+				TextTransparency = 0,
+				TextStrokeTransparency = 0.4,
+			}
+		)
+		fadeIn:Play()
+
+		task.delay(3.8, function()
+			if activeAnnouncementToken ~= token then
+				return
+			end
+
+			local fadeOut = TweenService:Create(
+				combatAnnouncementLabel,
+				TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+				{
+					TextTransparency = 1,
+					TextStrokeTransparency = 1,
+				}
+			)
+			fadeOut:Play()
+			fadeOut.Completed:Connect(function()
+				if activeAnnouncementToken ~= token then
+					return
+				end
+				combatAnnouncementLabel.Visible = false
+			end)
+		end)
+	end
+
 	if matchResultBodyLabel then
 		matchResultBodyLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(refreshMatchResultCanvas)
 	end
@@ -913,7 +962,7 @@ function MatchAndLoopBindings.Bind(config)
 
 			playAgainBusy = true
 			local isRestartFlow = pendingResultAction == "restart"
-			matchResultPlayAgainButton.Text = isRestartFlow and "Leaving..." or "Rebuilding..."
+			matchResultPlayAgainButton.Text = isRestartFlow and "Leaving..." or "Returning..."
 			matchResultPlayAgainButton.Active = false
 			matchResultPlayAgainButton.AutoButtonColor = false
 
@@ -1012,6 +1061,9 @@ function MatchAndLoopBindings.Bind(config)
 					return
 				end
 			end
+			if setCurrentBattleRoomState then
+				setCurrentBattleRoomState(nil)
+			end
 			setMatchEnded(true)
 			clearTargetAndSync()
 			local panelData = buildMatchEndPanelData(winner)
@@ -1022,6 +1074,10 @@ function MatchAndLoopBindings.Bind(config)
 			visionToggleButton.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 			heroSelectFrame.Visible = false
 			refreshSkillButtons()
+		elseif eventName == "combat_announcement" then
+			local payload = winner
+			local message = type(payload) == "table" and payload.Message or tostring(payload or "")
+			showCombatAnnouncement(message)
 		end
 	end)
 

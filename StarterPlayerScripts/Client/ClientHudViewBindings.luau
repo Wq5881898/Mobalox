@@ -182,6 +182,24 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	respawnLabel.Text = ""
 	respawnLabel.Parent = hudGui
 
+	local combatAnnouncementLabel = Instance.new("TextLabel")
+	combatAnnouncementLabel.Name = "CombatAnnouncementLabel"
+	combatAnnouncementLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	combatAnnouncementLabel.Size = UDim2.fromOffset(760, 40)
+	combatAnnouncementLabel.Position = UDim2.new(0.5, 0, 0.18, 0)
+	combatAnnouncementLabel.BackgroundTransparency = 1
+	combatAnnouncementLabel.TextColor3 = Color3.fromRGB(255, 220, 90)
+	combatAnnouncementLabel.TextStrokeColor3 = Color3.fromRGB(40, 30, 10)
+	combatAnnouncementLabel.TextStrokeTransparency = 1
+	combatAnnouncementLabel.TextScaled = false
+	combatAnnouncementLabel.TextSize = 25
+	combatAnnouncementLabel.Font = Enum.Font.GothamBold
+	combatAnnouncementLabel.TextWrapped = true
+	combatAnnouncementLabel.Text = ""
+	combatAnnouncementLabel.Visible = false
+	combatAnnouncementLabel.ZIndex = 25
+	combatAnnouncementLabel.Parent = hudGui
+
 	local matchResultFrame = Instance.new("Frame")
 	matchResultFrame.Name = "MatchResultFrame"
 	matchResultFrame.AnchorPoint = Vector2.new(0.5, 0)
@@ -344,6 +362,7 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 		unassignedPlayersLabel = unassignedPlayersLabel,
 		heroSelectButtons = heroSelectButtons,
 		respawnLabel = respawnLabel,
+		combatAnnouncementLabel = combatAnnouncementLabel,
 		matchResultFrame = matchResultFrame,
 		matchResultTitle = matchResultTitle,
 		matchResultSubtitle = matchResultSubtitle,

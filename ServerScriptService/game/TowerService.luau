@@ -1,4 +1,5 @@
 local Workspace = game:GetService("Workspace")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local TowerService = {}
 local ENABLE_TEAM_DEBUG = false
@@ -8,6 +9,13 @@ local healthGuiByTower = {}
 local lastAttackTimeByTower = {}
 local originalColorByTower = {}
 local aggroByTower = {}
+local gameFolder = ServerScriptService:FindFirstChild("Game")
+	or ServerScriptService:FindFirstChild("game")
+local matchAnnouncementModule = gameFolder and (
+	gameFolder:FindFirstChild("MatchAnnouncementService")
+	or gameFolder:FindFirstChild("MatchAnnouncementService.legacy")
+)
+local MatchAnnouncementService = matchAnnouncementModule and require(matchAnnouncementModule) or nil
 
 local function debugTowerTeamLog(message)
 	if ENABLE_TEAM_DEBUG then
@@ -425,7 +433,7 @@ local function attackMinionTower(Constants, MinionService, HeroService, EnemyHer
 		if EnemyHeroService.NotifyDamagedByTower then
 			EnemyHeroService.NotifyDamagedByTower(target)
 		end
-		EnemyHeroService.ApplyDamage(Constants, target, towerConfig.AttackDamage)
+		EnemyHeroService.ApplyDamage(Constants, target, towerConfig.AttackDamage, tower)
 		task.delay(0.15, function()
 			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
 				tower.Color = originalColorByTower[tower] or tower.Color
@@ -444,7 +452,7 @@ local function attackMinionTower(Constants, MinionService, HeroService, EnemyHer
 		end
 		tower.Color = towerConfig.AttackFlashColor
 		playTowerBeam(towerConfig, tower, target)
-		HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage)
+		HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage, tower)
 		task.delay(0.15, function()
 			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
 				tower.Color = originalColorByTower[tower] or tower.Color
@@ -489,7 +497,7 @@ local function attackHeroTower(Constants, MinionService, HeroService, EnemyHeroS
 			if EnemyHeroService.NotifyDamagedByTower then
 				EnemyHeroService.NotifyDamagedByTower(targetRootPart)
 			end
-		EnemyHeroService.ApplyDamage(Constants, targetRootPart, towerConfig.AttackDamage)
+		EnemyHeroService.ApplyDamage(Constants, targetRootPart, towerConfig.AttackDamage, tower)
 		task.delay(0.15, function()
 			if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
 				tower.Color = originalColorByTower[tower] or tower.Color
@@ -520,7 +528,7 @@ local function attackHeroTower(Constants, MinionService, HeroService, EnemyHeroS
 	end
 	tower.Color = towerConfig.AttackFlashColor
 	playTowerBeam(towerConfig, tower, targetRootPart)
-	HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage)
+	HeroService.ApplyDamage(Constants, targetHumanoid, towerConfig.AttackDamage, tower)
 	task.delay(0.15, function()
 		if tower.Parent and (tower:GetAttribute("Health") or 0) > 0 then
 			tower.Color = originalColorByTower[tower] or tower.Color
@@ -589,7 +597,7 @@ function TowerService.Start(Constants, MinionService, HeroService, EnemyHeroServ
 	end)
 end
 
-function TowerService.ApplyDamage(Constants, tower, damage)
+function TowerService.ApplyDamage(Constants, tower, damage, sourceActor)
 	local towerConfig = Constants.Towers
 	initializeTower(towerConfig, tower)
 
@@ -619,6 +627,9 @@ function TowerService.ApplyDamage(Constants, tower, damage)
 	tower.CanQuery = false
 	removeTowerHealthBar(tower)
 	aggroByTower[tower] = nil
+	if sourceActor and MatchAnnouncementService then
+		MatchAnnouncementService.AnnounceTowerDestroyed(Constants, sourceActor, tower)
+	end
 	task.delay(0.1, function()
 		if tower.Parent then
 			tower:Destroy()

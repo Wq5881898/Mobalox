@@ -1,5 +1,6 @@
 local RoomPanelBindings = {}
 local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
 
 function RoomPanelBindings.RenderRoomsList(config)
 	local roomsList = config.roomsList
@@ -23,37 +24,81 @@ function RoomPanelBindings.RenderRoomsList(config)
 		for _, entry in playingRoomsCache do
 			table.insert(rows, entry)
 		end
+		local selectedRoomId = selectedJoinRoomId()
+		if selectedRoomId ~= nil then
+			local selectedEntryStillValid = false
+			for _, entry in rows do
+				if entry.RoomId == selectedRoomId and entry.Joinable ~= false then
+					selectedEntryStillValid = true
+					break
+				end
+			end
+			if not selectedEntryStillValid then
+				setSelectedJoinRoomId(nil)
+				selectedRoomId = nil
+			end
+		end
 
 		table.sort(rows, function(a, b)
-			return tonumber(a.RoomId) < tonumber(b.RoomId)
+			local aStatus = tostring(a.Status or "")
+			local bStatus = tostring(b.Status or "")
+			if aStatus ~= bStatus then
+				if aStatus == "waiting" then
+					return true
+				end
+				if bStatus == "waiting" then
+					return false
+				end
+			end
+
+			local aStartedAt = tonumber(a.StartedAt) or 0
+			local bStartedAt = tonumber(b.StartedAt) or 0
+			if aStartedAt ~= bStartedAt then
+				return aStartedAt > bStartedAt
+			end
+
+			local aNumericRoomId = tonumber(a.LocalRoomId or a.RoomId)
+			local bNumericRoomId = tonumber(b.LocalRoomId or b.RoomId)
+			if aNumericRoomId and bNumericRoomId and aNumericRoomId ~= bNumericRoomId then
+				return aNumericRoomId < bNumericRoomId
+			end
+
+			return tostring(a.RoomId) < tostring(b.RoomId)
 		end)
 
 		for _, entry in rows do
+			local isJoinable = entry.Joinable ~= false
 			local button = Instance.new("TextButton")
 			button.Size = UDim2.new(1, -12, 0, 28)
-			button.BackgroundColor3 = selectedJoinRoomId() == entry.RoomId
+			button.BackgroundColor3 = isJoinable and selectedRoomId == entry.RoomId
 				and Color3.fromRGB(85, 105, 165)
+				or (not isJoinable and Color3.fromRGB(28, 28, 28))
 				or Color3.fromRGB(40, 40, 40)
 			button.BorderSizePixel = 0
-			button.TextColor3 = Color3.fromRGB(255, 255, 255)
+			button.TextColor3 = isJoinable and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(185, 185, 185)
 			button.Font = Enum.Font.Code
 			button.TextScaled = false
 			button.TextSize = 14
 			button.TextXAlignment = Enum.TextXAlignment.Left
-			button.Text = ("  %s | %s | %s | %d/%d (P:%d AI:%d)"):format(
+			button.Active = isJoinable
+			button.AutoButtonColor = isJoinable
+			button.Text = ("  %s | %s | %s | %d/%d (P:%d AI:%d)%s"):format(
 				tostring(entry.RoomName),
 				tostring(entry.Status),
 				tostring(entry.ModeLabel),
 				tonumber(entry.OccupiedCount) or 0,
 				tonumber(entry.Capacity) or 0,
 				tonumber(entry.PlayerCount) or 0,
-				tonumber(entry.AiCount) or 0
+				tonumber(entry.AiCount) or 0,
+				isJoinable and "" or " | active battle"
 			)
 			button.Parent = roomsList
-			button.MouseButton1Click:Connect(function()
-				setSelectedJoinRoomId(entry.RoomId)
-				render()
-			end)
+			if isJoinable then
+				button.MouseButton1Click:Connect(function()
+					setSelectedJoinRoomId(entry.RoomId)
+					render()
+				end)
+			end
 		end
 
 		roomsList.CanvasSize = UDim2.new(0, 0, 0, math.max(roomsListLayout.AbsoluteContentSize.Y + 8, 0))
@@ -72,27 +117,15 @@ function RoomPanelBindings.UpdateModeButtons(config)
 end
 
 function RoomPanelBindings.BuildWaitingHeroArchetypes(constants)
-	local ordered = {}
-	local seen = {}
-	if type(constants.HeroArchetypeOrder) == "table" then
-		for _, archetypeName in constants.HeroArchetypeOrder do
-			if constants.HeroArchetypes[archetypeName] then
-				table.insert(ordered, archetypeName)
-				seen[archetypeName] = true
-			end
-		end
+	if type(constants.GetSelectableHeroArchetypes) == "function" then
+		return constants.GetSelectableHeroArchetypes()
 	end
 
-	local extras = {}
+	local ordered = {}
 	for archetypeName in constants.HeroArchetypes do
-		if not seen[archetypeName] then
-			table.insert(extras, archetypeName)
-		end
-	end
-	table.sort(extras)
-	for _, archetypeName in extras do
 		table.insert(ordered, archetypeName)
 	end
+	table.sort(ordered)
 	return ordered
 end
 
@@ -319,9 +352,16 @@ function RoomPanelBindings.CreateController(config)
 
 		local ok, state = config.invokeRemote(config.requestGetBattleState)
 		if ok == true and type(state) == "table" then
-			config.setCurrentBattleRoomState(state)
+			local status = state.Summary and state.Summary.Status or nil
+			if status == "finished" then
+				config.setCurrentBattleRoomState(nil)
+			else
+				config.setCurrentBattleRoomState(state)
+			end
 		else
-			config.setCurrentBattleRoomState(nil)
+			if not (config.getTeleportInProgress and config.getTeleportInProgress() == true) then
+				config.setCurrentBattleRoomState(nil)
+			end
 		end
 	end
 
@@ -336,9 +376,16 @@ function RoomPanelBindings.CreateController(config)
 		end
 
 		local currentBattleRoomState = config.getCurrentBattleRoomState()
+		local teleportInProgress = config.getTeleportInProgress and config.getTeleportInProgress() == true
 		local inRoom = currentBattleRoomState ~= nil
 		local summary = inRoom and (currentBattleRoomState.Summary or {}) or nil
 		local roomStatus = summary and summary.Status or nil
+		if roomStatus == "finished" then
+			inRoom = false
+			currentBattleRoomState = nil
+			summary = nil
+			roomStatus = nil
+		end
 		local localPlayer = Players.LocalPlayer
 		local localUserId = localPlayer and localPlayer.UserId or nil
 		local hasOwnedPlayerSlot = false
@@ -364,7 +411,7 @@ function RoomPanelBindings.CreateController(config)
 			config.setBattlePanelManuallyClosed(false)
 		end
 
-		local shouldShowByContext = config.roomForcePanelDebug or inRoom or nearStartPoint
+		local shouldShowByContext = config.roomForcePanelDebug or inRoom or nearStartPoint or teleportInProgress
 		config.battlePanel.Visible = shouldShowByContext and not config.getBattlePanelManuallyClosed()
 		if config.getLastBattlePanelVisible() ~= config.battlePanel.Visible then
 			config.setLastBattlePanelVisible(config.battlePanel.Visible)
@@ -388,6 +435,41 @@ function RoomPanelBindings.CreateController(config)
 		end
 
 		if not config.battlePanel.Visible then
+			return
+		end
+
+		if teleportInProgress then
+			local roomName = summary and tostring(summary.RoomName or summary.RoomId or "?") or "current room"
+			config.battleStatus.Text = ("Teleporting to battle from %s..."):format(roomName)
+			config.slotActionsLabel.Visible = true
+			config.slotActionsLabel.Text = "Preparing battle server...\nYou will be transferred automatically."
+			if config.startRequirementHint then
+				config.startRequirementHint.Visible = false
+				config.startRequirementHint.Text = ""
+			end
+			config.startRoomButton.Visible = false
+			config.leaveRoomButton.Visible = false
+			config.joinRoomButton.Visible = false
+			config.createBattleButton.Visible = false
+			config.claimAiButton.Visible = false
+			for _, button in config.createModeButtons do
+				button.Visible = false
+			end
+			config.roomsList.Visible = false
+			config.roomsListTitle.Visible = false
+			config.refreshRoomsButton.Visible = false
+			config.createModeLabel.Visible = false
+			config.roomActionsLabel.Visible = false
+			config.selectRedMageButton.Visible = false
+			config.selectRedOrcButton.Visible = false
+			config.selectBlueMageButton.Visible = false
+			config.selectBlueOrcButton.Visible = false
+			if config.waitingHeroScrollFrame then
+				config.waitingHeroScrollFrame.Visible = false
+			end
+			for _, button in config.waitingHeroButtons do
+				button.Visible = false
+			end
 			return
 		end
 
@@ -542,6 +624,32 @@ function RoomPanelBindings.Bind(config)
 	local requestSelectBattleTeam = config.requestSelectBattleTeam
 	local claimAiButton = config.claimAiButton
 	local requestClaimAiSlot = config.requestClaimAiSlot
+	local localPlayer = Players.LocalPlayer
+	local roomsConfig = constants and constants.Rooms or nil
+	local teleportEnabled = roomsConfig and roomsConfig.Enabled == true and roomsConfig.UseBattlePlaceTeleport == true
+	local lobbyPlaceId = tonumber(roomsConfig and roomsConfig.LobbyPlaceId)
+	local studioFallbackEnabled = game:GetService("RunService"):IsStudio() and roomsConfig and roomsConfig.AllowStudioTeleportFallback == true
+
+	if config.bindTeleportDiagnostics ~= false and localPlayer then
+		local connectedKey = "__room_panel_teleport_diag_bound"
+		if not localPlayer:GetAttribute(connectedKey) then
+			localPlayer:SetAttribute(connectedKey, true)
+			TeleportService.TeleportInitFailed:Connect(function(player, result, errorMessage, placeId, teleportOptions)
+				if player ~= localPlayer then
+					return
+				end
+				if config.setTeleportInProgress then
+					config.setTeleportInProgress(false)
+				end
+				local extra = ""
+				if type(errorMessage) == "string" and errorMessage ~= "" then
+					extra = (" | %s"):format(errorMessage)
+				end
+				battleStatus.Text = ("Teleport failed: %s -> %s%s"):format(tostring(result), tostring(placeId), extra)
+				refreshBattlePanel()
+			end)
+		end
+	end
 
 	local function trySubmitWaitingSelection()
 		local selectedTeam = getSelectedWaitingTeam()
@@ -600,6 +708,9 @@ function RoomPanelBindings.Bind(config)
 
 	createBattleButton.MouseButton1Click:Connect(function()
 		roomTrace("create_click", "mode", tostring(getSelectedModeKey()))
+		if config.setTeleportInProgress then
+			config.setTeleportInProgress(false)
+		end
 		local ok, payload, extra = invokeRemote(requestCreateBattle, getSelectedModeKey(), {})
 		roomTrace("create_result", "ok", tostring(ok), "payload", tostring(payload))
 		if ok == true then
@@ -630,14 +741,24 @@ function RoomPanelBindings.Bind(config)
 			battleStatus.Text = "Select a room first."
 			return
 		end
+		if config.setTeleportInProgress then
+			config.setTeleportInProgress(false)
+		end
 		local ok, payload = invokeRemote(requestJoinBattle, getSelectedJoinRoomId())
 		if ok == true then
 			setCurrentBattleRoomState(payload)
-			local status = payload and payload.Summary and payload.Summary.Status or nil
-			if status == "playing" then
-				battleStatus.Text = "Joined as spectator. Claim an AI slot to enter."
+			if payload and payload.TeleportingToBattle == true then
+				if config.setTeleportInProgress then
+					config.setTeleportInProgress(true)
+				end
+				battleStatus.Text = "Joining active battle..."
 			else
-				battleStatus.Text = "Joined room."
+				local status = payload and payload.Summary and payload.Summary.Status or nil
+				if status == "playing" then
+					battleStatus.Text = "Joined as spectator. Claim an AI slot to enter."
+				else
+					battleStatus.Text = "Joined room."
+				end
 			end
 		else
 			battleStatus.Text = ("Join failed: %s"):format(tostring(payload))
@@ -646,6 +767,9 @@ function RoomPanelBindings.Bind(config)
 	end)
 
 	leaveRoomButton.MouseButton1Click:Connect(function()
+		if config.setTeleportInProgress then
+			config.setTeleportInProgress(false)
+		end
 		local ok, err = invokeRemote(requestLeaveBattle)
 		if ok == true then
 			setCurrentBattleRoomState(nil)
@@ -661,13 +785,23 @@ function RoomPanelBindings.Bind(config)
 	end)
 
 	startRoomButton.MouseButton1Click:Connect(function()
+		if config.setTeleportInProgress then
+			config.setTeleportInProgress(false)
+		end
 		local ok, payload = invokeRemote(requestStartBattle)
 		if ok == true then
 			setCurrentBattleRoomState(payload)
 			if setStartRequirementHintRequested then
 				setStartRequirementHintRequested(false)
 			end
-			battleStatus.Text = "Battle started."
+			if teleportEnabled and lobbyPlaceId == game.PlaceId and not studioFallbackEnabled then
+				if config.setTeleportInProgress then
+					config.setTeleportInProgress(true)
+				end
+				battleStatus.Text = "Teleporting to battle..."
+			else
+				battleStatus.Text = "Battle started."
+			end
 		else
 			if payload == "select_team_and_hero_first" then
 				if setStartRequirementHintRequested then
@@ -677,6 +811,9 @@ function RoomPanelBindings.Bind(config)
 			else
 				if setStartRequirementHintRequested then
 					setStartRequirementHintRequested(false)
+				end
+				if config.setTeleportInProgress then
+					config.setTeleportInProgress(false)
 				end
 				battleStatus.Text = ("Start failed: %s"):format(tostring(payload))
 			end
@@ -835,6 +972,9 @@ function RoomPanelBindings.BindCloseButton(config)
 	local refreshBattleRoomLists = config.refreshBattleRoomLists
 
 	closeBattlePanelButton.MouseButton1Click:Connect(function()
+		if config.setTeleportInProgress then
+			config.setTeleportInProgress(false)
+		end
 		local currentBattleRoomState = getCurrentBattleRoomState()
 		local inRoom = currentBattleRoomState ~= nil
 		local summary = inRoom and (currentBattleRoomState.Summary or {}) or nil

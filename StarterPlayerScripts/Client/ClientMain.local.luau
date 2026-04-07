@@ -554,13 +554,17 @@ end
 
 local function isFriendlyHeroTargetLocally(target)
 	local targetPart = resolveTargetBasePart(target)
-	if not targetPart or targetPart.Name ~= "HumanoidRootPart" then
+	if not targetPart then
 		return false
 	end
 
 	local targetTeamName = getLocalTargetTeamName(targetPart)
 	local localTeamName = getLocalTeamName()
-	return targetTeamName ~= nil and localTeamName ~= nil and targetTeamName == localTeamName
+	if targetTeamName == nil or localTeamName == nil or targetTeamName ~= localTeamName then
+		return false
+	end
+
+	return targetPart.Name == "HumanoidRootPart" or targetPart:GetAttribute("IsEnemyHero") == true
 end
 
 local function isFriendlyHeroOrMinionTargetLocally(target)
@@ -579,6 +583,10 @@ local function isFriendlyHeroOrMinionTargetLocally(target)
 	end
 
 	if targetPart.Name == "HumanoidRootPart" then
+		return true
+	end
+
+	if targetPart:GetAttribute("IsEnemyHero") == true then
 		return true
 	end
 
@@ -955,10 +963,10 @@ local hudHelpers = MatchAndLoopBindings.CreateHudHelpers({
     targetBarsTitle = hudBars.targetBarsTitle,
     targetHealthBarFrame = hudBars.targetHealthBarFrame,
     targetManaBarFrame = hudBars.targetManaBarFrame,
-    infoToggleButton = hudView.infoToggleButton,
-    visionToggleButtonTopLeft = hudView.visionToggleButton,
-    exitMatchButton = hudBars.exitMatchButton,
-    exitConfirmFrame = hudBars.exitConfirmFrame,
+	infoToggleButton = hudView.infoToggleButton,
+	visionToggleButtonTopLeft = hudView.visionToggleButton,
+	exitMatchButton = hudBars.exitMatchButton,
+	exitConfirmFrame = hudBars.exitConfirmFrame,
 })
 
 refreshInfoPanelContents = hudHelpers.refreshHud
@@ -1084,6 +1092,7 @@ MatchAndLoopBindings.Bind({
 	matchResultBodyScroll = hudView.matchResultBodyScroll,
 	matchResultBodyLabel = hudView.matchResultBodyLabel,
 	matchResultPlayAgainButton = hudView.matchResultPlayAgainButton,
+	combatAnnouncementLabel = hudView.combatAnnouncementLabel,
 	cancelGroundTargeting = groundTargetingHelpers.cancelGroundTargeting,
 	visionToggleButton = hudView.visionToggleButton,
 	heroSelectFrame = hudView.heroSelectFrame,

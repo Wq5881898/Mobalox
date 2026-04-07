@@ -1,3 +1,5 @@
+local RunService = game:GetService("RunService")
+
 local Constants = {}
 
 Constants.Remotes = {
@@ -170,6 +172,10 @@ Constants.HeroModels = {
 		TemplateName = "DeadMage_Model",
 		ScaleMultiplier = 1.0,
 	},
+	TestHero = {
+		TemplateName = "HumMage_Model",
+		ScaleMultiplier = 1.15,
+	},
 }
 
 -- 武器挂载配置
@@ -246,6 +252,17 @@ Constants.HeroAnimations = {
 		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
 		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
 	},
+	TestHero = {
+		Idle        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Idle },
+		Walk        = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		Run         = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Movement },
+		BasicAttack = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_Q      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_E      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Cast_R      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Death       = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+		Recall      = { AnimationId = "rbxassetid://0", Priority = Enum.AnimationPriority.Action },
+	},
 }
 
 Constants.ActionTimingDefaults = {
@@ -296,6 +313,13 @@ Constants.Teams = {
 Constants.Rooms = {
 	Enabled = true,
 	DefaultModeKey = "1v1",
+	LobbyPlaceId = 138711255543061,
+	BattlePlaceId = 120123526610139,
+	UseBattlePlaceTeleport = true,
+	AllowStudioTeleportFallback = true,
+	BattleTeleportDataVersion = 1,
+	UseGlobalBattleDirectory = true,
+	GlobalBattleDirectoryMapName = "GlobalBattleRoomsV1",
 	LobbySpawnPartName = "NeutralSpawn",
 	StartPointModelName = "StartPoint",
 	RoomNamePrefix = "mobalox",
@@ -407,7 +431,10 @@ local function resolveHeroConfigFromInput(heroConfigOrName)
 	return Constants.HeroArchetypes and Constants.HeroArchetypes[archetypeName] or nil
 end
 
-Constants.HeroArchetypeOrder = { "HumMage", "OrcWarrior", "OrcHealer", "ElfArcher", "HumAssassin", "DeadMage" }
+Constants.HeroArchetypeOrder = { "HumMage", "OrcWarrior", "OrcHealer", "ElfArcher", "HumAssassin", "DeadMage", "TestHero" }
+Constants.StudioOnlyHeroArchetypes = {
+	TestHero = true,
+}
 
 Constants.HeroArchetypes = {
 	HumMage = {
@@ -531,7 +558,7 @@ Constants.HeroArchetypes = {
 			Q = {
 				Type = Constants.AbilityTypes.TargetedAllyBuff,
 				CooldownTime = 8,
-				ManaCost = 15,
+				ManaCost = 23,
 				CastRange = 24,
 				BuffAmount = 18,
 				Duration = 20,
@@ -560,8 +587,8 @@ Constants.HeroArchetypes = {
 			E = {
 				Type = Constants.AbilityTypes.FacingWaveHeal,
 				CooldownTime = 10,
-				ManaCost = 20,
-				Heal = 110,
+				ManaCost = 30,
+				Heal = 165,
 				CastRange = 22,
 				ConeAngle = 70,
 				MaxLevel = 5,
@@ -579,8 +606,8 @@ Constants.HeroArchetypes = {
 			R = {
 				Type = Constants.AbilityTypes.SelfCenteredAoeHeal,
 				CooldownTime = 18,
-				ManaCost = 35,
-				Heal = 220,
+				ManaCost = 53,
+				Heal = 330,
 				Radius = 18,
 				MaxLevel = 3,
 				ButtonColor = Color3.fromRGB(110, 255, 170),
@@ -833,7 +860,93 @@ Constants.HeroArchetypes = {
 			},
 		},
 	},
+	TestHero = {
+		DisplayName = "Test Hero",
+		AttackStyle = Constants.AttackStyles.Ranged,
+		MaxHealth = 10000,
+		BasicAttackRange = 240,
+		BasicAttackDamage = 10000,
+		BasicAttackCooldown = 0.35,
+		WalkSpeed = 18,
+		MaxMana = 500,
+		ManaRegen = 50,
+		Abilities = {
+			Q = {
+				Type = Constants.AbilityTypes.TargetedSingle,
+				CooldownTime = 1.5,
+				ManaCost = 0,
+				Damage = 400,
+				CastRange = 100,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(255, 200, 80),
+			},
+			E = {
+				Type = Constants.AbilityTypes.ProjectilePierceAoe,
+				CooldownTime = 4.0,
+				ManaCost = 0,
+				Damage = 300,
+				HitRadius = 8,
+				MaxLevel = 5,
+				ButtonColor = Color3.fromRGB(120, 240, 255),
+			},
+			R = {
+				Type = Constants.AbilityTypes.GroundTargetDelayedAoeStun,
+				CooldownTime = 12,
+				ManaCost = 0,
+				Damage = 800,
+				Radius = 18,
+				CastRange = 110,
+				StunDuration = 1.0,
+				DelayTime = 0.5,
+				MaxLevel = 3,
+				ButtonColor = Color3.fromRGB(255, 120, 120),
+			},
+		},
+	},
 }
+
+function Constants.IsStudioOnlyHeroArchetype(archetypeName)
+	return type(archetypeName) == "string"
+		and Constants.StudioOnlyHeroArchetypes ~= nil
+		and Constants.StudioOnlyHeroArchetypes[archetypeName] == true
+end
+
+function Constants.CanUseHeroArchetype(archetypeName)
+	if not archetypeName or not Constants.HeroArchetypes[archetypeName] then
+		return false
+	end
+
+	if Constants.IsStudioOnlyHeroArchetype(archetypeName) then
+		return RunService:IsStudio()
+	end
+
+	return true
+end
+
+function Constants.GetSelectableHeroArchetypes()
+	local ordered = {}
+	local seen = {}
+	if type(Constants.HeroArchetypeOrder) == "table" then
+		for _, archetypeName in Constants.HeroArchetypeOrder do
+			if Constants.CanUseHeroArchetype(archetypeName) then
+				table.insert(ordered, archetypeName)
+				seen[archetypeName] = true
+			end
+		end
+	end
+
+	local extras = {}
+	for archetypeName in Constants.HeroArchetypes do
+		if not seen[archetypeName] and Constants.CanUseHeroArchetype(archetypeName) then
+			table.insert(extras, archetypeName)
+		end
+	end
+	table.sort(extras)
+	for _, archetypeName in extras do
+		table.insert(ordered, archetypeName)
+	end
+	return ordered
+end
 
 local function normalizeAbilityConfig(abilityConfig)
 	if type(abilityConfig) ~= "table" then
@@ -1242,10 +1355,10 @@ Constants.Minimap = {
 	CanvasSize = Vector2.new(164, 164),
 	WorldSquare = {
 		Enabled = true,
-		CornerA = Vector2.new(19.307, -128.798),
-		CornerB = Vector2.new(361.221, 213.116),
-		OrientationTop = Vector2.new(61.958, 168.787),
-		OrientationBottom = Vector2.new(320.054, -87.362),
+		CornerA = Vector2.new(361.838, 212.5),
+		CornerB = Vector2.new(19.346, -128.836),
+		OrientationTop = Vector2.new(62.521, 174.373),
+		OrientationBottom = Vector2.new(62.521, 174.373),
 	},
 }
 

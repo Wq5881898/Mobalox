@@ -924,6 +924,47 @@ Constants.AbilityVisuals = {
 
 ---
 
+### Slice 5 战斗实现补充：施法提交顺序规则
+
+这一补充用于记录一个在原始 Slice 5 设计中没有写清楚、但在后续联调中已经暴露为真实 bug 的战斗实现约束。
+
+规则：
+- 技能处理函数在 `mana/cooldown` 提交成功之前，不能先执行真实的游戏效果。
+
+主动技能的正确执行顺序：
+1. 前置合法性校验。
+   - 施法者存在且存活。
+   - 必需目标存在且合法。
+   - 射程、角度、目标类型等校验通过。
+2. 提交施法。
+   - 调用 `commitAbilityManaAndCooldown(...)`。
+   - 如果提交失败，立即退出。
+3. 执行真实游戏效果。
+   - 位移 / dash / blink
+   - 伤害
+   - 治疗
+   - buff / debuff / stun / root
+   - ultimate 激活状态
+4. 广播成功施法对应的视觉 / 音频表现。
+
+为什么必须补这条规则：
+- 在联调中，`handleDashAbility(...)` 曾出现“先瞬移、后 commit”的错误顺序。
+- 这会导致低蓝情况下技能虽然应该失败，但角色仍然发生位移。
+- 同类顺序风险后来也在 AOE stun 和 self-buff ultimate 处理中发现并修正。
+
+实现约束：
+- 前置校验可以发生在 commit 之前。
+- 任何会改变世界状态或战斗状态的真实变更，都必须放在 commit 成功之后。
+- 能代表“施法成功”的 FX，也应放在 commit 之后，除非它被明确设计为独立的前摇预警表现。
+
+这条规则统一适用于：
+- dash / blink 类技能
+- 单体伤害技能
+- AOE 伤害 / 控制技能
+- 治疗技能
+- 友方 buff 技能
+- ultimates
+
 ### Slice 6: 3v3 房间完善
 
 **目标**: 支持 3v3 模式，完善房间、三路地图、塔、兵线与补位型 AI 的完整闭环
@@ -5663,3 +5704,476 @@ Y 高度不参与 minimap 投影。
 - 离房成功后，使用这份快照显示结果面板
 
 这样可以保证离房后的结果面板仍然反映离开前的真实战局。
+
+#### 12.10.23 Lobby / battle_place 分场景架构、业务流与发布规范
+
+本节用于定义当前房间系统正式从“单 place 共用全局战场”切换到“双 place 分场景”的最终口径。后续所有房间、战场、传送、返回大厅、运行中战场加入、目录同步与销毁逻辑，均以本节为准。
+
+#### 12.10.23.1 当前正式场景结构
+
+当前正式结构如下：
+
+1. 一个 Experience：`mobalox`
+2. 两个 Place：
+   - `mobalox`
+     - 角色：Lobby / 默认进入场景
+     - PlaceId：`138711255543061`
+   - `battle_place`
+     - 角色：Battle / 战场副本场景
+     - PlaceId：`120123526610139`
+
+职责边界如下：
+
+- `mobalox` 只负责大厅、中立出生点、房间创建、房间列表、开始战斗、返回大厅。
+- `battle_place` 只负责真正战场、副本、刷兵、塔、基地、AI、战斗 HUD。
+- 不再允许多个逻辑房间共用同一个战场 `Workspace`。
+
+#### 12.10.23.2 为什么必须拆成两个 place
+
+如果继续保留单 place 架构，会出现以下结构性问题：
+
+1. 不同房间共享同一个战场 `Workspace`。
+2. AI 等级、塔血量、基地状态、兵线推进会串场。
+3. 新建房间虽然逻辑 `roomId` 不同，但玩家感知上仍像回到了旧战场。
+
+因此当前正式方案必须是：
+
+- 大厅留在 `mobalox`
+- 开战后进入独立 `battle_place` 副本
+- 结束或离开后再回到 Lobby
+
+#### 12.10.23.3 场景建立与配置流程
+
+正式建立 `battle_place` 的正确流程如下：
+
+1. 在 Studio 中打开当前完整项目。
+2. 执行 `文件 -> 新建`，创建一个空白 `Baseplate` 场景。
+3. 在这个空白场景里执行 `文件 -> 发布至 Roblox 为`。
+4. 在发布弹窗中选择现有 Experience：`mobalox`。
+5. 创建成功后，到 Creator Dashboard 中进入该新场景的配置页。
+6. 把该场景重命名为：`battle_place`。
+7. 确认 breadcrumb 形式为：
+   - `作品 / mobalox / 场景 / battle_place / 基本设置`
+8. 记录该场景的真实 PlaceId：
+   - `120123526610139`
+9. 再把当前完整项目整体发布覆盖到 `battle_place`。
+
+这里有两个关键注意点：
+
+- 不能只把地图模型放进 `battle_place`。
+- `battle_place` 必须拥有完整 place 内容，而不只是地图。
+
+完整内容至少包括：
+
+- `Workspace / Terrain`
+- `ReplicatedStorage`
+- `ServerScriptService`
+- `StarterPlayer`
+- `StarterGui`
+- 战斗所需的其他资源与脚本
+
+如果只发布地图，不发布完整程序，典型结果是：
+
+1. 能传送到 `battle_place`
+2. 但 battle bootstrap 不执行
+3. 不刷兵
+4. HUD / 房间逻辑表现异常
+
+#### 12.10.23.4 PlaceId 记录规范
+
+当前正式记录如下：
+
+1. Lobby：
+   - Name：`mobalox`
+   - PlaceId：`138711255543061`
+2. Battle：
+   - Name：`battle_place`
+   - PlaceId：`120123526610139`
+
+后续凡是改 teleport、返回 Lobby、battle bootstrap、active battle directory，都必须先核对这两个 PlaceId。此前已经出现过把错误的 battle place id 写进代码，导致 `CrossExperience` 报错和 `HTTP 400` 的问题，因此 PlaceId 必须作为正式配置维护。
+
+#### 12.10.23.5 发布规范
+
+当前是双 place 架构，因此发布规则必须明确：
+
+1. 只改 Lobby 相关内容时，发布 `mobalox`
+   - 房间创建 / 列表 / 刷新
+   - Lobby UI
+   - Lobby -> Battle teleport
+   - 返回大厅后的交互
+
+2. 只改战场相关内容时，发布 `battle_place`
+   - battle bootstrap
+   - 刷兵、塔、基地、AI
+   - 战场 HUD
+   - spectator / claim AI
+   - Battle -> Lobby 返回
+
+3. 当改动涉及以下内容时，必须同时发布 `mobalox` 与 `battle_place`
+   - teleport
+   - room handoff
+   - active battle directory
+   - 中途加入运行中 battle
+   - 共享常量和房间状态语义
+
+当前阶段不能假设“发布一个 place 就会自动同步到另一个 place”。两个 place 都必须单独发布。
+
+#### 12.10.23.6 当前正式业务流：创建战场
+
+创建战场的正式业务流如下：
+
+1. 玩家进入 `mobalox`
+2. 在 Lobby 中创建一个 `waiting room`
+3. 房主选择队伍和英雄
+4. 房主点击 `Start`
+5. Lobby 侧先校验房间、房主、英雄选择状态
+6. 在真正 teleport 前，先把所有 `Empty` 槽补成 AI
+7. Lobby 预留一个 `battle_place` 副本
+8. 所有人类玩家带着 room / slot handoff 数据一起传送到 `battle_place`
+9. Lobby 中原 `waiting room` 销毁，不再假装自己仍持有一场本地 battle
+10. `battle_place` 中重建本地 `playing room`
+11. battle 端启动战斗服务，开始刷兵、塔、基地、AI 和战斗 HUD
+
+#### 12.10.23.7 当前正式业务流：中途加入运行中战场
+
+当前正式支持中途加入运行中的 `playing battle`，业务流如下：
+
+1. Lobby 从本地 waiting rooms 和跨服 active battle directory 聚合房间列表
+2. 玩家在 Lobby 中能看到运行中的 `playing battle`
+3. 玩家点击 `Join Selected Room`
+4. 服务器将玩家 teleport 到对应 `battle_place` 保留副本
+5. 进入 battle 后，玩家先作为 spectator
+6. 然后在 battle 内选择要接管的 AI 槽位
+7. 玩家点击 `Join Battle`
+8. 系统将该玩家绑定到所选 AI 槽位，正式进入战斗
+
+当前语义要明确区分：
+
+- `Join Selected Room`：表示进入这场正在运行的 battle
+- `Join Battle`：表示在已经进入 battle 的前提下，正式接管一个 AI 槽位进入战斗
+
+#### 12.10.23.8 battle 内面板重开规则
+
+当前 `battle_place` 中，如果一个 spectator 已经进入运行中 battle，但关闭了面板，则后续再踩 `StartPoint` 时，必须重新显示该 battle 的 AI 接管页，而不是退回 Lobby 创建页。
+
+正式规则如下：
+
+1. 在 `battle_place` 中，只要本地 battle server 上仍存在 `playing room`
+2. 就不能把该玩家重新理解成 Lobby 空闲态
+3. `GetBattleState` 应优先返回 battle 本地 `playing room` 的 spectator fallback
+4. 再踩 `StartPoint` 时，必须恢复 battle 内 AI 接管页
+
+这样可以避免：
+
+- 玩家误以为自己被踢回 Lobby 语义
+- 玩家关闭面板后失去重新进入 battle 的入口
+
+#### 12.10.23.9 spectator fallback 的正式语义
+
+当前 `GetBattleState` 中的 spectator fallback 不再只是“临时返回一个房间状态”，而必须作为正式成员登记处理。
+
+正式规则如下：
+
+1. 当玩家已经进入 `battle_place`
+2. 当前 battle server 上存在一个本地 `playing room`
+3. 玩家虽然尚未接管 AI，但又需要重新打开 battle 面板
+
+系统必须：
+
+- 正式把该玩家登记为 spectator
+- 写入当前 room 的 spectator 集合
+- 写入玩家到 room 的映射
+- 取消可能已挂起的空房销毁
+- 刷新目录与房间状态广播
+
+这样做的原因是：
+
+1. 不能只让 UI 认为玩家在房间里
+2. 服务端成员状态、connected human 计数、空房销毁与目录可见性也必须同步一致
+
+如果不这样做，典型故障会是：
+
+- 玩家明明人在 battle 里，但 `LeaveRoom` 返回 `not_in_room`
+- 空房销毁提前触发
+- battle 目录过早消失
+
+#### 12.10.23.10 AI 槽补位规则
+
+AI 槽补位规则当前已经统一，不能再只在同服开战路径下生效。
+
+正式规则如下：
+
+1. 同服开战前，所有 `Empty` 槽都必须先补成 AI
+2. `Lobby -> battle_place` 传送前，也必须先把所有 `Empty` 槽补成 AI
+
+如果不这样做，远端 battle 常见故障是：
+
+1. 房间能进入
+2. UI 显示 `AI --`
+3. spectator 无法正常接管空白槽位
+
+因此当前 battle 启动链路必须保证：
+
+- 只要房间进入 `playing`，各队都应有完整 AI 槽结构
+
+#### 12.10.23.11 战场销毁规则
+
+当前正式只维护一个销毁参数：
+
+- `Constants.Rooms.EmptyRoomDestroyDelay`
+
+销毁与目录规则如下：
+
+1. 当最后一个真人离开 battle 后，开始 `EmptyRoomDestroyDelay` 倒计时
+2. 倒计时到达后，销毁 battle room
+3. 房间销毁时立即移除全局 active battle directory 条目
+4. directory 的 TTL 也必须使用同一个销毁参数，不再单独维护另一套寿命配置
+
+这样可以避免两类问题：
+
+1. room 明明已经销毁，但目录里还残留旧 battle
+2. Lobby 房间列表里长期看到 stale active battle
+
+#### 12.10.23.12 远端加入失败的状态保护规则
+
+当前远端 `Join Selected Room` 已经明确要求：
+
+- teleport 成功前，不允许先破坏玩家原有房间状态
+
+正式规则如下：
+
+1. 玩家在 Lobby 中可能本来已经处于一个 waiting room
+2. 当玩家尝试加入另一个远端 active battle 时
+3. 系统可以先发起 teleport
+4. 但在 teleport dispatch 成功前，不应先把玩家从原房间移除
+
+目标是避免以下故障：
+
+1. 玩家点了一次远端加入
+2. 传送失败
+3. 原房间也丢了
+4. 玩家被踢回完全空闲态
+
+当前正式口径是：
+
+- 远端加入失败时，玩家原房间状态必须保留
+
+#### 12.10.23.13 当前对“最后一个真人离开”的正式理解
+
+当前正式产品语义收敛为：
+
+- battle 目录中的 `active battle` 只代表“当前仍有真人连接且允许继续加入”的 battle
+
+原因是：
+
+1. 如果最后一个真人离开，只剩 AI
+2. Roblox 平台层面并不能稳定支持“0 真人仍长期保活并允许之后再次可靠加入”的 battle 实例
+3. 之前已经验证过，如果继续把这种房间当成可加入 battle，玩家可能被送进空战场、中立点、无刷兵状态
+
+因此当前正式规则是：
+
+- 有真人仍在 battle 中时，该 battle 可以继续显示为 `active battle`
+- 最后一个真人离开后，不再把该 battle 作为可重新加入的 active battle 对外暴露
+
+如果后续要正式支持“纯 AI 继续运行且允许未来重入”，那会是单独一轮专门设计，不应把它误认为当前默认已成立。
+
+#### 12.10.23.14 当前调试日志规范
+
+当前服务端日志至少保留两类：
+
+1. `[RoomTeleport]`
+   - TeleportAsync
+   - battle bootstrap
+   - return to lobby
+
+2. `[RoomFlow]`
+   - create / join / leave / claim
+   - empty-destroy schedule / firing
+   - directory fetch / set / remove
+   - spectator fallback
+
+排故时至少要能看到：
+
+1. 当前 `placeRole`
+2. 当前 `roomId`
+3. 当前 `matchId`
+4. 当前 `jobId`
+5. 是否走了 teleport 或 fallback
+6. battle bootstrap 是否成功
+
+日志收口规则：
+
+- 高频 `directory fetch` 日志不再每次刷新都打印
+- 只在数量变化时打印，避免日志刷屏影响排故
+
+#### 12.10.23.15 当前正式结论
+
+当前这套架构已经有明确结论：
+
+1. `mobalox` 与 `battle_place` 的角色已经正式分离
+2. Lobby / Battle 的职责边界已经确定
+3. 新建房间后进入新 battle 副本，不再共用旧战场
+4. 中途加入 battle 的玩家，可以进入 battle 后再接管 AI 进入战斗
+5. Lobby 能看到并列出正在运行的 active battle
+6. 关闭 battle 面板后，再踩 `StartPoint` 仍能回到 AI 接管页
+7. spectator fallback 已经纳入正式成员状态，而不只是 UI 兜底
+8. AI 槽补位已经统一到 battle 启动链路
+9. 远端加入失败时，不应破坏玩家原房间状态
+10. PlaceId、发布流程、日志规范都必须按本节执行
+
+后续继续扩展时，必须在这个双 place 架构上演进，而不是重新回到“单 place 共用全局战场”的旧思路。
+
+#### 12.10.24 全体击杀 / 推塔通告：设计逻辑与数据路径
+
+当前正式规则新增如下：
+
+1. 当英雄被击杀时，全体玩家在屏幕中上方收到一条英文通告。
+2. 当防御塔被摧毁时，全体玩家在屏幕中上方收到一条英文通告。
+3. 最后一击归属就是通告归属，不做额外改写：
+   - 英雄可以击杀英雄。
+   - 小兵可以击杀英雄。
+   - 防御塔可以击杀英雄。
+   - 英雄可以摧毁防御塔。
+   - 小兵可以摧毁防御塔。
+4. 当前不把基地摧毁纳入这套黄色通告；基地摧毁走结算流程。
+5. 当前通告表现为：
+   - 黄色文字
+   - 屏幕中间偏上
+   - 淡入淡出
+   - 持续约 4 秒
+
+##### 12.10.24.1 正式文案规则
+
+英雄击杀英雄：
+- `Red Team Alice killed Blue Team Bob`
+- `Blue Team Tower killed Red Team Alice`
+- `Red Team Minion killed Blue Team Bob`
+
+摧毁防御塔：
+- `Red Team Alice destroyed a defense tower`
+- `Blue Team Minion destroyed a defense tower`
+
+当前正式规则只要求：
+- 阵营正确
+- 击杀者名称正确
+- 被击杀者名称正确
+- 推塔归属正确
+
+##### 12.10.24.2 服务端数据来源路径
+
+当前这套通告的数据链路如下：
+
+1. 普攻、技能、DoT、塔伤害等最终都通过战斗服务落到真实伤害结算。
+2. 英雄死亡时，由服务器读取最后一次伤害来源，判断击杀归属。
+3. 防御塔被摧毁时，由服务器读取最后一次对塔造成伤害的来源，判断摧毁归属。
+4. 通告统一由服务端生成，而不是客户端自己猜测。
+
+当前主要文件职责如下：
+
+- `ServerScriptService/Game/CombatService.luau`
+  - 统一命中与伤害落地入口。
+  - 维护伤害来源向下传递。
+- `ServerScriptService/Game/HeroService.luau`
+  - 处理英雄死亡时的击杀归属。
+- `ServerScriptService/Game/EnemyHeroService.luau`
+  - 提供 AI 英雄名称、阵营与状态辅助数据。
+- `ServerScriptService/Game/TowerService.luau`
+  - 处理防御塔被摧毁时的归属判断。
+- `ServerScriptService/Game/MinionService.luau`
+  - 提供小兵身份与归属辅助信息。
+- `ServerScriptService/Game/MatchAnnouncementService.luau`
+  - 统一格式化全体英文通告。
+- `ReplicatedStorage.Remotes.MatchEvent`
+  - 服务端通过该 Remote 广播通告事件。
+- `StarterPlayerScripts/Client/MatchAndLoopBindings.luau`
+  - 客户端接收 `combat_announcement` 并驱动 UI。
+- `StarterPlayerScripts/Client/ClientHudViewBindings.luau`
+  - 提供中上方黄色通告 UI 容器与文本标签。
+
+##### 12.10.24.3 客户端表现规则
+
+客户端不自行推断击杀结果。客户端只负责：
+
+1. 接收 `MatchEvent` 中的 `combat_announcement`。
+2. 读取服务端给出的最终文案。
+3. 在中上方黄色文本区播放淡入淡出动画。
+
+这样做的正式理由是：
+- 击杀者可能是英雄、小兵、塔。
+- 最后一击来源必须以服务器最终伤害结算为准。
+- 客户端自己推断容易与真实结算不同步。
+
+#### 12.10.25 Studio-only 测试角色与快速结算测试口径
+
+为提高 Studio 内结算、房间销毁、回大厅流程的验证效率，当前新增一个仅供 Studio 使用的测试角色：
+
+- `Test Hero`
+
+正式规则如下：
+
+1. `Test Hero` 只允许在 Studio 中出现。
+2. 发布环境中不应显示该角色，也不应允许服务端接受该角色选择。
+3. `Test Hero` 的目的不是正式平衡，而是快速结束一局用于排故。
+
+##### 12.10.25.1 当前测试角色参数
+
+当前 `Test Hero` 关键参数：
+- `MaxHealth = 10000`
+- `BasicAttackDamage = 10000`
+- `BasicAttackRange = 240`
+- `BasicAttackCooldown = 0.35`
+
+当前复用：
+- `HumMage_Model`
+
+##### 12.10.25.2 正式限制路径
+
+当前限制分两层：
+
+1. 常量层
+- `ReplicatedStorage/Shared/Constants.luau`
+  - `StudioOnlyHeroArchetypes`
+  - `CanUseHeroArchetype(...)`
+  - `GetSelectableHeroArchetypes()`
+
+2. 服务端校验层
+- `ServerScriptService/Game/HeroService.luau`
+- `ServerScriptService/Game/RoomService.luau`
+
+正式规则是：
+- 即使客户端被篡改，只要不是 Studio，服务端也必须拒绝 `Test Hero`。
+
+#### 12.10.26 基地摧毁后的正式结算与房间回收规则
+
+当前正式规则补充如下：
+
+1. 基地被摧毁后，必须正常弹出结算页。
+2. 结算页不应再被 `Battle Rooms` 面板覆盖。
+3. 房间状态应从 `playing` 转为 `finished`。
+4. finished 房间不应再允许重新加入。
+5. finished 房间在最后一个真人离开后，应立即回收，不再继续保留为可加入房间。
+
+##### 12.10.26.1 服务端流程
+
+基地摧毁后，正式链路如下：
+
+1. `BaseService.ApplyDamage(...)` 结算基地致死伤害。
+2. 服务端广播 `match_end`。
+3. `RoomService.MarkActiveBattleFinished(...)` 把当前活动房间标记为 `finished`。
+4. 如果该房间在全局 active battle 目录中，还必须立即移除目录项。
+5. 如果 finished 房间此时已经没有真人，则按 `finished_empty` 立即销毁。
+6. 即使房间对象短暂仍在本地内存里，也必须 `Joinable = false`，禁止重新加入。
+
+##### 12.10.26.2 客户端流程
+
+客户端正式规则如下：
+
+1. 收到 `match_end` 后优先弹结算页。
+2. `finished` room state 不应再被当作战斗内房间状态继续保留。
+3. `BattleRoomEvent room_updated(finished)` 不应抢先覆盖并阻断 `match_end` 的结算弹窗。
+4. 结算页显示期间，不应再次弹出 `Battle Rooms (finished)` 页面。
+
+因此当前客户端已明确采用如下处理：
+- `match_end` 到达后清理 `currentBattleRoomState`
+- `finished` 状态不再驱动房间面板
+- `room_updated(finished)` 不再抢掉结算流程
