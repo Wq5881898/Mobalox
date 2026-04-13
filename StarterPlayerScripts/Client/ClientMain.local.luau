@@ -60,6 +60,7 @@ local getLocalTargetTeamName = function()
 	return nil
 end
 local triggerLocalExitResult = function() end
+local cameraAlignToken = 0
 
 local function bindCameraToCharacter(character, tag)
 	local camera = Workspace.CurrentCamera
@@ -67,6 +68,46 @@ local function bindCameraToCharacter(character, tag)
 	if camera and humanoid then
 		camera.CameraType = Enum.CameraType.Custom
 		camera.CameraSubject = humanoid
+		cameraAlignToken += 1
+		local alignToken = cameraAlignToken
+		local stepName = "SpawnCameraAlign_" .. tostring(localPlayer.UserId)
+		local alignUntil = os.clock() + 3
+		local rootPart = character:FindFirstChild("HumanoidRootPart")
+		local initialForward = rootPart and Vector3.new(rootPart.CFrame.LookVector.X, 0, rootPart.CFrame.LookVector.Z) or Vector3.new(0, 0, -1)
+		if initialForward.Magnitude <= 0.01 then
+			initialForward = Vector3.new(0, 0, -1)
+		else
+			initialForward = initialForward.Unit
+		end
+		local cameraOffset = Vector3.new(0, 4.53, 0) - initialForward * 12.13
+		pcall(function()
+			RunService:UnbindFromRenderStep(stepName)
+		end)
+		RunService:BindToRenderStep(stepName, Enum.RenderPriority.Camera.Value + 1, function()
+			if alignToken ~= cameraAlignToken or os.clock() >= alignUntil then
+				RunService:UnbindFromRenderStep(stepName)
+				return
+			end
+			if localPlayer.Character ~= character then
+				RunService:UnbindFromRenderStep(stepName)
+				return
+			end
+
+			local activeCamera = Workspace.CurrentCamera
+			local rootPart = character:FindFirstChild("HumanoidRootPart")
+			if not activeCamera or not rootPart then
+				RunService:UnbindFromRenderStep(stepName)
+				return
+			end
+			if UserInputService:GetMouseDelta().Magnitude > 0.01 then
+				RunService:UnbindFromRenderStep(stepName)
+				return
+			end
+			local focusPosition = rootPart.Position + Vector3.new(0, 2.5, 0)
+			local cameraPosition = focusPosition + cameraOffset
+			activeCamera.CFrame = CFrame.lookAt(cameraPosition, focusPosition)
+			activeCamera.Focus = CFrame.new(focusPosition)
+		end)
 	end
 end
 

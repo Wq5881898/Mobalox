@@ -1,4 +1,4 @@
-# Mobalox Dev Journal
+﻿# Mobalox Dev Journal
 
 ## Topic Index
 
@@ -212,7 +212,7 @@ Major Issues Encountered During Split:
 
 Stabilization Decisions That Worked:
 
-- Never trust “it compiles once”; require repeated create/leave/close/open loops.
+- Never trust 鈥渋t compiles once鈥? require repeated create/leave/close/open loops.
 - For each split step:
   - move code
   - immediately rebind call sites
@@ -231,9 +231,9 @@ Final Result:
 
 Reflection / Lessons Learned:
 
-- Splitting a live gameplay script is not only a “code movement” task; it is a state-machine migration task.
+- Splitting a live gameplay script is not only a 鈥渃ode movement鈥?task; it is a state-machine migration task.
 - Most high-cost bugs were sequencing bugs, not algorithm bugs.
-- “Forward-declare + later assign” can silence one problem but create type noise; prefer deterministic construction order.
+- 鈥淔orward-declare + later assign鈥?can silence one problem but create type noise; prefer deterministic construction order.
 - Avoid mixed ownership during migration: one behavior must have one owner at any given commit.
 - For Roblox + sync workflow, prioritize behavior evidence and logs first; do not over-index on sync suspicion.
 - Keep a permanent migration rule:
@@ -1680,7 +1680,7 @@ What was implemented:
 Lessons learned:
 
 - if towers and bases are both defensive structures, they need the same aggro language or the combat space feels arbitrary
-- once aggro exists, most “targeting feels messy” problems become parameter tuning instead of structural rewrites
+- once aggro exists, most 鈥渢argeting feels messy鈥?problems become parameter tuning instead of structural rewrites
 
 ### Milestone - HUD, Skill Upgrades, Lane Clash, And Base Win State
 
@@ -2014,77 +2014,77 @@ Lessons learned:
 - spawn healing should be written as an explicit zone rule, not an implicit "close enough to center" rule, because level geometry and player expectation are area-based
 ## Wave Spawn Formation Note
 
-- 现象：
-  - 想要实现“先刷两个近战，延迟后再刷两个远程”，但体感上一直像四个兵同时刷出。
-  - 即使延迟逻辑生效，两个同波次小兵也可能不是并排，而是前后错开。
+- 鐜拌薄锛?
+  - 鎯宠瀹炵幇鈥滃厛鍒蜂袱涓繎鎴橈紝寤惰繜鍚庡啀鍒蜂袱涓繙绋嬧€濓紝浣嗕綋鎰熶笂涓€鐩村儚鍥涗釜鍏靛悓鏃跺埛鍑恒€?
+  - 鍗充娇寤惰繜閫昏緫鐢熸晥锛屼袱涓悓娉㈡灏忓叺涔熷彲鑳戒笉鏄苟鎺掞紝鑰屾槸鍓嶅悗閿欏紑銆?
 
-- 根因：
-  - 问题分成两层，不能混着改：
-  - 第一层是波次调度：是否真的把近战波和远程波拆成两个独立调用。
-  - 第二层是出生点朝向：同一波两个兵的“展开轴”如果取错，会看起来不是并排。
+- 鏍瑰洜锛?
+  - 闂鍒嗘垚涓ゅ眰锛屼笉鑳芥贩鐫€鏀癸細
+  - 绗竴灞傛槸娉㈡璋冨害锛氭槸鍚︾湡鐨勬妸杩戞垬娉㈠拰杩滅▼娉㈡媶鎴愪袱涓嫭绔嬭皟鐢ㄣ€?
+  - 绗簩灞傛槸鍑虹敓鐐规湞鍚戯細鍚屼竴娉袱涓叺鐨勨€滃睍寮€杞粹€濆鏋滃彇閿欙紝浼氱湅璧锋潵涓嶆槸骞舵帓銆?
 
-- 这次收口方式：
-  - 刷兵改成两段式：
-    - 先刷两个近战
-    - `1s` 后再刷两个远程
-  - 同波次两个兵的并排展开轴改为按 `spawnPart.CFrame.LookVector` 处理。
+- 杩欐鏀跺彛鏂瑰紡锛?
+  - 鍒峰叺鏀规垚涓ゆ寮忥細
+    - 鍏堝埛涓や釜杩戞垬
+    - `1s` 鍚庡啀鍒蜂袱涓繙绋?
+  - 鍚屾尝娆′袱涓叺鐨勫苟鎺掑睍寮€杞存敼涓烘寜 `spawnPart.CFrame.LookVector` 澶勭悊銆?
 
-- 经验：
-- 兵线排布问题不要同时改“队形算法、刷兵顺序、朝向轴、延迟时间”。
-- 先确认延迟是否真的生效，再单独修展开轴。
-- 如果红方对、蓝方不对，优先怀疑是 `Spawn` 朝向和偏移轴不匹配，而不是刷兵数量或兵种逻辑错误。
+- 缁忛獙锛?
+- 鍏电嚎鎺掑竷闂涓嶈鍚屾椂鏀光€滈槦褰㈢畻娉曘€佸埛鍏甸『搴忋€佹湞鍚戣酱銆佸欢杩熸椂闂粹€濄€?
+- 鍏堢‘璁ゅ欢杩熸槸鍚︾湡鐨勭敓鏁堬紝鍐嶅崟鐙慨灞曞紑杞淬€?
+- 濡傛灉绾㈡柟瀵广€佽摑鏂逛笉瀵癸紝浼樺厛鎬€鐤戞槸 `Spawn` 鏈濆悜鍜屽亸绉昏酱涓嶅尮閰嶏紝鑰屼笉鏄埛鍏垫暟閲忔垨鍏电閫昏緫閿欒銆?
 
 ## Combat / Base Targeting Hotfix
 
-- 审阅收口后修了两条真实值得收紧的问题。
+- 瀹￠槄鏀跺彛鍚庝慨浜嗕袱鏉＄湡瀹炲€煎緱鏀剁揣鐨勯棶棰樸€?
 
 - `BaseService`
-  - 现象：
-    - 基地攻击目标分支里，前面排除了敌方英雄和玩家英雄后，剩下的对象会直接走 `MinionService.ApplyDamage(...)`。
-  - 风险：
-    - 这会把“任何其他 BasePart”都当成小兵处理，分支过宽。
-  - 修法：
-    - 基地现在只会在 `target.Name` 明确是小兵名时，才调用 `MinionService.ApplyDamage(...)`。
+  - 鐜拌薄锛?
+    - 鍩哄湴鏀诲嚮鐩爣鍒嗘敮閲岋紝鍓嶉潰鎺掗櫎浜嗘晫鏂硅嫳闆勫拰鐜╁鑻遍泟鍚庯紝鍓╀笅鐨勫璞′細鐩存帴璧?`MinionService.ApplyDamage(...)`銆?
+  - 椋庨櫓锛?
+    - 杩欎細鎶娾€滀换浣曞叾浠?BasePart鈥濋兘褰撴垚灏忓叺澶勭悊锛屽垎鏀繃瀹姐€?
+  - 淇硶锛?
+    - 鍩哄湴鐜板湪鍙細鍦?`target.Name` 鏄庣‘鏄皬鍏靛悕鏃讹紝鎵嶈皟鐢?`MinionService.ApplyDamage(...)`銆?
 
 - `CombatService`
-  - 现象：
-    - `isLockedTargetOnAbilityPath()` 原先写死使用 `Q` 的 `AbilityVisuals` 参数来算技能路径长度。
-  - 风险：
-    - 当前未必立刻报错，但对多技能系统不通用，而且依赖硬编码 `Q`。
-  - 修法：
-    - 现在改成按传入的 `abilityKey` 读取对应的 `AbilityVisuals[abilityKey]`。
-    - 如果该技能没有 `StepDistance / StepCount` 配置，就直接返回 `false`，不再假设 `Q` 一定存在。
+  - 鐜拌薄锛?
+    - `isLockedTargetOnAbilityPath()` 鍘熷厛鍐欐浣跨敤 `Q` 鐨?`AbilityVisuals` 鍙傛暟鏉ョ畻鎶€鑳借矾寰勯暱搴︺€?
+  - 椋庨櫓锛?
+    - 褰撳墠鏈繀绔嬪埢鎶ラ敊锛屼絾瀵瑰鎶€鑳界郴缁熶笉閫氱敤锛岃€屼笖渚濊禆纭紪鐮?`Q`銆?
+  - 淇硶锛?
+    - 鐜板湪鏀规垚鎸変紶鍏ョ殑 `abilityKey` 璇诲彇瀵瑰簲鐨?`AbilityVisuals[abilityKey]`銆?
+    - 濡傛灉璇ユ妧鑳芥病鏈?`StepDistance / StepCount` 閰嶇疆锛屽氨鐩存帴杩斿洖 `false`锛屼笉鍐嶅亣璁?`Q` 涓€瀹氬瓨鍦ㄣ€?
 
 ## EnemyHero Minion Skill Hotfix
 
-- 现象：
-  - 敌方 AI 英雄能正常对玩家放技能。
-  - 但在推线时不会对红方小兵放技能，日志里也没有 `EnemyHero used Q/E on minion ...`。
+- 鐜拌薄锛?
+  - 鏁屾柟 AI 鑻遍泟鑳芥甯稿鐜╁鏀炬妧鑳姐€?
+  - 浣嗗湪鎺ㄧ嚎鏃朵笉浼氬绾㈡柟灏忓叺鏀炬妧鑳斤紝鏃ュ織閲屼篃娌℃湁 `EnemyHero used Q/E on minion ...`銆?
 
-- 容易误判的方向：
-  - 一开始很像是“技能距离不够”“推线状态没进”“技能优先级被普攻抢掉”。
-  - 这些都可能影响体感，但不是这次的真正根因。
+- 瀹规槗璇垽鐨勬柟鍚戯細
+  - 涓€寮€濮嬪緢鍍忔槸鈥滄妧鑳借窛绂讳笉澶熲€濃€滄帹绾跨姸鎬佹病杩涒€濃€滄妧鑳戒紭鍏堢骇琚櫘鏀绘姠鎺夆€濄€?
+  - 杩欎簺閮藉彲鑳藉奖鍝嶄綋鎰燂紝浣嗕笉鏄繖娆＄殑鐪熸鏍瑰洜銆?
 
-- 真正根因：
-  - `EnemyHeroService` 里对小兵普攻/技能的逻辑，一直在直接使用 `MinionService`。
-  - 但模块内部实际上没有持有 `MinionService` 的引用。
-  - 结果就是：
-    - 普攻对兵分支不稳定
-    - `tryUseAbilityAgainstMinion()` 一开始就因为没有 `MinionService` 直接返回 `false`
-    - 所以 AI 看起来像“永远不会对小兵放技能”
+- 鐪熸鏍瑰洜锛?
+  - `EnemyHeroService` 閲屽灏忓叺鏅敾/鎶€鑳界殑閫昏緫锛屼竴鐩村湪鐩存帴浣跨敤 `MinionService`銆?
+  - 浣嗘ā鍧楀唴閮ㄥ疄闄呬笂娌℃湁鎸佹湁 `MinionService` 鐨勫紩鐢ㄣ€?
+  - 缁撴灉灏辨槸锛?
+    - 鏅敾瀵瑰叺鍒嗘敮涓嶇ǔ瀹?
+    - `tryUseAbilityAgainstMinion()` 涓€寮€濮嬪氨鍥犱负娌℃湁 `MinionService` 鐩存帴杩斿洖 `false`
+    - 鎵€浠?AI 鐪嬭捣鏉ュ儚鈥滄案杩滀笉浼氬灏忓叺鏀炬妧鑳解€?
 
-- 修法：
-  - 不在 `EnemyHeroService` 顶层直接 `require(MinionService)`，避免循环依赖。
-  - 改成通过 `BindDependencies()` 注入：
+- 淇硶锛?
+  - 涓嶅湪 `EnemyHeroService` 椤跺眰鐩存帴 `require(MinionService)`锛岄伩鍏嶅惊鐜緷璧栥€?
+  - 鏀规垚閫氳繃 `BindDependencies()` 娉ㄥ叆锛?
     - `HeroService`
     - `TowerService`
     - `MinionService`
-  - 模块内部统一改用 `minionServiceRef`
-    - 对小兵普攻
-    - 对小兵技能伤害
+  - 妯″潡鍐呴儴缁熶竴鏀圭敤 `minionServiceRef`
+    - 瀵瑰皬鍏垫櫘鏀?
+    - 瀵瑰皬鍏垫妧鑳戒激瀹?
 
-- 经验：
-  - 当 AI “对一类目标能打、对另一类目标完全不生效”时，先查是不是目标服务引用没接上。
+- 缁忛獙锛?
+  - 褰?AI 鈥滃涓€绫荤洰鏍囪兘鎵撱€佸鍙︿竴绫荤洰鏍囧畬鍏ㄤ笉鐢熸晥鈥濇椂锛屽厛鏌ユ槸涓嶆槸鐩爣鏈嶅姟寮曠敤娌℃帴涓娿€?
 
 ## Pre-Match Team Selection Slice
 
@@ -2107,87 +2107,87 @@ Lessons learned:
   - no AI slot fill yet
   - no mode-selection UI yet
   - no full red/blue combat-rule refactor yet
-  - 不要只盯行为状态机和技能冷却，服务依赖未注入也会表现成“AI 决策错了”。
+  - 涓嶈鍙洴琛屼负鐘舵€佹満鍜屾妧鑳藉喎鍗达紝鏈嶅姟渚濊禆鏈敞鍏ヤ篃浼氳〃鐜版垚鈥淎I 鍐崇瓥閿欎簡鈥濄€?
 
 ## Neutral Spawn And Team-Aware Aggro Hotfix
 
-- 选边阶段角色出生点改为 `Workspace.Spawns.NeutralSpawn`。
-- 玩家点 `Join Red / Join Blue` 时，只记录 `SelectedTeam / TeamSide`，不再立刻传送到红蓝出生点。
-- 10 秒选边结束、阵营锁定后，才统一传送到：
+- 閫夎竟闃舵瑙掕壊鍑虹敓鐐规敼涓?`Workspace.Spawns.NeutralSpawn`銆?
+- 鐜╁鐐?`Join Red / Join Blue` 鏃讹紝鍙褰?`SelectedTeam / TeamSide`锛屼笉鍐嶇珛鍒讳紶閫佸埌绾㈣摑鍑虹敓鐐广€?
+- 10 绉掗€夎竟缁撴潫銆侀樀钀ラ攣瀹氬悗锛屾墠缁熶竴浼犻€佸埌锛?
   - `Red -> RedSpawn`
   - `Blue -> BlueSpawn`
-- 小兵、塔、基地、蓝方 AI 的玩家目标过滤，改成按 `TeamSide` 判断，不再默认“所有真人玩家都是红方”。
-- 这次修复的直接目的，是避免出现：
-  - 玩家选了蓝方
-  - 却仍然被蓝方小兵 / 蓝塔 / 蓝基地 / 蓝方 AI 当成敌人攻击
-- 这仍然只是双边真人对战前的兼容层：
-  - 先修敌我识别和出生点
-  - 完整双边战斗规则重构仍然是后续 slice
+- 灏忓叺銆佸銆佸熀鍦般€佽摑鏂?AI 鐨勭帺瀹剁洰鏍囪繃婊わ紝鏀规垚鎸?`TeamSide` 鍒ゆ柇锛屼笉鍐嶉粯璁も€滄墍鏈夌湡浜虹帺瀹堕兘鏄孩鏂光€濄€?
+- 杩欐淇鐨勭洿鎺ョ洰鐨勶紝鏄伩鍏嶅嚭鐜帮細
+  - 鐜╁閫変簡钃濇柟
+  - 鍗翠粛鐒惰钃濇柟灏忓叺 / 钃濆 / 钃濆熀鍦?/ 钃濇柟 AI 褰撴垚鏁屼汉鏀诲嚮
+- 杩欎粛鐒跺彧鏄弻杈圭湡浜哄鎴樺墠鐨勫吋瀹瑰眰锛?
+  - 鍏堜慨鏁屾垜璇嗗埆鍜屽嚭鐢熺偣
+  - 瀹屾暣鍙岃竟鎴樻枟瑙勫垯閲嶆瀯浠嶇劧鏄悗缁?slice
 
 ## MatchService / Unit Identity Slice
 
-- 新增 `MatchService`，把赛前选边、阵营锁定、玩家 roster 和 AI 槽位身份集中到一层。
-- 现在每个真人玩家都会有稳定身份字段：
+- 鏂板 `MatchService`锛屾妸璧涘墠閫夎竟銆侀樀钀ラ攣瀹氥€佺帺瀹?roster 鍜?AI 妲戒綅韬唤闆嗕腑鍒颁竴灞傘€?
+- 鐜板湪姣忎釜鐪熶汉鐜╁閮戒細鏈夌ǔ瀹氳韩浠藉瓧娈碉細
   - `UnitId`
   - `ControllerType = Player`
   - `UnitTeam`
   - `UnitHeroArchetype`
-- AI 也改成固定槽位：
+- AI 涔熸敼鎴愬浐瀹氭Ы浣嶏細
   - `UnitId = AI_1`
   - `ControllerType = AI`
   - `Team`
   - `HeroArchetype`
-- 关键原则改成：
-  - 阵营和 AI 身份在赛前锁定后统一确定
-  - 后续出生点、重生、AI 阵营读取、敌我判断都优先走 `MatchService`
-- 这一步的目的不是一次性重写全部战斗系统，而是先建立统一身份源，避免继续在各服务里散落 `SelectedTeam / TeamSide / 默认红蓝` 的 patch 判断。
+- 鍏抽敭鍘熷垯鏀规垚锛?
+  - 闃佃惀鍜?AI 韬唤鍦ㄨ禌鍓嶉攣瀹氬悗缁熶竴纭畾
+  - 鍚庣画鍑虹敓鐐广€侀噸鐢熴€丄I 闃佃惀璇诲彇銆佹晫鎴戝垽鏂兘浼樺厛璧?`MatchService`
+- 杩欎竴姝ョ殑鐩殑涓嶆槸涓€娆℃€ч噸鍐欏叏閮ㄦ垬鏂楃郴缁燂紝鑰屾槸鍏堝缓绔嬬粺涓€韬唤婧愶紝閬垮厤缁х画鍦ㄥ悇鏈嶅姟閲屾暎钀?`SelectedTeam / TeamSide / 榛樿绾㈣摑` 鐨?patch 鍒ゆ柇銆?
 
 ## Team Debugging Lesson
 
-- 现象：
-  - AI 出生点已经按阵营修对了，但行为和防御塔仇恨仍然像在按另一边阵营跑。
+- 鐜拌薄锛?
+  - AI 鍑虹敓鐐瑰凡缁忔寜闃佃惀淇浜嗭紝浣嗚涓哄拰闃插尽濉斾粐鎭ㄤ粛鐒跺儚鍦ㄦ寜鍙︿竴杈归樀钀ヨ窇銆?
 
-- 这次有效的做法：
-  - 不再继续凭现象猜测。
-  - 直接在关键链路上加服务端日志：
-    - AI 出生/重生时最终写入的 `TeamSide`
-    - AI 推线时读到的 team、敌方兵、跟随兵
-    - 塔在查询 AI 是否应进仇恨表时的 requester team / AI team
+- 杩欐鏈夋晥鐨勫仛娉曪細
+  - 涓嶅啀缁х画鍑幇璞＄寽娴嬨€?
+  - 鐩存帴鍦ㄥ叧閿摼璺笂鍔犳湇鍔＄鏃ュ織锛?
+    - AI 鍑虹敓/閲嶇敓鏃舵渶缁堝啓鍏ョ殑 `TeamSide`
+    - AI 鎺ㄧ嚎鏃惰鍒扮殑 team銆佹晫鏂瑰叺銆佽窡闅忓叺
+    - 濉斿湪鏌ヨ AI 鏄惁搴旇繘浠囨仺琛ㄦ椂鐨?requester team / AI team
 
-- 结果：
-  - 日志准备过程中顺手暴露出一条真实 bug：
-    - 红塔查询 AI 时，把 `requestingTeamName` 错传成了 `Blue`
-    - 会直接污染“红塔是否把蓝方 AI 当敌人”这条判断
+- 缁撴灉锛?
+  - 鏃ュ織鍑嗗杩囩▼涓『鎵嬫毚闇插嚭涓€鏉＄湡瀹?bug锛?
+    - 绾㈠鏌ヨ AI 鏃讹紝鎶?`requestingTeamName` 閿欎紶鎴愪簡 `Blue`
+    - 浼氱洿鎺ユ薄鏌撯€滅孩濉旀槸鍚︽妸钃濇柟 AI 褰撴晫浜衡€濊繖鏉″垽鏂?
 
-- 经验：
-  - 敌我判断问题一旦跨了“出生、行为、仇恨”多条链，不要继续只看单点现象。
-  - 先把：
-    - 身份写入点
-    - 行为读取点
-    - 攻击/仇恨读取点
-    三层日志打齐。
-  - 很多时候真正的 bug 不在你怀疑的主链路，而是在旁边一个参数传反、阵营 requester 传错这种小错误上。
+- 缁忛獙锛?
+  - 鏁屾垜鍒ゆ柇闂涓€鏃﹁法浜嗏€滃嚭鐢熴€佽涓恒€佷粐鎭ㄢ€濆鏉￠摼锛屼笉瑕佺户缁彧鐪嬪崟鐐圭幇璞°€?
+  - 鍏堟妸锛?
+    - 韬唤鍐欏叆鐐?
+    - 琛屼负璇诲彇鐐?
+    - 鏀诲嚮/浠囨仺璇诲彇鐐?
+    涓夊眰鏃ュ織鎵撻綈銆?
+  - 寰堝鏃跺€欑湡姝ｇ殑 bug 涓嶅湪浣犳€€鐤戠殑涓婚摼璺紝鑰屾槸鍦ㄦ梺杈逛竴涓弬鏁颁紶鍙嶃€侀樀钀?requester 浼犻敊杩欑灏忛敊璇笂銆?
 
 ## High-Impact Bugfix: Red Tower Requester Team Was Reversed
 
-- 真实问题：
-  - 红塔在查询 `EnemyHeroService.GetClosestEnemyHero(...)` 时，
-  - `requestingTeamName` 错传成了 `Blue`，
-  - 而不是 `Red`。
+- 鐪熷疄闂锛?
+  - 绾㈠鍦ㄦ煡璇?`EnemyHeroService.GetClosestEnemyHero(...)` 鏃讹紝
+  - `requestingTeamName` 閿欎紶鎴愪簡 `Blue`锛?
+  - 鑰屼笉鏄?`Red`銆?
 
-- 为什么影响很大：
-  - 这不是一个局部显示问题，而是直接污染了“红塔把谁当敌人”的根判断。
-  - 会导致：
-    - 红塔对 AI 的敌我识别异常
-    - 后续仇恨、攻击、行为观察都被带偏
-    - 排查时很容易误以为是 AI 阵营、出生点、推线逻辑错了
+- 涓轰粈涔堝奖鍝嶅緢澶э細
+  - 杩欎笉鏄竴涓眬閮ㄦ樉绀洪棶棰橈紝鑰屾槸鐩存帴姹℃煋浜嗏€滅孩濉旀妸璋佸綋鏁屼汉鈥濈殑鏍瑰垽鏂€?
+  - 浼氬鑷达細
+    - 绾㈠瀵?AI 鐨勬晫鎴戣瘑鍒紓甯?
+    - 鍚庣画浠囨仺銆佹敾鍑汇€佽涓鸿瀵熼兘琚甫鍋?
+    - 鎺掓煡鏃跺緢瀹规槗璇互涓烘槸 AI 闃佃惀銆佸嚭鐢熺偣銆佹帹绾块€昏緫閿欎簡
 
-- 修复：
-  - 把红塔请求 AI 目标时的 requester team 改回 `Red`。
+- 淇锛?
+  - 鎶婄孩濉旇姹?AI 鐩爣鏃剁殑 requester team 鏀瑰洖 `Red`銆?
 
-- 经验：
-  - 阵营系统里，一个 requester team / target team 的参数传反，影响会非常大。
-  - 这种 bug 的危害不亚于主逻辑写错，因为它会把整条敌我判断链都“悄悄带歪”。
+- 缁忛獙锛?
+  - 闃佃惀绯荤粺閲岋紝涓€涓?requester team / target team 鐨勫弬鏁颁紶鍙嶏紝褰卞搷浼氶潪甯稿ぇ銆?
+  - 杩欑 bug 鐨勫嵄瀹充笉浜氫簬涓婚€昏緫鍐欓敊锛屽洜涓哄畠浼氭妸鏁存潯鏁屾垜鍒ゆ柇閾鹃兘鈥滄倓鎮勫甫姝€濄€?
 
 ## 2026-03-21 Work Summary
 
@@ -2349,7 +2349,7 @@ Lessons learned:
 - Key debugging lessons from this slice:
   - If AI reaches the tower but refuses to attack, check siege-entry conditions and structure edge-distance before touching high-level strategy.
   - If AI is oscillating at tower edge, do not immediately blame state priority; first verify whether movement and attack ranges are measured against structure center or structure edge.
-  - If AI seems to “disappear”, confirm whether it actually died or simply retreated beyond player view and resumed wave logic off-screen.
+  - If AI seems to 鈥渄isappear鈥? confirm whether it actually died or simply retreated beyond player view and resumed wave logic off-screen.
 
 - Outcome:
   - AI now shows much more reasonable tower respect.
@@ -2372,7 +2372,7 @@ Lessons learned:
   - Minions re-scanned too frequently.
   - They had almost no target stickiness.
   - They could prefer enemy minions even when an enemy hero was right in front of them.
-  - They lacked a proper “recent attacker” response model.
+  - They lacked a proper 鈥渞ecent attacker鈥?response model.
 
 - System changes:
   - Reduced target re-scan cadence from the old high-frequency loop to a slower decision interval.
@@ -2406,7 +2406,7 @@ Lessons learned:
     - distance weighting
 
 - Design lesson:
-  - “Hero should be higher priority than minion” is not enough by itself.
+  - 鈥淗ero should be higher priority than minion鈥?is not enough by itself.
   - A usable lane aggro system also needs:
     - lock duration
     - switch cost
@@ -2862,7 +2862,7 @@ Lessons learned:
 
 - Conclusion:
   - Empty-room delayed destroy (60s) is functioning end-to-end.
-  - Previously observed “rooms not destroyed” issue is closed for this build.
+  - Previously observed 鈥渞ooms not destroyed鈥?issue is closed for this build.
 
 - Practical experience:
   - To judge destroy correctness, always verify this chain in order:
@@ -2995,7 +2995,7 @@ Lessons learned:
       - minion pressure
       - tower damage timestamp
       - siege support timestamp
-    - prevents one AI’s pressure/recall/state from polluting others.
+    - prevents one AI鈥檚 pressure/recall/state from polluting others.
   - State-machine correctness restored:
     - state evaluation now anchored to current `heroPart`, not global singleton assumptions.
   - Damage-notify precision:
@@ -3544,7 +3544,7 @@ Files:
 - `ServerScriptService/game/EnemyHeroService.luau`
 - `StarterPlayerScripts/Client/ClientMain.local.luau`
 
-## 2026-03-28 ClientMain 拆分全过程 + 本轮缺陷修复收口
+## 2026-03-28 ClientMain 鎷嗗垎鍏ㄨ繃绋?+ 鏈疆缂洪櫡淇鏀跺彛
 
 Date:
 
@@ -3552,54 +3552,54 @@ Date:
 
 Goal:
 
-- 解决 `ClientMain.local.luau` 体量过大导致的 Luau 本地寄存器上限风险（`exceeded limit 200`）。
-- 在不改变玩法行为的前提下，降低客户端顶层局部变量数量、降低耦合并提升可维护性。
-- 收口近期战斗与引导相关缺陷，保证 Phase 5 后续机制开发稳定。
+- 瑙ｅ喅 `ClientMain.local.luau` 浣撻噺杩囧ぇ瀵艰嚧鐨?Luau 鏈湴瀵勫瓨鍣ㄤ笂闄愰闄╋紙`exceeded limit 200`锛夈€?
+- 鍦ㄤ笉鏀瑰彉鐜╂硶琛屼负鐨勫墠鎻愪笅锛岄檷浣庡鎴风椤跺眰灞€閮ㄥ彉閲忔暟閲忋€侀檷浣庤€﹀悎骞舵彁鍗囧彲缁存姢鎬с€?
+- 鏀跺彛杩戞湡鎴樻枟涓庡紩瀵肩浉鍏崇己闄凤紝淇濊瘉 Phase 5 鍚庣画鏈哄埗寮€鍙戠ǔ瀹氥€?
 
-Client 拆分全过程（按落地顺序）:
+Client 鎷嗗垎鍏ㄨ繃绋嬶紙鎸夎惤鍦伴『搴忥級:
 
-1. HUD 视图职责下沉
-- 新增 `ClientHudViewBindings.luau`，由模块内部创建 `CombatHud ScreenGui`，`ClientMain` 仅接收 view。
-- 去除 `ClientMain` 直接构造 HUD 根节点的职责，减少 UI 构建噪音。
+1. HUD 瑙嗗浘鑱岃矗涓嬫矇
+- 鏂板 `ClientHudViewBindings.luau`锛岀敱妯″潡鍐呴儴鍒涘缓 `CombatHud ScreenGui`锛宍ClientMain` 浠呮帴鏀?view銆?
+- 鍘婚櫎 `ClientMain` 鐩存帴鏋勯€?HUD 鏍硅妭鐐圭殑鑱岃矗锛屽噺灏?UI 鏋勫缓鍣煶銆?
 
-2. HUD 子模块拆分
-- 新增 `HudBarsBindings.luau`：HP/MP 与比赛计时条创建与引用集中管理。
-- 新增 `CombatActionButtonsBindings.luau`：A/T/Recall 等战斗按钮创建集中管理。
-- 新增 `HeroHealthWatcherBindings.luau`：本地英雄血蓝属性监听绑定集中管理。
-- 新增 `BillboardBindings.luau`：头顶血蓝条/状态文本控制器模块化。
+2. HUD 瀛愭ā鍧楁媶鍒?
+- 鏂板 `HudBarsBindings.luau`锛欻P/MP 涓庢瘮璧涜鏃舵潯鍒涘缓涓庡紩鐢ㄩ泦涓鐞嗐€?
+- 鏂板 `CombatActionButtonsBindings.luau`锛欰/T/Recall 绛夋垬鏂楁寜閽垱寤洪泦涓鐞嗐€?
+- 鏂板 `HeroHealthWatcherBindings.luau`锛氭湰鍦拌嫳闆勮钃濆睘鎬х洃鍚粦瀹氶泦涓鐞嗐€?
+- 鏂板 `BillboardBindings.luau`锛氬ご椤惰钃濇潯/鐘舵€佹枃鏈帶鍒跺櫒妯″潡鍖栥€?
 
-3. 房间面板系统拆分
-- 新增 `RoomPanelViewBindings.luau`：房间面板 UI 构建。
-- 新增 `RoomPanelRuntimeBindings.luau`：按钮与远程事件绑定。
-- 新增 `RoomRuntimeContext.luau`：房间状态与控制器上下文（state/controller/refresh/bind）聚合。
-- `ClientMain` 改为通过 `roomRuntime` 访问 `state` 与刷新接口，减少散落状态变量。
+3. 鎴块棿闈㈡澘绯荤粺鎷嗗垎
+- 鏂板 `RoomPanelViewBindings.luau`锛氭埧闂撮潰鏉?UI 鏋勫缓銆?
+- 鏂板 `RoomPanelRuntimeBindings.luau`锛氭寜閽笌杩滅▼浜嬩欢缁戝畾銆?
+- 鏂板 `RoomRuntimeContext.luau`锛氭埧闂寸姸鎬佷笌鎺у埗鍣ㄤ笂涓嬫枃锛坰tate/controller/refresh/bind锛夎仛鍚堛€?
+- `ClientMain` 鏀逛负閫氳繃 `roomRuntime` 璁块棶 `state` 涓庡埛鏂版帴鍙ｏ紝鍑忓皯鏁ｈ惤鐘舵€佸彉閲忋€?
 
-4. 远程引用收敛
-- 新增 `ClientRemotes.luau`，统一加载客户端所需 RemoteEvent/RemoteFunction。
-- `ClientMain` 不再维护大量分散 `WaitForChild(...)` 顶层引用。
+4. 杩滅▼寮曠敤鏀舵暃
+- 鏂板 `ClientRemotes.luau`锛岀粺涓€鍔犺浇瀹㈡埛绔墍闇€ RemoteEvent/RemoteFunction銆?
+- `ClientMain` 涓嶅啀缁存姢澶ч噺鍒嗘暎 `WaitForChild(...)` 椤跺眰寮曠敤銆?
 
-5. 顶层 local 降载（寄存器风险治理）
-- 将 `heroHelpers/targetingHelpers/groundTargetingHelpers/visionHelpers/hudHelpers` 的大量解构 local 回收为表访问。
-- `ClientMain` 顶层 local 行数进一步下降（本轮已降到更安全区间），降低再次触发 200 寄存器上限概率。
+5. 椤跺眰 local 闄嶈浇锛堝瘎瀛樺櫒椋庨櫓娌荤悊锛?
+- 灏?`heroHelpers/targetingHelpers/groundTargetingHelpers/visionHelpers/hudHelpers` 鐨勫ぇ閲忚В鏋?local 鍥炴敹涓鸿〃璁块棶銆?
+- `ClientMain` 椤跺眰 local 琛屾暟杩涗竴姝ヤ笅闄嶏紙鏈疆宸查檷鍒版洿瀹夊叏鍖洪棿锛夛紝闄嶄綆鍐嶆瑙﹀彂 200 瀵勫瓨鍣ㄤ笂闄愭鐜囥€?
 
-本轮缺陷修复:
+鏈疆缂洪櫡淇:
 
-1. BOM 编码导致模块加载失败（U+FEFF）
-- 症状: `Expected identifier ... got Unicode character U+feff`
-- 影响: `StatusService` 或 `ClientHudViewBindings` 加载失败，连带 `RequestCastAbility` infinite yield。
-- 处理: 去除文件 BOM，统一改为无 BOM UTF-8 保存；补充排查手段（首字节检查）。
+1. BOM 缂栫爜瀵艰嚧妯″潡鍔犺浇澶辫触锛圲+FEFF锛?
+- 鐥囩姸: `Expected identifier ... got Unicode character U+feff`
+- 褰卞搷: `StatusService` 鎴?`ClientHudViewBindings` 鍔犺浇澶辫触锛岃繛甯?`RequestCastAbility` infinite yield銆?
+- 澶勭悊: 鍘婚櫎鏂囦欢 BOM锛岀粺涓€鏀逛负鏃?BOM UTF-8 淇濆瓨锛涜ˉ鍏呮帓鏌ユ墜娈碉紙棣栧瓧鑺傛鏌ワ級銆?
 
-2. DeadMage 引导被“被动推挤”误打断
-- 原因: 引导移动打断基于“相对起点位移距离”判断。
-- 修复: 改为“主动移动输入”打断（`Humanoid.MoveDirection`），被兵线/单位碰撞推开不再误判。
-- 保持不变: 眩晕、超距、死亡/目标丢失仍会打断。
+2. DeadMage 寮曞琚€滆鍔ㄦ帹鎸も€濊鎵撴柇
+- 鍘熷洜: 寮曞绉诲姩鎵撴柇鍩轰簬鈥滅浉瀵硅捣鐐逛綅绉昏窛绂烩€濆垽鏂€?
+- 淇: 鏀逛负鈥滀富鍔ㄧЩ鍔ㄨ緭鍏モ€濇墦鏂紙`Humanoid.MoveDirection`锛夛紝琚叺绾?鍗曚綅纰版挒鎺ㄥ紑涓嶅啀璇垽銆?
+- 淇濇寔涓嶅彉: 鐪╂檿銆佽秴璺濄€佹浜?鐩爣涓㈠け浠嶄細鎵撴柇銆?
 
-3. 普攻 A 与 T 目标行为重叠导致体验混乱
-- 现象: A 会隐式切换目标路径，和手动切换目标逻辑冲突。
-- 修复: 服务端改为“本次攻击目标选择”，不自动修改锁定目标。
-- 新规则（已落地）:
-  - 锁定目标在射程内: 直接攻击锁定目标。
-  - 锁定目标不在射程内: 优先攻击射程内英雄；若无英雄则攻击射程内防御建筑（塔/基地）；若仍无则攻击射程内最近小兵。
+3. 鏅敾 A 涓?T 鐩爣琛屼负閲嶅彔瀵艰嚧浣撻獙娣蜂贡
+- 鐜拌薄: A 浼氶殣寮忓垏鎹㈢洰鏍囪矾寰勶紝鍜屾墜鍔ㄥ垏鎹㈢洰鏍囬€昏緫鍐茬獊銆?
+- 淇: 鏈嶅姟绔敼涓衡€滄湰娆℃敾鍑荤洰鏍囬€夋嫨鈥濓紝涓嶈嚜鍔ㄤ慨鏀归攣瀹氱洰鏍囥€?
+- 鏂拌鍒欙紙宸茶惤鍦帮級:
+  - 閿佸畾鐩爣鍦ㄥ皠绋嬪唴: 鐩存帴鏀诲嚮閿佸畾鐩爣銆?
+  - 閿佸畾鐩爣涓嶅湪灏勭▼鍐? 浼樺厛鏀诲嚮灏勭▼鍐呰嫳闆勶紱鑻ユ棤鑻遍泟鍒欐敾鍑诲皠绋嬪唴闃插尽寤虹瓚锛堝/鍩哄湴锛夛紱鑻ヤ粛鏃犲垯鏀诲嚮灏勭▼鍐呮渶杩戝皬鍏点€?
 
 Files:
 
@@ -3619,11 +3619,11 @@ Files:
 Verification focus:
 
 - Client startup no longer reports `Out of local registers` in `ClientMain`.
-- 房间面板流程: 创建/加入/离开/开始与刷新链路正常。
-- DeadMage 引导打断: 主动移动打断，被动推挤不打断，超距/眩晕/死亡正常打断。
-- 普攻 A 目标优先级符合规则，且不触发隐式锁定目标切换。
+- 鎴块棿闈㈡澘娴佺▼: 鍒涘缓/鍔犲叆/绂诲紑/寮€濮嬩笌鍒锋柊閾捐矾姝ｅ父銆?
+- DeadMage 寮曞鎵撴柇: 涓诲姩绉诲姩鎵撴柇锛岃鍔ㄦ帹鎸や笉鎵撴柇锛岃秴璺?鐪╂檿/姝讳骸姝ｅ父鎵撴柇銆?
+- 鏅敾 A 鐩爣浼樺厛绾х鍚堣鍒欙紝涓斾笉瑙﹀彂闅愬紡閿佸畾鐩爣鍒囨崲銆?
 
-## 2026-03-29 Bugfix: 死亡后尸体仍可触发普攻/技能请求
+## 2026-03-29 Bugfix: 姝讳骸鍚庡案浣撲粛鍙Е鍙戞櫘鏀?鎶€鑳借姹?
 
 Date:
 
@@ -3631,26 +3631,26 @@ Date:
 
 Issue:
 
-- 玩家死亡后，尸体状态下仍可能触发普攻（Attack）与技能请求（Q/E/R）。
-- 现象包含“尸体出刀”和潜在技能释放请求穿透。
+- 鐜╁姝讳骸鍚庯紝灏镐綋鐘舵€佷笅浠嶅彲鑳借Е鍙戞櫘鏀伙紙Attack锛変笌鎶€鑳借姹傦紙Q/E/R锛夈€?
+- 鐜拌薄鍖呭惈鈥滃案浣撳嚭鍒€鈥濆拰娼滃湪鎶€鑳介噴鏀捐姹傜┛閫忋€?
 
 Root cause:
 
-- `CombatService` 服务端请求入口仅校验了 `Character` 与 `HumanoidRootPart` 是否存在。
-- 未对 `Humanoid.Health > 0` 做硬拦截，导致死亡状态请求仍有机会进入后续处理链路。
+- `CombatService` 鏈嶅姟绔姹傚叆鍙ｄ粎鏍￠獙浜?`Character` 涓?`HumanoidRootPart` 鏄惁瀛樺湪銆?
+- 鏈 `Humanoid.Health > 0` 鍋氱‖鎷︽埅锛屽鑷存浜＄姸鎬佽姹備粛鏈夋満浼氳繘鍏ュ悗缁鐞嗛摼璺€?
 
 Fix:
 
-1. 新增统一活体校验函数：
+1. 鏂板缁熶竴娲讳綋鏍￠獙鍑芥暟锛?
 - `getLivingHumanoidAndRootPart(character)`
-- 仅当 `Humanoid` 存在且 `Health > 0`，并且 `HumanoidRootPart` 存在时才返回有效结果。
+- 浠呭綋 `Humanoid` 瀛樺湪涓?`Health > 0`锛屽苟涓?`HumanoidRootPart` 瀛樺湪鏃舵墠杩斿洖鏈夋晥缁撴灉銆?
 
-2. 普攻/技能入口加硬拦截：
-- `requestCastAbility.OnServerEvent` 改为先走活体校验，死亡直接拒绝。
-- `requestBasicAttack.OnServerEvent` 改为先走活体校验，死亡直接拒绝。
+2. 鏅敾/鎶€鑳藉叆鍙ｅ姞纭嫤鎴細
+- `requestCastAbility.OnServerEvent` 鏀逛负鍏堣蛋娲讳綋鏍￠獙锛屾浜＄洿鎺ユ嫆缁濄€?
+- `requestBasicAttack.OnServerEvent` 鏀逛负鍏堣蛋娲讳綋鏍￠獙锛屾浜＄洿鎺ユ嫆缁濄€?
 
-3. 双目录同步：
-- 同步修复到 `ServerScriptService/Game/CombatService.luau` 与 `ServerScriptService/game/CombatService.luau`，避免大小写目录分叉导致回归不一致。
+3. 鍙岀洰褰曞悓姝ワ細
+- 鍚屾淇鍒?`ServerScriptService/Game/CombatService.luau` 涓?`ServerScriptService/game/CombatService.luau`锛岄伩鍏嶅ぇ灏忓啓鐩綍鍒嗗弶瀵艰嚧鍥炲綊涓嶄竴鑷淬€?
 
 Files:
 
@@ -3659,39 +3659,39 @@ Files:
 
 Regression checks:
 
-- 死亡状态下连续点击/长按 Attack 不再触发有效普攻。
-- 死亡状态下 Q/E/R 请求被服务端拒绝。
-- 复活后普攻与技能恢复正常。
+- 姝讳骸鐘舵€佷笅杩炵画鐐瑰嚮/闀挎寜 Attack 涓嶅啀瑙﹀彂鏈夋晥鏅敾銆?
+- 姝讳骸鐘舵€佷笅 Q/E/R 璇锋眰琚湇鍔＄鎷掔粷銆?
+- 澶嶆椿鍚庢櫘鏀讳笌鎶€鑳芥仮澶嶆甯搞€?
 
-## 2026-03-29 开发经验总结：UI 初始化值被运行时刷新覆盖
+## 2026-03-29 寮€鍙戠粡楠屾€荤粨锛歎I 鍒濆鍖栧€艰杩愯鏃跺埛鏂拌鐩?
 
-现象：
+鐜拌薄锛?
 
-- `RecallButton` 在创建时设置为 `B\nRecall`，但运行中始终只显示 `B`。
-- `TargetButton`（`T\nTarget`）显示正常，导致问题看起来像是“B 按钮样式异常”。
+- `RecallButton` 鍦ㄥ垱寤烘椂璁剧疆涓?`B\nRecall`锛屼絾杩愯涓缁堝彧鏄剧ず `B`銆?
+- `TargetButton`锛坄T\nTarget`锛夋樉绀烘甯革紝瀵艰嚧闂鐪嬭捣鏉ュ儚鏄€淏 鎸夐挳鏍峰紡寮傚父鈥濄€?
 
-根因：
+鏍瑰洜锛?
 
-- `MatchAndLoopBindings.refreshHud/refreshSkillButtons` 在循环刷新时把 `recallButton.Text` 重写为 `"B"`。
-- 这类“创建阶段赋值 + 刷新阶段覆盖”冲突，容易被误判成字体/换行/布局问题。
+- `MatchAndLoopBindings.refreshHud/refreshSkillButtons` 鍦ㄥ惊鐜埛鏂版椂鎶?`recallButton.Text` 閲嶅啓涓?`"B"`銆?
+- 杩欑被鈥滃垱寤洪樁娈佃祴鍊?+ 鍒锋柊闃舵瑕嗙洊鈥濆啿绐侊紝瀹规槗琚鍒ゆ垚瀛椾綋/鎹㈣/甯冨眬闂銆?
 
-修复：
+淇锛?
 
-- 将刷新逻辑中的 `recallButton.Text` 统一改为 `B\nRecall`，与创建逻辑一致。
+- 灏嗗埛鏂伴€昏緫涓殑 `recallButton.Text` 缁熶竴鏀逛负 `B\nRecall`锛屼笌鍒涘缓閫昏緫涓€鑷淬€?
 
-经验规则（后续统一执行）：
+缁忛獙瑙勫垯锛堝悗缁粺涓€鎵ц锛夛細
 
-1. UI 文案或样式改动必须全链路检查：
-- `Create(...)` 初始赋值点
-- `refresh...(...)` 运行时赋值点
-- `OnAttributeChanged / 循环更新` 触发点
+1. UI 鏂囨鎴栨牱寮忔敼鍔ㄥ繀椤诲叏閾捐矾妫€鏌ワ細
+- `Create(...)` 鍒濆璧嬪€肩偣
+- `refresh...(...)` 杩愯鏃惰祴鍊肩偣
+- `OnAttributeChanged / 寰幆鏇存柊` 瑙﹀彂鐐?
 
-2. 对“只有一个控件异常”的问题，优先排查“被覆盖写回”，再排查字体/换行/布局。
+2. 瀵光€滃彧鏈変竴涓帶浠跺紓甯糕€濈殑闂锛屼紭鍏堟帓鏌モ€滆瑕嗙洊鍐欏洖鈥濓紝鍐嶆帓鏌ュ瓧浣?鎹㈣/甯冨眬銆?
 
-3. 对关键按钮文案，建议建立单一来源：
-- 例如集中在一个 `ApplyActionButtonLabels(...)`，避免多处各自写 `Text`。
+3. 瀵瑰叧閿寜閽枃妗堬紝寤鸿寤虹珛鍗曚竴鏉ユ簮锛?
+- 渚嬪闆嗕腑鍦ㄤ竴涓?`ApplyActionButtonLabels(...)`锛岄伩鍏嶅澶勫悇鑷啓 `Text`銆?
 
-涉及文件：
+娑夊強鏂囦欢锛?
 
 - `StarterPlayerScripts/Client/CombatActionButtonsBindings.luau`
 - `StarterPlayerScripts/Client/MatchAndLoopBindings.luau`
@@ -3725,7 +3725,7 @@ Execution rule going forward:
   - presentation acceptance
 - Do not mark hero slice complete if either side is missing.
 
-## 2026-03-30 文档编码修复与模型接入准备
+## 2026-03-30 鏂囨。缂栫爜淇涓庢ā鍨嬫帴鍏ュ噯澶?
 
 Date:
 
@@ -3733,32 +3733,32 @@ Date:
 
 Summary:
 
-- 修复 `phase_5_work_guide.md` 中文乱码问题（错误编码段落重写为可读中文）。
-- 将 A/T 目标逻辑附录与“英雄资产与 VFX 规范”关键段落改为中文说明，保留必要英文标识（如字段名、类名、技能键）。
-- 统一确认后续英雄模型目录命名规范使用 `Heroes`（不使用 `hero`/`heros`）。
-- 对 `ElfArcher_Model` 完成接入前决策：当前阶段先以 R6 跑通玩法与表现链路，再在后续阶段做 R15 试点迁移。
+- 淇 `phase_5_work_guide.md` 涓枃涔辩爜闂锛堥敊璇紪鐮佹钀介噸鍐欎负鍙涓枃锛夈€?
+- 灏?A/T 鐩爣閫昏緫闄勫綍涓庘€滆嫳闆勮祫浜т笌 VFX 瑙勮寖鈥濆叧閿钀芥敼涓轰腑鏂囪鏄庯紝淇濈暀蹇呰鑻辨枃鏍囪瘑锛堝瀛楁鍚嶃€佺被鍚嶃€佹妧鑳介敭锛夈€?
+- 缁熶竴纭鍚庣画鑻遍泟妯″瀷鐩綍鍛藉悕瑙勮寖浣跨敤 `Heroes`锛堜笉浣跨敤 `hero`/`heros`锛夈€?
+- 瀵?`ElfArcher_Model` 瀹屾垚鎺ュ叆鍓嶅喅绛栵細褰撳墠闃舵鍏堜互 R6 璺戦€氱帺娉曚笌琛ㄧ幇閾捐矾锛屽啀鍦ㄥ悗缁樁娈靛仛 R15 璇曠偣杩佺Щ銆?
 
 Details:
 
-1. 文档编码与内容修复
-- 重新写入 `docs/phase_5_work_guide.md` 的受损段落，统一为 UTF-8 无 BOM。
-- 补齐并校对“塔构建规范：逻辑塔 + 可视化层”章节中文内容，包含：
-  - 目录命名约定
-  - 逻辑塔/可视化层属性规范
-  - 单塔接入脚本模板
-  - 视野（战争迷雾）接入与常见问题排查
+1. 鏂囨。缂栫爜涓庡唴瀹逛慨澶?
+- 閲嶆柊鍐欏叆 `docs/phase_5_work_guide.md` 鐨勫彈鎹熸钀斤紝缁熶竴涓?UTF-8 鏃?BOM銆?
+- 琛ラ綈骞舵牎瀵光€滃鏋勫缓瑙勮寖锛氶€昏緫濉?+ 鍙鍖栧眰鈥濈珷鑺備腑鏂囧唴瀹癸紝鍖呭惈锛?
+  - 鐩綍鍛藉悕绾﹀畾
+  - 閫昏緫濉?鍙鍖栧眰灞炴€ц鑼?
+  - 鍗曞鎺ュ叆鑴氭湰妯℃澘
+  - 瑙嗛噹锛堟垬浜夎糠闆撅級鎺ュ叆涓庡父瑙侀棶棰樻帓鏌?
 
-2. 规则文档中文化
-- 将以下两段完整改为中文，便于后续团队对齐：
+2. 瑙勫垯鏂囨。涓枃鍖?
+- 灏嗕互涓嬩袱娈靛畬鏁存敼涓轰腑鏂囷紝渚夸簬鍚庣画鍥㈤槦瀵归綈锛?
   - `Appendix - Basic Attack Priority (A)`
   - `Appendix - Targeting Logic (T + A)`
-- 将 `Hero Asset And VFX Spec v1` 主体说明改为中文叙述，保留必要英文术语与代码标识。
+- 灏?`Hero Asset And VFX Spec v1` 涓讳綋璇存槑鏀逛负涓枃鍙欒堪锛屼繚鐣欏繀瑕佽嫳鏂囨湳璇笌浠ｇ爜鏍囪瘑銆?
 
-3. 模型接入前置结论（沟通记录）
-- 通过脚本验证 `ElfArcher_Model` 当前 `HumanoidRigType = R6`。
-- 明确结论：
-  - 短期：R6 优先，先保证技能机制与表现联动稳定。
-  - 中期：待英雄产线稳定后，再进行 R15 试点迁移与动画资产升级。
+3. 妯″瀷鎺ュ叆鍓嶇疆缁撹锛堟矡閫氳褰曪級
+- 閫氳繃鑴氭湰楠岃瘉 `ElfArcher_Model` 褰撳墠 `HumanoidRigType = R6`銆?
+- 鏄庣‘缁撹锛?
+  - 鐭湡锛歊6 浼樺厛锛屽厛淇濊瘉鎶€鑳芥満鍒朵笌琛ㄧ幇鑱斿姩绋冲畾銆?
+  - 涓湡锛氬緟鑻遍泟浜х嚎绋冲畾鍚庯紝鍐嶈繘琛?R15 璇曠偣杩佺Щ涓庡姩鐢昏祫浜у崌绾с€?
 
 Files:
 
@@ -4097,7 +4097,7 @@ What was missing:
 - Result: the skill was already interrupted, but the animation visually kept playing.
 
 4. Basic attack local gating was first too strict, then too permissive.
-- The strict version blocked attacks when there was no locked target, which unintentionally removed the older “auto attack nearby valid target” behavior.
+- The strict version blocked attacks when there was no locked target, which unintentionally removed the older 鈥渁uto attack nearby valid target鈥?behavior.
 - The permissive version restored server auto-targeting, but then allowed empty swings when there were no nearby valid targets at all.
 
 What was implemented:
@@ -4121,7 +4121,7 @@ What was implemented:
 - This fixed the mismatch where interrupted channeling still visually persisted.
 
 4. Server-side windup logic stayed authoritative.
-- We did not move authority to “client waits until windup finishes and then sends the request”.
+- We did not move authority to 鈥渃lient waits until windup finishes and then sends the request鈥?
 - The final model remains:
   - client does light validation and starts predicted visuals
   - server accepts or rejects
@@ -4130,7 +4130,7 @@ What was implemented:
 
 Design conclusions that should be preserved:
 
-1. “No animation if the action is obviously invalid” is now a hard client rule.
+1. 鈥淣o animation if the action is obviously invalid鈥?is now a hard client rule.
 - This includes:
   - no mana
   - cooldown active
@@ -4697,7 +4697,7 @@ The working sequence was:
 2. Create a new empty place under the same experience.
 3. Rename that new place to `battle_place`.
 4. Verify the new place from Creator Dashboard using the breadcrumb:
-   - `作品 / mobalox / 场景 / battle_place / 基本设置`
+   - `浣滃搧 / mobalox / 鍦烘櫙 / battle_place / 鍩烘湰璁剧疆`
 5. Record the real place id from the URL:
    - `https://create.roblox.com/dashboard/creations/experiences/9899784096/places/120123526610139/configure`
 6. Open `battle_place` in Studio.
@@ -5156,3 +5156,384 @@ Rule captured from this fix:
 4. Broadcast visuals after the commit if they represent a successfully cast ability.
 
 This rule now serves as the implementation standard for future dash, blink, stun, heal, buff, and ultimate handlers.
+## 2026-04-07 HumMage VFX Hookup, Studio Asset Pathing, And Timing Rules
+
+We started the real Slice 5 VFX pass by wiring `HumMage` into a resource-driven VFX path instead of relying only on code-generated temporary parts.
+
+### 1. Final asset path used for HumMage VFX
+
+The working Studio path is now:
+
+- `ReplicatedStorage/Assets/VFX/HumMage/HumMageBasicAttack`
+- `ReplicatedStorage/Assets/VFX/HumMage/QSkillFx`
+- `ReplicatedStorage/Assets/VFX/HumMage/QSkillHit`
+- `ReplicatedStorage/Assets/VFX/HumMage/ESkillFx`
+- `ReplicatedStorage/Assets/VFX/HumMage/RSkillIndicator`
+- `ReplicatedStorage/Assets/VFX/HumMage/RSkillImpact`
+
+This matters because the client VFX loader now treats this as the authoritative resource layout for HumMage. The system clones from `ReplicatedStorage` at runtime and still falls back to built-in temporary visuals if a template is missing.
+
+### 2. What was actually hooked up
+
+The following HumMage visuals were wired into the gameplay path:
+
+- basic attack projectile -> `HumMageBasicAttack`
+- Q flight -> `QSkillFx`
+- Q hit -> `QSkillHit`
+- E flight -> `ESkillFx`
+- R indicator -> `RSkillIndicator`
+- R impact -> `RSkillImpact`
+
+This means Slice 5 is no longer only a design placeholder; HumMage is now the first real resource-backed VFX implementation.
+
+### 3. Important timing lesson from Q hit FX
+
+A real bug appeared during hookup:
+
+- the Q hit effect could appear at cast time instead of impact time
+- visually this looked wrong because the projectile was still in flight while the target already showed a hit burst
+
+The fix was not a Studio asset change. It was a timing correction in the server/client event path:
+
+- the server still resolves the hit immediately for gameplay
+- but the hit visual is delayed to match projectile travel time
+
+This established an important Slice 5 rule:
+
+- impact FX timing must follow the visual projectile arrival, not only the instant gameplay resolution tick
+
+### 4. Important range lesson from R indicator and R impact
+
+Another practical lesson came from R tuning:
+
+- R is a two-stage effect
+- the indicator and the impact are not just decorative; they must help the player read the true area of effect
+
+For HumMage R, the real gameplay radius is `16`, which means the visual diameter that represents range should be `32`.
+
+The key lesson is:
+
+- do not guess VFX scale by eye only
+- first confirm the real gameplay radius in `Constants`
+- then make the range-related visual layer match that numeric truth
+
+A central burst orb may be smaller for readability, but the ground ring / range layer should be aligned with the real AOE diameter.
+
+### 5. Studio workflow that proved stable
+
+The stable workflow for this VFX pass was:
+
+1. Build the template object in `ReplicatedStorage/Assets/VFX/HumMage`.
+2. Keep runtime logic cloning from `ReplicatedStorage`; do not author final runtime effects directly in `Workspace`.
+3. Test one skill at a time.
+4. Validate three things each time:
+   - template is found
+   - timing is correct
+   - effect auto-cleans after playback
+
+This is now the recommended pattern for the rest of Slice 5.
+
+
+## 2026-04-07 DeadMage VFX 瀵规帴銆丼tudio 璧勬簮鎺掓晠涓庢寔缁晥鏋滄敹鍙?
+浠婂ぉ瀹屾垚浜?`DeadMage` 鐨勯杞祫婧愰┍鍔?VFX 瀵规帴锛屽苟鎶婅繖鏉″伐浣滄祦浠庘€滀唬鐮侀粯璁ょ壒鏁堚€濇帹杩涘埌浜嗏€淪tudio 璧勬簮妯℃澘 + 浠ｇ爜鎸傛帴鈥濈殑姝ｅ紡瀹炵幇闃舵銆?
+### 1. 鏈€缁堥噰鐢ㄧ殑 Studio 璧勬簮璺緞
+
+DeadMage 鐨勬寮忚祫婧愯矾寰勫畾涓猴細
+
+- `ReplicatedStorage/Assets/VFX/DeadMage/DeadMageBasicAttack`
+- `ReplicatedStorage/Assets/VFX/DeadMage/QSkillFx`
+- `ReplicatedStorage/Assets/VFX/DeadMage/ESkillFx`
+- `ReplicatedStorage/Assets/VFX/DeadMage/RSkillFx`
+
+杩欓噷寤剁画浜?HumMage 宸茬粡璺戦€氱殑缁撴瀯锛?- 璧勬簮姘歌繙鏀惧湪 `ReplicatedStorage/Assets/VFX/...`
+- 杩愯鏃剁敱瀹㈡埛绔?clone 鍒板満鏅腑鎾斁
+- 鎵句笉鍒版ā鏉挎椂浠嶅厑璁稿洖閫€鍒伴粯璁や复鏃剁壒鏁?
+### 2. 鐪熸鏆撮湶鍑烘潵鐨勭涓€涓棶棰橈細涓嶆槸浠ｇ爜娌℃帴锛岃€屾槸杩愯鏃惰祫婧愭牴鏈笉瀛樺湪
+
+DeadMage 绗竴杞帴鍏ュけ璐ユ椂锛屽鎴风娌℃湁鎶ヨ剼鏈敊璇紝浣嗘墍鏈夋妧鑳介兘鍦ㄥ洖閫€榛樿鏁堟灉銆傚姞浜?`[VFX]` 璋冭瘯鏃ュ織鍚庯紝鐪熸鏍瑰洜琚槑纭畾浣嶏細
+
+- 瀹㈡埛绔凡缁忚兘鎵惧埌 `ReplicatedStorage/Assets/VFX`
+- 浣嗚繍琛屾椂鍙湅鍒?`HumMage`
+- 鐪嬩笉鍒?`DeadMage`
+
+鏃ュ織鐩存帴鏄剧ず涓猴細
+- `Missing template archetype=DeadMage template=... reason=missing_archetype_folder available=HumMage`
+
+杩欒鏄庨棶棰樹笉鍦ㄦ妧鑳戒唬鐮侊紝鑰屽湪 Studio 璧勬簮涓嶅湪褰撳墠杩愯鐨?place 涓€傝繖涓粡楠屽緢閲嶈锛?
+- 濡傛灉杩愯鏃舵棩蹇楀彧鐪嬪埌 `HumMage`锛岃鏄?`DeadMage` 璧勬簮娌℃湁鐪熸瀛樺湪浜庡綋鍓嶆祴璇曠殑 place
+- 杩欓€氬父鏄?Studio 璧勬簮寤哄湪浜嗗埆鐨?place銆佹病淇濆瓨锛屾垨鑰呭綋鍓嶈窇鐨勪笉鏄綘鍒氱紪杈戣繃鐨?place
+
+杩欐灏辨槸閫氳繃杩欐潯鏃ュ織锛屾妸鈥滀唬鐮佹寕鎺ュけ璐モ€濆拰鈥淪tudio 璧勬簮娌¤繘杩愯鏃垛€濅弗鏍煎尯鍒嗗紑浜嗐€?
+### 3. 杩欒疆鏈€缁堟帴鍏ョ殑 DeadMage 鎶€鑳界壒鏁?
+褰撳墠宸茬粡鎺ュ叆鐨?DeadMage 瑙嗚璺緞濡備笅锛?
+- 鏅敾锛歚DeadMageBasicAttack`
+  - 绱壊灏忕悆妯℃澘
+- Q锛歚QSkillFx`
+  - 椋炶绱浘
+  - 鍛戒腑鍚庣户缁綔涓洪檮鐫€鍨嬫寔缁晥鏋滀娇鐢?- E锛歚ESkillFx`
+  - 娣辩传鑹茶剼涓嬪湀
+- R锛歚RSkillFx`
+  - 缁胯壊閫氶亾 / 鍚稿彇鏁堟灉
+
+杩欐骞朵笉鏄彧鎺ヤ簡璧勬簮鍚嶏紝鑰屾槸鎶婅繖浜涜祫婧愮湡姝ｆ寕鍒颁簡鎶€鑳藉疄闄呴€昏緫閲屻€?
+### 4. DeadMage Q 鐨勬寮忚涔?
+Q 杩欒疆鏀跺彛鍑轰簡涓ゆ潯姝ｅ紡瑙勫垯锛?
+1. Q 鐨勮瑙変笉鏄€滃懡涓悗鐬棿娑堝け鈥濓紝鑰屾槸鈥滃懡涓悗闄勭潃鍦ㄧ洰鏍囪韩涓婏紝鎸佺画鍒?debuff 鍊掕鏃剁粨鏉熲€?2. 鐩爣姝讳骸鏃讹紝闄勭潃鏁堟灉蹇呴』绔嬪嵆閿€姣侊紝涓嶈兘鍥犱负 debuff 鍊掕鏃舵湭缁撴潫鑰岀户缁偓绌烘畫鐣?
+杩欐浠ｇ爜涓婂凡缁忓疄鐜帮細
+- 椋炶闃舵浣跨敤 `QSkillFx`
+- 鍛戒腑鍚庨檮鐫€鍒扮洰鏍囧ご椤堕檮杩?- 鎸佺画鏃堕暱涓?Q debuff 鐨勭湡瀹炴寔缁椂闂翠竴鑷?- 鐩爣姝讳骸鎴栧璞℃秷澶卞悗锛岀壒鏁堢珛鍗抽攢姣?
+鍙﹀杩樺崟鐙慨浜嗛檮鐫€楂樺害锛?- 瑙掕壊妯″瀷浼樺厛鎸?`Head` / `HumanoidRootPart` 璁＄畻涓婃柟浣嶇疆
+- `EnemyHero` 杩欑被 `BasePart` 鐩爣涔熷崟鐙姮楂橈紝閬垮厤绱浘鎸傚湪鑳稿彛鐢氳嚦鏇翠綆鐨勪綅缃?
+### 5. DeadMage E 鐨勬寮忚涔?
+E 杩欒疆涓嶆槸涓€娆℃€у懡涓湀锛岃€屾槸鎸佺画鍨?root 琛ㄧ幇銆傛渶缁堟敹鍙ｈ鍒欎负锛?
+- E 鍦ㄧ洰鏍囪剼涓嬩腑蹇冩樉绀烘繁绱壊鍦?- 鍦堝瓨鍦ㄧ殑鏃堕暱涓?root debuff 鍊掕鏃朵竴鑷?- root 缁撴潫鏃舵秷澶?- 鐩爣姝讳骸鏃剁珛鍗虫秷澶?- 濡傛灉鐩爣鍦ㄧЩ鍔ㄦ垨浣嶇Щ杩囩▼涓紝鍦堣鎸佺画璺熼殢鑴氫笅涓績锛岃€屼笉鏄仠鐣欏湪鏃т綅缃?
+杩欐杩橀澶栧姞浜嗕竴灞傚叆鍦鸿〃鐜帮細
+- 鍦堝厛浠庡湴涓嬬害 `-5` 鐨勪綅缃崌璧?- 鍐嶆姮鍒板湴闈?- 褰㈡垚鈥滀粠鍦颁笅鍐掑嚭鈥濈殑鏁堟灉
+
+杩欐潯瀹炵幇閲岃繕韪╁嚭涓€涓緢鏄庣‘鐨?Studio 璧勬簮缁忛獙锛?- `ESkillFx` 涓嶅簲璇ュ啀渚濊禆杩愯鏃朵唬鐮佸幓鐭鏂瑰悜
+- 鏈€绋崇殑鍋氭硶鏄細鍦?Studio 閲屾妸瀹冩湰浣撳氨鍋氭垚澶╃劧骞抽摵鍦ㄥ湴闈?- 浠ｇ爜鍙礋璐ｄ綅缃窡闅忥紝涓嶈礋璐ｆ棆杞ˉ鍋?
+### 6. DeadMage R 鐨勬寮忚涔?
+DeadMage R 鍋氱殑鏄€氶亾 / 鍚稿彇鍨嬫晥鏋溿€傝繖閲岃俯鍑烘潵鐨勫叧閿棶棰樹笉鏄ā鏉挎壘涓嶅埌锛岃€屾槸锛?
+- 浠ｇ爜鍘熸湰鑷甫涓€鏉￠粯璁?`Beam`
+- 鑷畾涔?`RSkillFx` 鍙堥澶栨寕杩涙潵
+- 缁撴灉杩愯鏃朵細鍚屾椂鐪嬪埌涓€鏉￠粯璁ょ嚎鍜屼竴濂楄嚜瀹氫箟閫氶亾鏁堟灉
+
+杩欐宸茬粡鏀跺彛鎴愭寮忚鍒欙細
+- 濡傛灉 `DeadMage/RSkillFx` 妯℃澘瀛樺湪
+- 灏变笉鍐嶅垱寤洪粯璁?`Beam`
+- 鍙繚鐣欒嚜瀹氫箟閫氶亾鏁堟灉
+
+杩欐牱 DeadMage R 鐨勮瑙夎涔夋墠骞插噣銆?
+### 7. 杩欒疆涓轰粈涔堣鍔?`[VFX]` 鏃ュ織
+
+杩欒疆鎺ュ叆鏈€鍊煎緱淇濈暀鐨勭粡楠屼箣涓€锛屽氨鏄笉瑕佸湪 VFX 鎺ュ叆澶辫触鏃跺彧闈犺倝鐪肩寽銆?
+杩欐鐨?`[VFX]` 鏃ュ織琚瘉鏄庢槸蹇呰鐨勶紝鍥犱负瀹冭兘鏄庣‘鍖哄垎鍥涚被闂锛?
+1. 鏈嶅姟绔湁娌℃湁鍙戠壒鏁堜簨浠?2. 瀹㈡埛绔湁娌℃湁鏀跺埌鐗规晥浜嬩欢
+3. 瀹㈡埛绔湁娌℃湁鍛戒腑妯℃澘
+4. 鏄惁宸茬粡闈欓粯鍥為€€鍒伴粯璁ゆ晥鏋?
+杩欓伩鍏嶄簡鈥滅湅璧锋潵鍍忎唬鐮佹病鎺ワ紝鍏跺疄鏄?Studio 璧勬簮娌¤繘杩愯鏃垛€濈殑璇垽銆?
+### 8. 杩欒疆瀵?Slice 5 鐨勬剰涔?
+HumMage 瑙ｅ喅鐨勬槸绗竴鎵规ā鏉挎寕鎺ャ€丵 鍛戒腑鏃跺簭銆丷 鑼冨洿鏍″噯銆?
+DeadMage 鍒欒繘涓€姝ユ妸 Slice 5 鐨勮兘鍔涜竟鐣屾帹杩涘埌浜嗭細
+- 璧勬簮椹卞姩鐨勬櫘鏀绘姇灏勭墿
+- 椋炶鍚庨檮鐫€鐨勬寔缁?debuff 瑙嗚
+- 璺熼殢鑴氫笅涓績鐨勬寔缁?root 瑙嗚
+- 鑷畾涔夐€氶亾妯℃澘鍙栦唬榛樿 Beam
+- 浣跨敤鏃ュ織鎺掓煡 Studio 璧勬簮涓庤繍琛屾椂涓嶄竴鑷撮棶棰?
+杩欐剰鍛崇潃 Slice 5 涓嶅啀鍙槸鈥滄妸鐗规晥鍋氬嚭鏉モ€濓紝鑰屾槸宸茬粡褰㈡垚浜嗕竴濂楁洿瀹屾暣鐨勫疄鐜版柟娉曪細
+- 鍏堝湪 Studio 涓缓绔嬫ā鏉?- 鍐嶅仛 `Constants` 涓庝唬鐮佹寕鎺?- 鍐嶇敤 `[VFX]` 鏃ュ織纭杩愯鏃跺懡涓儏鍐?- 鏈€鍚庣粏璋冩椂搴忋€侀檮鐫€鐐广€佹浜℃竻鐞嗕笌璺熼殢閫昏緫
+
+## 2026-04-09 Spawn camera reset investigation baseline
+
+We investigated a spawn-camera issue after hero spawn facing was corrected on the server side.
+
+Current observed behavior:
+
+- Default Roblox `Custom` camera is still wrong after spawn.
+- Our temporary camera takeover is correct while it is active.
+- When takeover ends, control returns to the default camera module and the camera becomes wrong again.
+- This confirms the immediate problem is not hero facing. The hero/root facing can be correct while the default camera yaw state is still wrong.
+
+Current status kept in code on purpose:
+
+- Keep the temporary reference implementation in `StarterPlayerScripts/Client/ClientMain.local.luau`.
+- The current experiment waits `1` second after `CharacterAdded`.
+- Then it takes over the camera for `2` seconds using `RunService:BindToRenderStep(...)`.
+- During those `2` seconds, the camera direction is correct.
+- After takeover ends, the camera falls back to the default Roblox camera and becomes wrong again.
+
+Reference baseline that produced the correct temporary camera direction:
+
+```luau
+cameraAlignToken += 1
+local alignToken = cameraAlignToken
+task.delay(1, function()
+    if localPlayer.Character ~= character then
+        return
+    end
+
+    local stepName = "SpawnCameraAlign_" .. tostring(localPlayer.UserId)
+    local alignUntil = os.clock() + 2
+    pcall(function()
+        RunService:UnbindFromRenderStep(stepName)
+    end)
+    RunService:BindToRenderStep(stepName, Enum.RenderPriority.Camera.Value + 1, function()
+        if alignToken ~= cameraAlignToken or os.clock() >= alignUntil then
+            RunService:UnbindFromRenderStep(stepName)
+            return
+        end
+        if localPlayer.Character ~= character then
+            RunService:UnbindFromRenderStep(stepName)
+            return
+        end
+
+        local activeCamera = Workspace.CurrentCamera
+        local rootPart = character:FindFirstChild("HumanoidRootPart")
+        if not activeCamera or not rootPart then
+            RunService:UnbindFromRenderStep(stepName)
+            return
+        end
+
+        local forward = Vector3.new(rootPart.CFrame.LookVector.X, 0, rootPart.CFrame.LookVector.Z)
+        if forward.Magnitude <= 0.01 then
+            forward = Vector3.new(0, 0, -1)
+        else
+            forward = forward.Unit
+        end
+
+        local focusPosition = rootPart.Position + Vector3.new(0, 3, 0)
+        local cameraPosition = focusPosition - forward * 14 + Vector3.new(0, 5, 0)
+        activeCamera.CFrame = CFrame.lookAt(cameraPosition, focusPosition)
+        activeCamera.Focus = CFrame.new(focusPosition)
+    end)
+end)
+```
+
+Why this matters:
+
+- It is now proven that "camera direction calculation" is not the blocker.
+- The blocker is the handoff back to Roblox default camera behavior.
+
+TODO:
+
+- Revisit spawn camera behavior after higher-priority gameplay work.
+- Decide whether to:
+  - keep default `Custom` camera and override its spawn handoff behavior, or
+  - replace spawn initialization with a more explicit battle-direction camera policy, or
+  - customize Roblox `PlayerModule/CameraModule` if the default handoff cannot be corrected cleanly.
+- Do not remove the current temporary baseline until the replacement behavior is validated against both Red and Blue spawns.
+
+## 2026-04-12 Minion template system and super minion rollout
+
+This work started from a simple visual issue: regular minions looked too large. Instead of treating that as a one-off asset tweak, the implementation was upgraded into a template-driven minion system so the upcoming super minion behavior would have a clean foundation.
+
+### 1. Why this was not solved only at the model level
+
+Shrinking the model asset alone would have fixed the immediate visual problem, but it would not scale once super minions were introduced.
+
+The next gameplay requirement was already clear:
+
+- when all target towers on one lane are destroyed,
+- minions spawned on that lane should become stronger,
+- and their size should also change.
+
+If size stayed as a manual model-only adjustment, the project would immediately run into two maintenance problems:
+
+1. Regular minions and super minions would drift into separate hand-maintained asset variants.
+2. Size, health, and attack would be configured in different places instead of one tuning surface.
+
+Because of that, the system was intentionally converted into a template-driven setup.
+
+### 2. Current template design
+
+`ReplicatedStorage/Shared/Constants.luau` now defines minion templates under `Constants.Minions`:
+
+- `Templates.Normal`
+- `Templates.Super`
+
+Each template owns the following multipliers:
+
+- `SizeMultiplier`
+- `VisualScaleMultiplier`
+- `MaxHealthMultiplier`
+- `AttackDamageMultiplier`
+
+Current baseline values:
+
+- `Normal`
+  - `SizeMultiplier = 0.7`
+  - `VisualScaleMultiplier = 0.7`
+  - `MaxHealthMultiplier = 1.0`
+  - `AttackDamageMultiplier = 1.0`
+- `Super`
+  - `SizeMultiplier = 1.0`
+  - `VisualScaleMultiplier = 1.0`
+  - `MaxHealthMultiplier = 1.2`
+  - `AttackDamageMultiplier = 1.2`
+
+The intended behavior is now explicit:
+
+- regular minions are smaller than the old baseline,
+- regular minion combat stats remain unchanged,
+- super minions return to the previous baseline body size,
+- super minion health and attack scale to `1.2x` of the current base values.
+
+### 3. Server-side implementation
+
+The server-side logic is centered in `ServerScriptService/Game/MinionService.luau`.
+
+Three pieces were added:
+
+1. Template lookup helpers so a minion can resolve its live multipliers from `MinionTemplateName`.
+2. Stat calculation hooks so max health and attack damage both apply the template multipliers.
+3. Spawn-time template selection so the minion is classified as `Normal` or `Super` the moment it is created.
+
+Spawned minions now carry these attributes:
+
+- `MinionTemplateName`
+- `SizeMultiplier`
+- `VisualScaleMultiplier`
+- `MaxHealth`
+- `Health`
+
+That keeps the authority on the server:
+
+- the server decides whether a minion is regular or super,
+- the client does not need to infer or duplicate that decision.
+
+### 4. Three-lane super minion rule
+
+The rule is lane-specific, not map-wide.
+
+Formal behavior:
+
+1. Each lane owns its own target tower list.
+2. At spawn time, the server checks whether any target tower on that lane is still alive.
+3. If all target towers for that lane are destroyed, future minions on that lane use the `Super` template.
+4. If any target tower on that lane is still alive, that lane continues to spawn `Normal` minions.
+
+This gives the intended result:
+
+- Top, Mid, and Bottom can enter the super minion state independently.
+- One broken lane does not affect the other two.
+- Super minions naturally align with the state where that lane has transitioned into base pressure.
+
+### 5. Client visual handling
+
+Client-side visual scaling is implemented in `StarterPlayerScripts/Client/MinionVisualBindings.luau`.
+
+The client does one thing:
+
+- after cloning the minion visual model, it reads `VisualScaleMultiplier`,
+- then applies `ScaleTo(...)` to the visual model.
+
+This keeps responsibilities clean:
+
+- the client does not decide who is a super minion,
+- the client only renders what the server has already declared.
+
+That also makes future extension safer. If more minion tiers are added later, the client should not need new classification logic.
+
+### 6. Tuning workflow going forward
+
+After this template pass, tuning entry points are much cleaner:
+
+1. To change regular minion size:
+   update `Templates.Normal.SizeMultiplier` and `Templates.Normal.VisualScaleMultiplier`.
+2. To change super minion strength:
+   update `Templates.Super.MaxHealthMultiplier` and `Templates.Super.AttackDamageMultiplier`.
+3. To change melee/ranged class baselines:
+   update `Constants.Minions.Classes`.
+
+That means future balance passes should not require scattered edits across multiple gameplay and visual scripts.
+
+### 7. Outcome
+
+What looked like a minor minion size cleanup turned into a useful systems baseline:
+
+- regular and super minions now share one template framework,
+- super minion spawning is lane-specific,
+- gameplay state is still server-authoritative,
+- the client remains presentation-only.
+
+This is now a reasonable base version for further lane-system expansion.

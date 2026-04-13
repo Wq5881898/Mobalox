@@ -88,7 +88,7 @@ function HudBarsBindings.Create(hudGui)
 
 	local selfBarsTitle = Instance.new("TextLabel")
 	selfBarsTitle.Name = "SelfBarsTitle"
-	selfBarsTitle.Size = UDim2.fromOffset(132, 12)
+	selfBarsTitle.Size = UDim2.fromOffset(280, 12)
 	selfBarsTitle.Position = UDim2.fromOffset(12, 54)
 	selfBarsTitle.BackgroundTransparency = 1
 	selfBarsTitle.TextColor3 = Color3.fromRGB(225, 235, 225)

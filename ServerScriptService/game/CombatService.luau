@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 
@@ -268,6 +269,9 @@ local function playBasicAttackFx(Constants, playCombatFx, rootPart, target, atta
 
 	direction = direction.Unit
 	local startPosition = rootPart.Position + direction * (Constants.CombatFx.BasicAttack.StartOffset or 2.5)
+	if tostring(sourceArchetype or "") == "DeadMage" then
+		warn(("[VFX] DeadMage basic attack server-fire start=%s target=%s"):format(tostring(startPosition), tostring(target.Position)))
+	end
 	playCombatFx:FireAllClients(
 		"BasicAttack",
 		startPosition,
@@ -1130,6 +1134,38 @@ local function applyStatusEffects(Constants, sourceRootPart, abilityKey, target,
 	end
 end
 
+local function findVfxTemplate(archetypeName, templateName)
+	if not templateName or templateName == "" then
+		return nil
+	end
+
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local vfx = assets and assets:FindFirstChild("VFX")
+	local archetypeFolder = vfx and archetypeName and vfx:FindFirstChild(archetypeName)
+	if not archetypeFolder then
+		return nil
+	end
+
+	local direct = archetypeFolder:FindFirstChild(templateName)
+	if direct then
+		return direct
+	end
+
+	if archetypeName == "DeadMage" then
+		local aliases = {
+			DeadMageQFx = "QSkillFx",
+			DeadMageEFx = "ESkillFx",
+			DeadMageRFx = "RSkillFx",
+		}
+		local aliasName = aliases[templateName]
+		if aliasName then
+			return archetypeFolder:FindFirstChild(aliasName)
+		end
+	end
+
+	return nil
+end
+
 local function createChannelBeam(casterRoot, targetPart)
 	if not casterRoot or not targetPart or not casterRoot.Parent or not targetPart.Parent then
 		return nil
@@ -1145,23 +1181,71 @@ local function createChannelBeam(casterRoot, targetPart)
 	targetAttachment.Parent = targetPart
 	targetAttachment.Position = Vector3.new(0, 1.2, 0)
 
-	local beam = Instance.new("Beam")
-	beam.Name = "DeadMageChannelBeam"
-	beam.Attachment0 = casterAttachment
-	beam.Attachment1 = targetAttachment
-	beam.Width0 = 0.35
-	beam.Width1 = 0.35
-	beam.Brightness = 2
-	beam.Segments = 10
-	beam.FaceCamera = true
-	beam.LightInfluence = 0
-	beam.Color = ColorSequence.new(Color3.fromRGB(90, 205, 255))
-	beam.Parent = casterRoot
+	local beam = nil
+
+	local customFx = nil
+	local customFxConnection = nil
+	local customTemplate = findVfxTemplate("DeadMage", "DeadMageRFx")
+	if customTemplate then
+		customFx = customTemplate:Clone()
+		customFx.Name = "DeadMageChannelFx"
+		if customFx:IsA("BasePart") then
+			customFx.Anchored = true
+			customFx.CanCollide = false
+			customFx.CanTouch = false
+			customFx.CanQuery = false
+		end
+		customFx.Parent = Workspace
+
+		local function updateCustomFx()
+			if not customFx or not customFx.Parent or not casterRoot.Parent or not targetPart.Parent then
+				return
+			end
+			local startPos = casterRoot.Position + Vector3.new(0, 1.2, 0)
+			local endPos = targetPart.Position + Vector3.new(0, 1.2, 0)
+			local direction = endPos - startPos
+			local length = math.max(direction.Magnitude, 0.5)
+			local midpoint = startPos + direction * 0.5
+			if customFx:IsA("BasePart") then
+				local currentSize = customFx.Size
+				customFx.Size = Vector3.new(length, currentSize.Y, currentSize.Z)
+				customFx.CFrame = CFrame.lookAt(midpoint, endPos) * CFrame.Angles(0, math.rad(90), 0)
+				local a0 = customFx:FindFirstChild("A0")
+				local a1 = customFx:FindFirstChild("A1")
+				if a0 and a0:IsA("Attachment") then
+					a0.Position = Vector3.new(-length * 0.5, 0, 0)
+				end
+				if a1 and a1:IsA("Attachment") then
+					a1.Position = Vector3.new(length * 0.5, 0, 0)
+				end
+			elseif customFx:IsA("Model") then
+				customFx:PivotTo(CFrame.lookAt(midpoint, endPos))
+			end
+		end
+
+		updateCustomFx()
+		customFxConnection = RunService.Heartbeat:Connect(updateCustomFx)
+	else
+		beam = Instance.new("Beam")
+		beam.Name = "DeadMageChannelBeam"
+		beam.Attachment0 = casterAttachment
+		beam.Attachment1 = targetAttachment
+		beam.Width0 = 0.35
+		beam.Width1 = 0.35
+		beam.Brightness = 2
+		beam.Segments = 10
+		beam.FaceCamera = true
+		beam.LightInfluence = 0
+		beam.Color = ColorSequence.new(Color3.fromRGB(70, 255, 120))
+		beam.Parent = casterRoot
+	end
 
 	return {
 		beam = beam,
 		casterAttachment = casterAttachment,
 		targetAttachment = targetAttachment,
+		customFx = customFx,
+		customFxConnection = customFxConnection,
 	}
 end
 
@@ -1177,6 +1261,12 @@ local function destroyChannelBeam(beamState)
 	end
 	if beamState.targetAttachment and beamState.targetAttachment.Parent then
 		beamState.targetAttachment:Destroy()
+	end
+	if beamState.customFxConnection then
+		beamState.customFxConnection:Disconnect()
+	end
+	if beamState.customFx and beamState.customFx.Parent then
+		beamState.customFx:Destroy()
 	end
 end
 
@@ -1411,6 +1501,9 @@ local function handleChannelingAbility(Constants, playAbilityFx, player, rootPar
 	local refundOnInterrupt = abilityRules.RefundOnInterrupt == true
 	local startedAt = os.clock()
 	local token = tostring(startedAt) .. ":" .. tostring(player.UserId)
+	if HeroService.GetHeroArchetypeName(Constants, player) == "DeadMage" and abilityKey == "R" then
+		warn(("[VFX] DeadMage R server-enter target=%s"):format(target and target:GetFullName() or "nil"))
+	end
 	local beamState = target and createChannelBeam(rootPart, target) or nil
 
 	activeChannelStateByPlayer[player] = {
@@ -1496,6 +1589,7 @@ end
 local function handleTargetedSingleAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
 	local visualConfig = getAbilityVisual(Constants, player, abilityKey)
 	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	local heroArchetypeName = HeroService.GetHeroArchetypeName(Constants, player)
 	local target = getLockedTargetInCastRangeMatching(
 		Constants,
 		player,
@@ -1517,13 +1611,50 @@ local function handleTargetedSingleAbility(Constants, playAbilityFx, player, roo
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
 		return
 	end
-	if visualConfig then
-		playAbilityFx:FireAllClients(abilityKey, startPosition, direction, visualConfig.PartName)
+	if heroArchetypeName == "DeadMage" and (abilityKey == "Q" or abilityKey == "E") then
+		warn(("[VFX] DeadMage %s server-fire target=%s visualPart=%s hitPart=%s attachPart=%s")
+			:format(
+				tostring(abilityKey),
+				target and target:GetFullName() or "nil",
+				tostring(visualConfig and visualConfig.PartName),
+				tostring(visualConfig and visualConfig.HitPartName),
+				tostring(visualConfig and visualConfig.AttachPartName)
+			))
+	end
+	local impactPosition = target.Position
+	local travelTime = 0
+	if visualConfig and visualConfig.PartName then
+		playAbilityFx:FireAllClients(abilityKey, startPosition, direction, visualConfig.PartName, target.Position)
+		local stepDistance = math.max(tonumber(visualConfig.StepDistance) or 0, 0.01)
+		local stepTime = math.max(tonumber(visualConfig.StepTime) or 0, 0.01)
+		local projectileSpeed = stepDistance / stepTime
+		travelTime = math.max((impactPosition - startPosition).Magnitude / projectileSpeed, 0)
 	end
 	if scaledDamage > 0 then
 		applyAbilityHit(Constants, rootPart, abilityKey, target, scaledDamage)
 	end
 	applyStatusEffects(Constants, rootPart, abilityKey, target, abilityRules)
+	if visualConfig and visualConfig.PartName == "QSkillFx" then
+		task.delay(travelTime, function()
+			playAbilityFx:FireAllClients(abilityKey, impactPosition, nil, "QSkillHit")
+		end)
+	end
+	if visualConfig and visualConfig.AttachPartName == "DeadMageQFx" then
+		local attachDuration = 0
+		if abilityRules.StatusEffects and abilityRules.StatusEffects[1] then
+			attachDuration = tonumber(abilityRules.StatusEffects[1].Duration) or 0
+		end
+		task.delay(travelTime, function()
+			playAbilityFx:FireAllClients(abilityKey, impactPosition, nil, visualConfig.AttachPartName, nil, target, attachDuration)
+		end)
+	end
+	if visualConfig and visualConfig.HitPartName == "DeadMageEFx" then
+		local attachDuration = 0
+		if abilityRules.StatusEffects and abilityRules.StatusEffects[1] then
+			attachDuration = tonumber(abilityRules.StatusEffects[1].Duration) or 0
+		end
+		playAbilityFx:FireAllClients(abilityKey, impactPosition, nil, visualConfig.HitPartName, nil, target, attachDuration)
+	end
 end
 
 local function handleProjectilePierceAoeAbility(Constants, playAbilityFx, player, rootPart, abilityKey)
@@ -1770,6 +1901,7 @@ end
 
 local function handleGroundTargetDelayedAoeStunAbility(Constants, playAbilityFx, player, rootPart, abilityKey, targetPosition)
 	local abilityRules = getAbilityRules(Constants, player, abilityKey)
+	local visualConfig = getAbilityVisual(Constants, player, abilityKey)
 	if typeof(targetPosition) ~= "Vector3" then
 		return
 	end
@@ -1788,9 +1920,21 @@ local function handleGroundTargetDelayedAoeStunAbility(Constants, playAbilityFx,
 	if not commitAbilityManaAndCooldown(Constants, player, abilityKey, abilityRules) then
 		return
 	end
-	playAbilityFx:FireAllClients(abilityKey, targetPosition)
+	playAbilityFx:FireAllClients(
+		abilityKey,
+		targetPosition,
+		nil,
+		visualConfig and visualConfig.IndicatorPartName or nil
+	)
 
 	task.delay(delayTime, function()
+		playAbilityFx:FireAllClients(
+			abilityKey,
+			targetPosition,
+			nil,
+			visualConfig and visualConfig.ImpactPartName or nil
+		)
+
 		local minionsFolder = Workspace:FindFirstChild(Constants.Minions.MinionFolderName)
 		if minionsFolder then
 			for _, candidate in minionsFolder:GetChildren() do
@@ -1929,6 +2073,13 @@ local function handleFacingWaveHealAbility(Constants, playAbilityFx, player, roo
 	end
 
 	if playAbilityFx then
+		if player:GetAttribute("HeroArchetype") == "OrcHealer" then
+			warn(("[VFX] OrcHealer E server-fire range=%s angle=%s visualPart=%s"):format(
+				tostring(range),
+				tostring(coneAngle),
+				tostring(abilityRules.Visual and abilityRules.Visual.PartName)
+			))
+		end
 		playAbilityFx:FireAllClients(
 			abilityKey,
 			rootPart.Position,
@@ -1950,7 +2101,18 @@ local function handleSelfCenteredAoeHealAbility(Constants, playAbilityFx, player
 	end
 
 	if playAbilityFx then
-		playAbilityFx:FireAllClients(abilityKey, rootPart.Position)
+		if player:GetAttribute("HeroArchetype") == "OrcHealer" then
+			warn(("[VFX] OrcHealer R server-fire radius=%s visualPart=%s"):format(
+				tostring(radius),
+				tostring(abilityRules.Visual and abilityRules.Visual.PartName)
+			))
+		end
+		playAbilityFx:FireAllClients(
+			abilityKey,
+			rootPart.Position,
+			nil,
+			(abilityRules.Visual and abilityRules.Visual.PartName) or "OrcHealerRSkillFx"
+		)
 	end
 
 	healFriendlyHeroesInRange(Constants, player, rootPart.Position, radius, healAmount)
@@ -1999,12 +2161,38 @@ local function handleTargetedAllyBuffAbility(Constants, playAbilityFx, player, r
 		else
 			direction = direction.Unit
 		end
+		if player:GetAttribute("HeroArchetype") == "OrcHealer" then
+			warn(("[VFX] OrcHealer Q server-fire target=%s visualPart=%s duration=%s"):format(
+				tostring(target),
+				tostring(abilityRules.Visual and abilityRules.Visual.PartName),
+				tostring(duration)
+			))
+		end
 		playAbilityFx:FireAllClients(
 			abilityKey,
 			rootPart.Position,
 			direction,
-			(abilityRules.Visual and abilityRules.Visual.PartName) or "OrcHealerQBuffFx"
+			(abilityRules.Visual and abilityRules.Visual.PartName) or "OrcHealerQSkillFx",
+			target.Position
 		)
+	end
+
+	if playAbilityFx and abilityRules.Visual and abilityRules.Visual.PartName == "OrcHealerQSkillFx" then
+		local travelDistance = (target.Position - rootPart.Position).Magnitude
+		local stepDistance = math.max(tonumber(abilityRules.Visual.StepDistance) or 0, 0.01)
+		local stepTime = math.max(tonumber(abilityRules.Visual.StepTime) or 0.02, 0.01)
+		local travelTime = travelDistance / (stepDistance / stepTime)
+		task.delay(travelTime, function()
+			playAbilityFx:FireAllClients(
+				abilityKey,
+				target.Position,
+				nil,
+				abilityRules.Visual.PartName,
+				nil,
+				target,
+				duration
+			)
+		end)
 	end
 
 	if StatusService and StatusService.ApplyStatus then

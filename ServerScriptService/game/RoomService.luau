@@ -886,6 +886,13 @@ local function cloneRoomSlotForTeleport(slot)
 	}
 end
 
+local function getOrCreateBattleMatchId(room)
+	if type(room.BattleMatchId) ~= "string" or room.BattleMatchId == "" then
+		room.BattleMatchId = HttpService:GenerateGUID(false)
+	end
+	return room.BattleMatchId
+end
+
 local function buildBattleTeleportPayload(Constants, room)
 	local slots = {}
 	for _, slot in room.Slots do
@@ -906,7 +913,7 @@ local function buildBattleTeleportPayload(Constants, room)
 	return {
 		Flow = "RoomBattleV1",
 		Version = tonumber(Constants.Rooms and Constants.Rooms.BattleTeleportDataVersion) or 1,
-		MatchId = HttpService:GenerateGUID(false),
+		MatchId = getOrCreateBattleMatchId(room),
 		LobbyPlaceId = getLobbyPlaceId(Constants),
 		BattlePlaceId = getBattlePlaceId(Constants),
 		Room = {
@@ -1665,6 +1672,7 @@ function RoomService.CreateRoom(Constants, ownerPlayer, modeKey, groupedPlayers)
 		CreatedAt = Workspace:GetServerTimeNow(),
 		CountdownEndsAt = nil,
 		StartedAt = nil,
+		BattleMatchId = nil,
 		Slots = buildEmptySlots(Constants, mode.TeamSize),
 		Spectators = {},
 	}

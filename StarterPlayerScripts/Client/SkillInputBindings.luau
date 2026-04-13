@@ -1,4 +1,5 @@
 local SkillInputBindings = {}
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 function SkillInputBindings.BuildSkillButtons(config)
 	local constants = config.constants
@@ -58,11 +59,157 @@ function SkillInputBindings.CreateFxHelpers(config)
 		return defaultAbilities[abilityKey]
 	end
 
-	function helpers.playProjectileFx(abilityKey, startPosition, direction, fxTag)
+	local function getVfxRoot()
+		local assetsFolder = ReplicatedStorage:FindFirstChild("Assets")
+		if not assetsFolder then
+			return nil
+		end
+
+		return assetsFolder:FindFirstChild("VFX")
+	end
+
+	local vfxLookupWarnings = {}
+
+	local function warnMissingVfx(archetypeName, templateName, reason, folder)
+		local key = tostring(archetypeName) .. ":" .. tostring(templateName) .. ":" .. tostring(reason)
+		if vfxLookupWarnings[key] then
+			return
+		end
+		vfxLookupWarnings[key] = true
+		local available = "-"
+		if folder then
+			local names = {}
+			for _, child in folder:GetChildren() do
+				table.insert(names, child.Name)
+			end
+			table.sort(names)
+			available = #names > 0 and table.concat(names, ", ") or "-"
+		end
+		warn(("[VFX] Missing template archetype=%s template=%s reason=%s available=%s")
+			:format(tostring(archetypeName), tostring(templateName), tostring(reason), tostring(available)))
+	end
+
+	local function findVfxTemplate(archetypeName, templateName)
+		if not templateName or templateName == "" then
+			return nil
+		end
+
+		local vfxRoot = getVfxRoot()
+		if not vfxRoot then
+			warnMissingVfx(archetypeName, templateName, "missing_vfx_root", nil)
+			return nil
+		end
+
+		local archetypeFolder = archetypeName and vfxRoot:FindFirstChild(archetypeName)
+		if archetypeFolder then
+			local archetypeTemplate = archetypeFolder:FindFirstChild(templateName)
+			if archetypeTemplate then
+				return archetypeTemplate
+			end
+			if archetypeName == "DeadMage" then
+				local aliases = {
+					DeadMageQFx = "QSkillFx",
+					DeadMageEFx = "ESkillFx",
+					DeadMageRFx = "RSkillFx",
+				}
+				local aliasName = aliases[templateName]
+				if aliasName then
+					local aliasTemplate = archetypeFolder:FindFirstChild(aliasName)
+					if aliasTemplate then
+						return aliasTemplate
+					end
+				end
+			elseif archetypeName == "OrcHealer" then
+				local aliases = {
+					OrcHealerQSkillFx = "QSkillFx",
+					OrcHealerESkillFx = "ESkillFx",
+					OrcHealerRSkillFx = "RSkillFx",
+				}
+				local aliasName = aliases[templateName]
+				if aliasName then
+					local aliasTemplate = archetypeFolder:FindFirstChild(aliasName)
+					if aliasTemplate then
+						return aliasTemplate
+					end
+				end
+			end
+			warnMissingVfx(archetypeName, templateName, "not_found_in_archetype_folder", archetypeFolder)
+		else
+			warnMissingVfx(archetypeName, templateName, "missing_archetype_folder", vfxRoot)
+		end
+
+		local sharedTemplate = vfxRoot:FindFirstChild(templateName)
+		if sharedTemplate then
+			return sharedTemplate
+		end
+
+		return nil
+	end
+
+	local function getFxPivot(instance)
+		if instance:IsA("BasePart") then
+			return instance.CFrame
+		end
+		if instance:IsA("Model") then
+			return instance:GetPivot()
+		end
+		return nil
+	end
+
+	local function setFxTransform(instance, position, direction)
+		local facing = direction.Magnitude <= 0.01 and Vector3.new(0, 0, -1) or direction.Unit
+		local targetCFrame = CFrame.new(position, position + facing)
+		if instance:IsA("BasePart") then
+			instance.CFrame = targetCFrame
+			return
+		end
+		if instance:IsA("Model") then
+			local currentPivot = instance:GetPivot()
+			local offset = currentPivot:ToObjectSpace(targetCFrame)
+			instance:PivotTo(targetCFrame * offset)
+		end
+	end
+
+	local function spawnTemplateProjectile(template, name, startPosition, direction)
+		if not template then
+			return nil
+		end
+
+		local clone = template:Clone()
+		clone.Name = name
+		if clone:IsA("BasePart") then
+			clone.Anchored = true
+			clone.CanCollide = false
+			clone.CanTouch = false
+			clone.CanQuery = false
+		end
+		clone.Parent = workspaceService
+		setFxTransform(clone, startPosition, direction)
+		return clone
+	end
+
+	local function emitTemplateParticles(instance)
+		for _, descendant in instance:GetDescendants() do
+			if descendant:IsA("ParticleEmitter") then
+				local emitCount = descendant:GetAttribute("EmitCount")
+				if typeof(emitCount) ~= "number" then
+					emitCount = 12
+				end
+				descendant:Emit(emitCount)
+			end
+		end
+	end
+
+	function helpers.playProjectileFx(abilityKey, startPosition, direction, fxTag, endPosition)
 		local abilityRules = getCurrentAbilityRules(abilityKey) or getDefaultAbilityRules(abilityKey)
 		local visualConfig = (abilityRules and abilityRules.Visual)
 			or (constants.AbilityVisuals and constants.AbilityVisuals[abilityKey])
 		local resolvedFxTag = tostring(fxTag or (visualConfig and visualConfig.PartName) or "")
+		if resolvedFxTag == "DeadMageQFx" then
+			warn(("[VFX] DeadMage projectile client-recv ability=%s fxTag=%s"):format(tostring(abilityKey), resolvedFxTag))
+		elseif resolvedFxTag == "OrcHealerQSkillFx" or resolvedFxTag == "OrcHealerESkillFx" then
+			warn(("[VFX] OrcHealer projectile client-recv ability=%s fxTag=%s"):format(tostring(abilityKey), resolvedFxTag))
+		end
 		if not visualConfig and resolvedFxTag == "" then
 			return
 		end
@@ -266,6 +413,67 @@ function SkillInputBindings.CreateFxHelpers(config)
 			return
 		end
 
+		local templateArchetype = nil
+		if resolvedFxTag == "QSkillFx" or resolvedFxTag == "QSkillHit" or resolvedFxTag == "ESkillFx" or resolvedFxTag == "RSkillIndicator" or resolvedFxTag == "RSkillImpact" then
+			templateArchetype = "HumMage"
+		elseif resolvedFxTag == "DeadMageQFx" or resolvedFxTag == "DeadMageEFx" or resolvedFxTag == "DeadMageRFx" then
+			templateArchetype = "DeadMage"
+		elseif resolvedFxTag == "OrcHealerQSkillFx" or resolvedFxTag == "OrcHealerESkillFx" then
+			templateArchetype = "OrcHealer"
+		end
+		local projectileTemplate = templateArchetype and findVfxTemplate(templateArchetype, resolvedFxTag) or nil
+		if projectileTemplate then
+			if templateArchetype == "DeadMage" then
+				warn(("[VFX] DeadMage projectile template hit fxTag=%s template=%s"):format(tostring(resolvedFxTag), projectileTemplate.Name))
+			elseif templateArchetype == "OrcHealer" then
+				warn(("[VFX] OrcHealer projectile template hit fxTag=%s template=%s"):format(tostring(resolvedFxTag), projectileTemplate.Name))
+			end
+			local fxInstance = spawnTemplateProjectile(projectileTemplate, resolvedFxTag, startPosition, direction)
+			if not fxInstance then
+				return
+			end
+			task.spawn(function()
+				local travelDistance = nil
+				if typeof(endPosition) == "Vector3" then
+					travelDistance = (endPosition - startPosition).Magnitude
+				end
+				local traveled = 0
+				local maxSteps = visualConfig.StepCount or 1
+				for _ = 1, maxSteps do
+					if not fxInstance.Parent then
+						return
+					end
+
+					local currentPivot = getFxPivot(fxInstance)
+					if not currentPivot then
+						return
+					end
+					local moveDistance = visualConfig.StepDistance
+					if travelDistance then
+						if traveled >= travelDistance then
+							break
+						end
+						moveDistance = math.min(moveDistance, travelDistance - traveled)
+					end
+					local nextPosition = currentPivot.Position + direction * moveDistance
+					setFxTransform(fxInstance, nextPosition, direction)
+					traveled += moveDistance
+					task.wait(visualConfig.StepTime)
+				end
+
+				if fxInstance.Parent then
+					fxInstance:Destroy()
+				end
+			end)
+			return
+		end
+
+		if templateArchetype == "DeadMage" then
+			warn(("[VFX] DeadMage projectile fallback fxTag=%s"):format(tostring(resolvedFxTag)))
+		elseif templateArchetype == "OrcHealer" then
+			warn(("[VFX] OrcHealer projectile fallback fxTag=%s"):format(tostring(resolvedFxTag)))
+		end
+
 		local fxPart = Instance.new("Part")
 		fxPart.Name = visualConfig.PartName
 		fxPart.Size = visualConfig.Size
@@ -292,9 +500,205 @@ function SkillInputBindings.CreateFxHelpers(config)
 		end)
 	end
 
-	function helpers.playGroundImpactFx(abilityKey, targetPosition)
+	function helpers.playGroundImpactFx(abilityKey, targetPosition, fxTag, attachTarget, attachDuration)
 		local abilityRules = getCurrentAbilityRules(abilityKey) or getDefaultAbilityRules(abilityKey)
 		if not abilityRules then
+			if typeof(fxTag) ~= "string" or fxTag == "" then
+				return
+			end
+		end
+
+		local resolvedFxTag = tostring(fxTag or "")
+		if resolvedFxTag == "DeadMageQFx" or resolvedFxTag == "DeadMageEFx" or resolvedFxTag == "DeadMageRFx" then
+			warn(("[VFX] DeadMage impact client-recv ability=%s fxTag=%s"):format(tostring(abilityKey), resolvedFxTag))
+		elseif resolvedFxTag == "OrcHealerQSkillFx" or resolvedFxTag == "OrcHealerRSkillFx" then
+			warn(("[VFX] OrcHealer impact client-recv ability=%s fxTag=%s"):format(tostring(abilityKey), resolvedFxTag))
+		end
+		local templateArchetype = nil
+		if resolvedFxTag == "QSkillFx" or resolvedFxTag == "QSkillHit" or resolvedFxTag == "ESkillFx" or resolvedFxTag == "RSkillIndicator" or resolvedFxTag == "RSkillImpact" then
+			templateArchetype = "HumMage"
+		elseif resolvedFxTag == "DeadMageQFx" or resolvedFxTag == "DeadMageEFx" or resolvedFxTag == "DeadMageRFx" then
+			templateArchetype = "DeadMage"
+		elseif resolvedFxTag == "OrcHealerQSkillFx" or resolvedFxTag == "OrcHealerRSkillFx" then
+			templateArchetype = "OrcHealer"
+		end
+		local impactTemplate = templateArchetype and findVfxTemplate(templateArchetype, resolvedFxTag) or nil
+		if impactTemplate and typeof(targetPosition) == "Vector3" then
+			if templateArchetype == "DeadMage" then
+				warn(("[VFX] DeadMage impact template hit fxTag=%s template=%s"):format(tostring(resolvedFxTag), impactTemplate.Name))
+			elseif templateArchetype == "OrcHealer" then
+				warn(("[VFX] OrcHealer impact template hit fxTag=%s template=%s"):format(tostring(resolvedFxTag), impactTemplate.Name))
+			end
+			local impactInstance = impactTemplate:Clone()
+			impactInstance.Name = resolvedFxTag
+			if impactInstance:IsA("BasePart") then
+				impactInstance.Anchored = true
+				impactInstance.CanCollide = false
+				impactInstance.CanTouch = false
+				impactInstance.CanQuery = false
+				impactInstance.CFrame = CFrame.new(targetPosition)
+				if resolvedFxTag == "RSkillIndicator" then
+					impactInstance.CFrame = impactInstance.CFrame * CFrame.Angles(0, 0, math.rad(90))
+				end
+			elseif impactInstance:IsA("Model") then
+				local currentPivot = impactInstance:GetPivot()
+				local pivot = CFrame.new(targetPosition) * currentPivot.Rotation
+				if resolvedFxTag == "RSkillIndicator" then
+					pivot = pivot * CFrame.Angles(0, 0, math.rad(90))
+				end
+				impactInstance:PivotTo(pivot)
+			end
+			impactInstance.Parent = workspaceService
+			if resolvedFxTag ~= "RSkillIndicator" and resolvedFxTag ~= "DeadMageQFx" and resolvedFxTag ~= "DeadMageEFx" then
+				emitTemplateParticles(impactInstance)
+			end
+			local lifetime = 0.35
+			if resolvedFxTag == "RSkillIndicator" then
+				lifetime = abilityRules.DelayTime or 1.0
+			elseif resolvedFxTag == "DeadMageQFx" then
+				lifetime = math.max(tonumber(attachDuration) or 0, 0.1)
+			elseif resolvedFxTag == "DeadMageEFx" then
+				lifetime = math.max(tonumber(attachDuration) or 0, 0.1)
+			elseif resolvedFxTag == "OrcHealerQSkillFx" then
+				lifetime = math.max(tonumber(attachDuration) or 0, 0.1)
+			elseif resolvedFxTag == "OrcHealerRSkillFx" then
+				lifetime = 0.7
+			end
+			if (resolvedFxTag == "DeadMageQFx" or resolvedFxTag == "DeadMageEFx" or resolvedFxTag == "OrcHealerQSkillFx") and typeof(attachTarget) == "Instance" then
+				local followConnection = nil
+				local emergeTweenState = nil
+				local function setImpactWorldPosition(instance, worldPosition)
+					if instance:IsA("BasePart") then
+						instance.CFrame = CFrame.new(worldPosition)
+					elseif instance:IsA("Model") then
+						local currentPivot = instance:GetPivot()
+						instance:PivotTo(CFrame.new(worldPosition) * currentPivot.Rotation)
+					end
+				end
+				local function resolveAttachPositionAndAliveState(targetInstance, effectTag)
+					if not targetInstance or not targetInstance.Parent then
+						return nil, false
+					end
+
+					if targetInstance:IsA("Model") then
+						local humanoid = targetInstance:FindFirstChildOfClass("Humanoid")
+						if humanoid and humanoid.Health <= 0 then
+							return nil, false
+						end
+						local healthValue = targetInstance:GetAttribute("Health")
+						if typeof(healthValue) == "number" and healthValue <= 0 then
+							return nil, false
+						end
+
+						local head = targetInstance:FindFirstChild("Head")
+						local root = targetInstance:FindFirstChild("HumanoidRootPart")
+						if effectTag == "DeadMageEFx" then
+							if root and root:IsA("BasePart") then
+								local feetOffset = math.max(root.Size.Y * 0.5, 1.5) - 1.35
+								return root.Position - Vector3.new(0, feetOffset, 0), true
+							end
+							if head and head:IsA("BasePart") then
+								return head.Position - Vector3.new(0, math.max(head.Size.Y * 1.75, 2.8), 0), true
+							end
+							return targetInstance:GetPivot().Position - Vector3.new(0, 2.2, 0), true
+						end
+						if effectTag == "OrcHealerQSkillFx" then
+							if root and root:IsA("BasePart") then
+								return root.Position + Vector3.new(0, 1.2, 0), true
+							end
+							if head and head:IsA("BasePart") then
+								return head.Position + Vector3.new(0, 0.4, 0), true
+							end
+							return targetInstance:GetPivot().Position + Vector3.new(0, 1.4, 0), true
+						end
+
+						if head and head:IsA("BasePart") then
+							local headTopOffset = math.max(head.Size.Y * 0.5, 0.5) + 0.9
+							return head.Position + Vector3.new(0, headTopOffset, 0), true
+						end
+						if root and root:IsA("BasePart") then
+							return root.Position + Vector3.new(0, 3.2, 0), true
+						end
+						return targetInstance:GetPivot().Position + Vector3.new(0, 3.0, 0), true
+					end
+
+					if targetInstance:IsA("BasePart") then
+						local healthValue = targetInstance:GetAttribute("Health")
+						if typeof(healthValue) == "number" and healthValue <= 0 then
+							return nil, false
+						end
+						if effectTag == "DeadMageEFx" then
+							if targetInstance:GetAttribute("IsEnemyHero") == true then
+								return targetInstance.Position + Vector3.new(0, 0.15, 0), true
+							end
+							local halfHeight = math.max(targetInstance.Size.Y * 0.5, 0.8)
+							return targetInstance.Position - Vector3.new(0, halfHeight - 0.15, 0), true
+						end
+						if effectTag == "OrcHealerQSkillFx" then
+							return targetInstance.Position + Vector3.new(0, 1.0, 0), true
+						end
+						local halfHeight = math.max(targetInstance.Size.Y * 0.5, 0.8)
+						local headTopOffset = halfHeight + 2.0
+						return targetInstance.Position + Vector3.new(0, headTopOffset, 0), true
+					end
+
+					return nil, false
+				end
+
+				if resolvedFxTag == "DeadMageEFx" then
+					local initialPosition, initialAlive = resolveAttachPositionAndAliveState(attachTarget, resolvedFxTag)
+					if initialAlive and initialPosition then
+						emergeTweenState = {
+							startedAt = tick(),
+							startPosition = initialPosition + Vector3.new(0, -5, 0),
+							duration = 0.18,
+						}
+						setImpactWorldPosition(impactInstance, emergeTweenState.startPosition)
+					end
+				end
+
+				followConnection = game:GetService("RunService").Heartbeat:Connect(function()
+					if not impactInstance.Parent then
+						if followConnection then
+							followConnection:Disconnect()
+						end
+						return
+					end
+					local followPosition, isAlive = resolveAttachPositionAndAliveState(attachTarget, resolvedFxTag)
+					if not isAlive then
+						if followConnection then
+							followConnection:Disconnect()
+						end
+						if impactInstance.Parent then
+							impactInstance:Destroy()
+						end
+						return
+					end
+					if followPosition then
+						if resolvedFxTag == "DeadMageEFx" and emergeTweenState then
+							local elapsed = tick() - emergeTweenState.startedAt
+							local alpha = math.clamp(elapsed / emergeTweenState.duration, 0, 1)
+							local animatedPosition = emergeTweenState.startPosition:Lerp(followPosition, alpha)
+							setImpactWorldPosition(impactInstance, animatedPosition)
+							if alpha >= 1 then
+								emergeTweenState = nil
+							end
+						else
+							setImpactWorldPosition(impactInstance, followPosition)
+						end
+					end
+				end)
+				task.delay(lifetime, function()
+					if followConnection then
+						followConnection:Disconnect()
+					end
+				end)
+			end
+			task.delay(lifetime, function()
+				if impactInstance.Parent then
+					impactInstance:Destroy()
+				end
+			end)
 			return
 		end
 
@@ -408,23 +812,48 @@ function SkillInputBindings.CreateFxHelpers(config)
 
 		if attackStyle == constants.AttackStyles.Ranged then
 			local isElfArcherAttack = tostring(sourceArchetype or "") == "ElfArcher"
-			local projectile = Instance.new("Part")
-			projectile.Name = "BasicAttackProjectileFx"
-			projectile.Anchored = true
-			projectile.CanCollide = false
-			projectile.CanTouch = false
-			projectile.CanQuery = false
-			projectile.Material = Enum.Material.Neon
-			projectile.Color = combatFxConfig.BeamColor
-			if isElfArcherAttack then
-				projectile.Size = Vector3.new(0.4, 0.4, 4.8)
-			else
-				projectile.Shape = Enum.PartType.Ball
-				projectile.Size = combatFxConfig.ProjectileSize
+			local projectile = nil
+			local sourceArchetypeName = tostring(sourceArchetype or "")
+			if sourceArchetypeName == "DeadMage" then
+				warn("[VFX] DeadMage basic attack client-recv")
 			end
-			projectile.Position = startPosition
-			projectile.CFrame = CFrame.new(startPosition, targetPosition)
-			projectile.Parent = workspaceService
+			if sourceArchetypeName == "HumMage" or sourceArchetypeName == "DeadMage" then
+				local projectileTemplate = findVfxTemplate(sourceArchetypeName, sourceArchetypeName == "HumMage" and "HumMageBasicAttack" or "DeadMageBasicAttack")
+				if projectileTemplate then
+					if sourceArchetypeName == "DeadMage" then
+						warn(("[VFX] DeadMage basic attack template hit template=%s"):format(projectileTemplate.Name))
+					end
+					projectile = spawnTemplateProjectile(
+						projectileTemplate,
+						"BasicAttackProjectileFx",
+						startPosition,
+						direction
+					)
+				end
+			end
+
+			if not projectile then
+				if sourceArchetypeName == "DeadMage" then
+					warn("[VFX] DeadMage basic attack fallback")
+				end
+				projectile = Instance.new("Part")
+				projectile.Name = "BasicAttackProjectileFx"
+				projectile.Anchored = true
+				projectile.CanCollide = false
+				projectile.CanTouch = false
+				projectile.CanQuery = false
+				projectile.Material = Enum.Material.Neon
+				projectile.Color = combatFxConfig.BeamColor
+				if isElfArcherAttack then
+					projectile.Size = Vector3.new(0.4, 0.4, 4.8)
+				else
+					projectile.Shape = Enum.PartType.Ball
+					projectile.Size = combatFxConfig.ProjectileSize
+				end
+				projectile.Position = startPosition
+				projectile.CFrame = CFrame.new(startPosition, targetPosition)
+				projectile.Parent = workspaceService
+			end
 
 			task.spawn(function()
 				local traveled = 0
@@ -433,10 +862,12 @@ function SkillInputBindings.CreateFxHelpers(config)
 				local stepDistance = combatFxConfig.ProjectileSpeed * stepTime
 				while projectile.Parent and traveled < distance do
 					local moveDistance = math.min(stepDistance, distance - traveled)
-					projectile.Position += directionUnit * moveDistance
-					if isElfArcherAttack then
-						projectile.CFrame = CFrame.new(projectile.Position, projectile.Position + directionUnit)
+					local currentPivot = getFxPivot(projectile)
+					if not currentPivot then
+						return
 					end
+					local nextPosition = currentPivot.Position + directionUnit * moveDistance
+					setFxTransform(projectile, nextPosition, directionUnit)
 					traveled += moveDistance
 					task.wait(stepTime)
 				end
@@ -512,11 +943,11 @@ function SkillInputBindings.BindFx(config)
 	local playGroundImpactFx = config.playGroundImpactFx
 	local playBasicAttackFx = config.playBasicAttackFx
 
-	playAbilityFx.OnClientEvent:Connect(function(abilityKey, startPosition, direction, fxTag)
+	playAbilityFx.OnClientEvent:Connect(function(abilityKey, startPosition, direction, fxTag, endPosition, extraTarget, extraDuration)
 		if typeof(direction) == "Vector3" then
-			playProjectileFx(abilityKey, startPosition, direction, fxTag)
+			playProjectileFx(abilityKey, startPosition, direction, fxTag, endPosition)
 		elseif typeof(startPosition) == "Vector3" then
-			playGroundImpactFx(abilityKey, startPosition)
+			playGroundImpactFx(abilityKey, startPosition, fxTag, extraTarget, extraDuration)
 		end
 	end)
 

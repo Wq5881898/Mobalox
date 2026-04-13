@@ -702,6 +702,20 @@ local function getNextAliveTower(Constants, towerFolder, preferredNames)
 	return nil
 end
 
+local function shouldSpawnSuperMinionForLane(Constants, towerFolder, targetTowerNames)
+	if not towerFolder or type(targetTowerNames) ~= "table" or #targetTowerNames == 0 then
+		return false
+	end
+	return getNextAliveTower(Constants, towerFolder, targetTowerNames) == nil
+end
+
+local function resolveSpawnTemplateName(Constants, towerFolder, minionInfo)
+	if shouldSpawnSuperMinionForLane(Constants, towerFolder, minionInfo and minionInfo.TargetTowerNames) then
+		return Constants.Minions.SuperTemplateName or "Super"
+	end
+	return Constants.Minions.DefaultTemplateName or "Normal"
+end
+
 getClosestEnemyMinion = function(Constants, minion, enemyMinionName)
 	local bestTarget = nil
 	local bestDistance = math.huge
@@ -729,6 +743,17 @@ local function getMinionClassProfile(Constants, minion)
 	return className, (Constants.Minions.Classes and Constants.Minions.Classes[className]) or {}
 end
 
+local function getMinionTemplateProfile(Constants, minionOrTemplateName)
+	local templateName = typeof(minionOrTemplateName) == "string"
+		and minionOrTemplateName
+		or (minionOrTemplateName and minionOrTemplateName:GetAttribute("MinionTemplateName"))
+	local config = Constants.Minions
+	local templates = config and config.Templates or {}
+	local resolvedTemplateName = templateName or config.DefaultTemplateName or "Normal"
+	local profile = templates[resolvedTemplateName] or templates[config.DefaultTemplateName or "Normal"] or {}
+	return resolvedTemplateName, profile
+end
+
 getMinionAttackRange = function(Constants, minion)
 	local _, profile = getMinionClassProfile(Constants, minion)
 	return profile.AttackRange or Constants.Minions.AttackRange
@@ -736,7 +761,9 @@ end
 
 local function getMinionAttackDamage(Constants, minion)
 	local _, profile = getMinionClassProfile(Constants, minion)
+	local _, templateProfile = getMinionTemplateProfile(Constants, minion)
 	local damage = profile.AttackDamage or Constants.Minions.AttackDamage
+	damage *= tonumber(templateProfile.AttackDamageMultiplier) or 1
 	if (minion:GetAttribute("AttackBuffUntil") or 0) > Workspace:GetServerTimeNow() then
 		damage += math.max(tonumber(minion:GetAttribute("AttackBuffValue")) or 0, 0)
 	end
@@ -748,12 +775,23 @@ local function getMinionAttackInterval(Constants, minion)
 	return profile.AttackInterval or Constants.Minions.AttackInterval
 end
 
-local function getMinionMaxHealth(Constants, minionOrClassName)
+local function getMinionMaxHealth(Constants, minionOrClassName, templateName)
 	local className = typeof(minionOrClassName) == "string"
 		and minionOrClassName
 		or (minionOrClassName and minionOrClassName:GetAttribute("MinionClass"))
 	local profile = (Constants.Minions.Classes and Constants.Minions.Classes[className or "Melee"]) or {}
-	return profile.MaxHealth or Constants.Minions.MaxHealth
+	local _, templateProfile = getMinionTemplateProfile(Constants, templateName or minionOrClassName)
+	return (profile.MaxHealth or Constants.Minions.MaxHealth) * (tonumber(templateProfile.MaxHealthMultiplier) or 1)
+end
+
+local function getMinionSizeMultiplier(Constants, minionOrTemplateName)
+	local _, templateProfile = getMinionTemplateProfile(Constants, minionOrTemplateName)
+	return tonumber(templateProfile.SizeMultiplier) or 1
+end
+
+local function getMinionVisualScaleMultiplier(Constants, minionOrTemplateName)
+	local _, templateProfile = getMinionTemplateProfile(Constants, minionOrTemplateName)
+	return tonumber(templateProfile.VisualScaleMultiplier) or 1
 end
 
 local function playRangedAttackFx(Constants, minion, target, teamName)
@@ -905,7 +943,7 @@ local function getMinionVisualConfig(Constants, minion)
 			AliveColor = className == "Ranged" and (classProfile.RedColor or config.RedAliveColor) or config.RedAliveColor,
 			HitColor = config.RedHitColor,
 			DeadColor = config.RedDeadColor,
-			MaxHealth = getMinionMaxHealth(Constants, className),
+			MaxHealth = getMinionMaxHealth(Constants, minion),
 		}
 	end
 
@@ -914,7 +952,7 @@ local function getMinionVisualConfig(Constants, minion)
 		AliveColor = className == "Ranged" and (classProfile.BlueColor or config.AliveColor) or config.AliveColor,
 		HitColor = config.HitColor,
 		DeadColor = config.DeadColor,
-		MaxHealth = getMinionMaxHealth(Constants, className),
+		MaxHealth = getMinionMaxHealth(Constants, minion),
 	}
 end
 
@@ -1004,6 +1042,10 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	local composition = config.WaveComposition or {}
 	local minionClass = composition[spawnIndex] or "Melee"
 	local classProfile = (config.Classes and config.Classes[minionClass]) or {}
+	local towerFolder = getTowerFolder(Constants)
+	local templateName = resolveSpawnTemplateName(Constants, towerFolder, minionInfo)
+	local sizeMultiplier = getMinionSizeMultiplier(Constants, templateName)
+	local visualScaleMultiplier = getMinionVisualScaleMultiplier(Constants, templateName)
 	local columnSpacing = config.SpawnColumnSpacing or config.SpawnSpacing or 4
 	local rowSpacing = config.SpawnRowSpacing or config.SpawnSpacing or 4
 	local forwardOffset = config.ForwardSpawnOffset or 0
@@ -1013,7 +1055,7 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 
 	local minion = Instance.new("Part")
 	minion.Name = minionInfo.Name
-	minion.Size = config.Size
+	minion.Size = config.Size * sizeMultiplier
 	minion.Color = minionClass == "Ranged"
 		and ((minionInfo.TeamName == "Red" and classProfile.RedColor) or (minionInfo.TeamName == "Blue" and classProfile.BlueColor) or minionInfo.AliveColor)
 		or minionInfo.AliveColor
@@ -1023,17 +1065,20 @@ local function spawnMinion(Constants, spawnPart, minionFolder, spawnIndex, minio
 	local spawnOffset = (spawnPart.CFrame.RightVector * forwardOffset)
 		+ (spawnPart.CFrame.LookVector * lateralOffset)
 		- (spawnPart.CFrame.RightVector * backwardOffset)
-		+ Vector3.new(0, (config.Size.Y * 0.5) + 0.5, 0)
+		+ Vector3.new(0, (minion.Size.Y * 0.5) + 0.5, 0)
 	local spawnPosition = spawnPart.Position + spawnOffset
 	local spawnFacing = spawnPart.CFrame.LookVector
 	minion.CFrame = CFrame.lookAt(spawnPosition, spawnPosition + Vector3.new(spawnFacing.X, 0, spawnFacing.Z))
 	minion.Parent = minionFolder
 
-	local maxHealth = getMinionMaxHealth(Constants, minionClass)
+	local maxHealth = getMinionMaxHealth(Constants, minionClass, templateName)
 	minion:SetAttribute("MaxHealth", maxHealth)
 	minion:SetAttribute("Health", maxHealth)
 	minion:SetAttribute("TeamName", minionInfo.TeamName)
 	minion:SetAttribute("MinionClass", minionClass)
+	minion:SetAttribute("MinionTemplateName", templateName)
+	minion:SetAttribute("SizeMultiplier", sizeMultiplier)
+	minion:SetAttribute("VisualScaleMultiplier", visualScaleMultiplier)
 	minion:SetAttribute("LaneKey", minionInfo.LaneKey or "Mid")
 	minion:SetAttribute("SlowUntil", 0)
 	minion:SetAttribute("SlowFactor", 0)

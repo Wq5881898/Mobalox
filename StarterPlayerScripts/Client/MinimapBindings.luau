@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local MinimapBindings = {}
@@ -403,63 +404,51 @@ local function rotateDisplayCounterClockwise(position, canvasAbsoluteSize)
 	return Vector2.new(position.Y, canvasAbsoluteSize.Y - position.X)
 end
 
+local function isMobileMinimapLayout()
+	return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+end
+
 local function buildMinimapUi(hudGui, constants)
 	local minimapConfig = getMinimapConfig(constants)
-	local frameSize = Vector2.new(184, 202)
 	local canvasSize = Vector2.new(164, 164)
-	frameSize = minimapConfig.FrameSize or frameSize
+	local frameInset = Vector2.new(16, 16)
 	canvasSize = minimapConfig.CanvasSize or canvasSize
+
+	if isMobileMinimapLayout() then
+		local mobileScale = 0.7
+		canvasSize *= mobileScale
+		frameInset = Vector2.new(0, 4)
+	end
+
+	local frameSize = canvasSize
 
 	local frame = Instance.new("Frame")
 	frame.Name = "MinimapFrame"
 	frame.AnchorPoint = Vector2.new(1, 0)
-	frame.Position = UDim2.new(1, -16, 0, 16)
+	frame.Position = UDim2.new(1, -frameInset.X, 0, frameInset.Y)
 	frame.Size = UDim2.fromOffset(frameSize.X, frameSize.Y)
-	frame.BackgroundColor3 = Color3.fromRGB(14, 20, 18)
-	frame.BackgroundTransparency = 0.35
+	frame.BackgroundColor3 = Color3.fromRGB(28, 36, 33)
+	frame.BackgroundTransparency = 0.28
 	frame.BorderSizePixel = 0
 	frame.Parent = hudGui
 
 	local frameCorner = Instance.new("UICorner")
-	frameCorner.CornerRadius = UDim.new(0, 10)
+	frameCorner.CornerRadius = UDim.new(0, 8)
 	frameCorner.Parent = frame
 
 	local frameStroke = Instance.new("UIStroke")
-	frameStroke.Color = Color3.fromRGB(90, 120, 105)
+	frameStroke.Color = Color3.fromRGB(110, 135, 122)
 	frameStroke.Transparency = 0.35
 	frameStroke.Thickness = 1
 	frameStroke.Parent = frame
 
-	local title = Instance.new("TextLabel")
-	title.Name = "Title"
-	title.BackgroundTransparency = 1
-	title.Position = UDim2.fromOffset(10, 6)
-	title.Size = UDim2.fromOffset(80, 16)
-	title.Text = "Minimap"
-	title.TextColor3 = Color3.fromRGB(220, 235, 225)
-	title.TextSize = 13
-	title.Font = Enum.Font.GothamBold
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Parent = frame
-
 	local canvas = Instance.new("Frame")
 	canvas.Name = "Canvas"
-	canvas.Position = UDim2.fromOffset(10, 26)
+	canvas.Position = UDim2.fromOffset(0, 0)
 	canvas.Size = UDim2.fromOffset(canvasSize.X, canvasSize.Y)
-	canvas.BackgroundColor3 = Color3.fromRGB(28, 36, 33)
-	canvas.BackgroundTransparency = 0.28
+	canvas.BackgroundTransparency = 1
 	canvas.BorderSizePixel = 0
 	canvas.Parent = frame
-
-	local canvasCorner = Instance.new("UICorner")
-	canvasCorner.CornerRadius = UDim.new(0, 8)
-	canvasCorner.Parent = canvas
-
-	local border = Instance.new("UIStroke")
-	border.Color = Color3.fromRGB(110, 135, 122)
-	border.Transparency = 0.35
-	border.Thickness = 1
-	border.Parent = canvas
 
 	local diagonalA = Instance.new("Frame")
 	diagonalA.Name = "DiagonalA"

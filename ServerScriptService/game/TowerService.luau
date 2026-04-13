@@ -160,7 +160,7 @@ local function ensureTowerHealthBar(tower)
 
 	local billboardGui = Instance.new("BillboardGui")
 	billboardGui.Name = "TowerHealthBillboard"
-	billboardGui.Size = UDim2.fromOffset(100, 14)
+	billboardGui.Size = UDim2.fromOffset(66, 14)
 	billboardGui.StudsOffset = Vector3.new(0, 8, 0)
 	billboardGui.AlwaysOnTop = true
 	billboardGui.Parent = tower

@@ -234,6 +234,10 @@ local function createEntry(logicMinion)
 	local visualModel = template:Clone()
 	visualModel.Name = ("%s_Visual"):format(logicMinion.Name)
 	visualModel.Parent = ensureClientVisualsFolder()
+	local visualScaleMultiplier = tonumber(logicMinion:GetAttribute("VisualScaleMultiplier")) or 1
+	if math.abs(visualScaleMultiplier - 1) > 0.001 then
+		visualModel:ScaleTo(visualScaleMultiplier)
+	end
 	local variationSeed = table.concat({
 		tostring(logicMinion.Name),
 		tostring(logicMinion:GetAttribute("TeamName") or ""),

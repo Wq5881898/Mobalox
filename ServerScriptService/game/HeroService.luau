@@ -140,6 +140,58 @@ local function getSpawnPart(Constants, player)
 		or spawnFolder:FindFirstChild(heroConfig.SpawnPartName)
 end
 
+local function getSpawnFacingTargetPosition(Constants, player, spawnPart, spawnPosition)
+	local teamName = getResolvedTeamName(Constants, player)
+	if teamName ~= Constants.Teams.Red and teamName ~= Constants.Teams.Blue then
+		local fallbackLook = spawnPart.CFrame.LookVector
+		return spawnPosition + Vector3.new(fallbackLook.X, 0, fallbackLook.Z)
+	end
+
+	local enemyBaseName = teamName == Constants.Teams.Red
+		and Constants.Bases.BlueBaseName
+		or Constants.Bases.RedBaseName
+	local baseFolderName = (Constants.Bases and Constants.Bases.FolderName)
+		or (Constants.Towers and Constants.Towers.TowerFolderName)
+		or "Towers"
+	local baseFolder = Workspace:FindFirstChild(baseFolderName)
+	local enemyBase = baseFolder and baseFolder:FindFirstChild(enemyBaseName)
+	if enemyBase and enemyBase:IsA("BasePart") then
+		local planarToBase = Vector3.new(
+			enemyBase.Position.X - spawnPosition.X,
+			0,
+			enemyBase.Position.Z - spawnPosition.Z
+		)
+		if planarToBase.Magnitude > 0.01 then
+			return spawnPosition + planarToBase.Unit
+		end
+	end
+
+	local spawnFolder = Workspace:FindFirstChild(Constants.Heroes.SpawnFolderName)
+	local enemySpawnName = teamName == Constants.Teams.Red
+		and (Constants.Heroes.BlueSpawnPartName or "BlueSpawn")
+		or (Constants.Heroes.RedSpawnPartName or Constants.Heroes.SpawnPartName or "RedSpawn")
+	local enemySpawn = spawnFolder and spawnFolder:FindFirstChild(enemySpawnName)
+	if enemySpawn and enemySpawn:IsA("BasePart") then
+		local planarToSpawn = Vector3.new(
+			enemySpawn.Position.X - spawnPosition.X,
+			0,
+			enemySpawn.Position.Z - spawnPosition.Z
+		)
+		if planarToSpawn.Magnitude > 0.01 then
+			return spawnPosition + planarToSpawn.Unit
+		end
+	end
+
+	local fallbackLook = spawnPart.CFrame.LookVector
+	return spawnPosition + Vector3.new(fallbackLook.X, 0, fallbackLook.Z)
+end
+
+local function getSpawnPlacementCFrame(Constants, player, spawnPart)
+	local spawnPosition = spawnPart.Position + Vector3.new(0, 4, 0)
+	local facingTarget = getSpawnFacingTargetPosition(Constants, player, spawnPart, spawnPosition)
+	return CFrame.lookAt(spawnPosition, facingTarget)
+end
+
 local function getHeroArchetypeName(player, Constants)
 	if not isRoomModeEnabled(Constants) and matchServiceRef and matchServiceRef.GetPlayerHeroArchetype and player then
 		local rosterArchetype = Constants.ResolveHeroArchetypeName(matchServiceRef.GetPlayerHeroArchetype(Constants, player))
@@ -788,7 +840,7 @@ local function moveCharacterToSpawn(Constants, character)
 		return
 	end
 
-	rootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
+	character:PivotTo(getSpawnPlacementCFrame(Constants, player, spawnPart))
 end
 
 local function movePlayerToAssignedSpawn(Constants, player)
@@ -1091,7 +1143,7 @@ local function setupCharacter(Constants, player, character)
 
 				local spawnPart = getSpawnPart(Constants, player)
 				if spawnPart then
-					newRootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
+					newChar:PivotTo(getSpawnPlacementCFrame(Constants, player, spawnPart))
 				end
 				pcall(function()
 					newRootPart:SetNetworkOwner(player)
@@ -1574,7 +1626,7 @@ function HeroService.StartRecall(Constants, player)
 			return
 		end
 
-		activeRootPart.CFrame = spawnPart.CFrame + Vector3.new(0, 4, 0)
+		player.Character:PivotTo(getSpawnPlacementCFrame(Constants, player, spawnPart))
 		activeHumanoid.Health = activeHumanoid.MaxHealth
 		player:SetAttribute("Mana", player:GetAttribute("MaxMana") or 0)
 	end)

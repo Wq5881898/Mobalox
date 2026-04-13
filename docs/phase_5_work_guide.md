@@ -1,4 +1,4 @@
-# Mobalox Phase 5 工作指导文档（增强版）
+﻿# Mobalox Phase 5 工作指导文档（增强版）
 
 > 阶段目标: 完善 3v3 对战体验，扩展英雄池，优化 UI、特效、模型与战斗反馈。
 >
@@ -879,50 +879,327 @@ Constants.SoundFx = {
 
 ### Slice 5: 视觉特效
 
-**目标**: 增强技能表现
+**目标**: 增强技能表现，并把技能特效收口成一套可在 Studio 中配置、可在代码中稳定挂接、找不到模板时仍可安全回退的资源体系。
+
+**当前阶段目标**:
+- 先完成 `HumMage` 与 `DeadMage` 的整套基础视觉效果。
+- 按 `普攻 -> Q -> E -> R` 的顺序逐个收口。
+- 先解决资源路径、命名、挂接、命中时序、自动清理这些基础问题，再继续提升美术质量。
 
 **验收标准**:
 
-```
-1. 技能有粒子特效/光效
-2. 投射物有轨迹效果
-3. 命中有爆炸/闪光反馈
-4. 防御塔攻击有光束/抛射效果
-5. 击杀有特殊提示效果
+```text
+1. HumMage 与 DeadMage 的普攻都可优先使用 Studio 中配置的自定义模板。
+2. Q 类飞行技能具备飞行效果，命中特效时序与投射物到达时刻基本对齐。
+3. E 类效果能按设计落在目标脚下或目标身上，并按 debuff 持续时间自动消失。
+4. R 类技能支持多段式或通道式表现，并与真实技能逻辑同步。
+5. 找不到模板时，客户端仍能安全回退到默认临时特效，不影响技能功能。
+6. 特效对象都会自动销毁，不在 Workspace 中长期残留。
 ```
 
-**特效配置示例**:
+**Studio 侧必须建立的资源路径**:
 
+```text
+ReplicatedStorage
+└── Assets
+    └── VFX
+        ├── HumMage
+        │   ├── HumMageBasicAttack
+        │   ├── QSkillFx
+        │   ├── QSkillHit
+        │   ├── ESkillFx
+        │   ├── RSkillIndicator
+        │   └── RSkillImpact
+        └── DeadMage
+            ├── DeadMageBasicAttack
+            ├── QSkillFx
+            ├── ESkillFx
+            └── RSkillFx
+```
+
+**模板命名与用途**:
+- `HumMageBasicAttack`
+  - HumMage 普攻投射物模板。
+- `QSkillFx`
+  - 角色 Q 的飞行模板。当前用于 HumMage Q 与 DeadMage Q。
+- `QSkillHit`
+  - HumMage Q 的命中模板。
+- `ESkillFx`
+  - 角色 E 的视觉模板。当前用于 HumMage E 与 DeadMage E。
+- `RSkillIndicator`
+  - HumMage R 的前摇范围指示模板。
+- `RSkillImpact`
+  - HumMage R 的落点爆发模板。
+- `DeadMageBasicAttack`
+  - DeadMage 普攻投射物模板。
+- `RSkillFx`
+  - DeadMage R 的通道模板。
+
+**Studio 中如何建立模板**:
+- 模板建议使用 `Part`、`MeshPart` 或 `Model` 作为主体。
+- 模板下允许挂接：
+  - `Attachment`
+  - `Trail`
+  - `ParticleEmitter`
+  - `Fire`
+  - `Sparkles`
+  - `SpecialMesh`
+- 模板资源必须放在 `ReplicatedStorage/Assets/VFX/...` 下，不要直接把正式资源做在 `Workspace` 里。
+- 运行时统一由客户端 clone 到场景中播放。
+- 对脚下圈类资源，优先在 Studio 中把模板本体做成“天然平铺在地面”的形态，不依赖运行时代码做方向修正。
+
+**代码侧对接路径**:
+- 配置入口：`ReplicatedStorage/Shared/Constants.luau`
+- 服务端触发：`ServerScriptService/Game/CombatService.luau`
+- 客户端播放：`StarterPlayerScripts/Client/SkillInputBindings.luau`
+
+**当前正式挂接规则**:
+- 普攻
+  - 客户端优先查找 `ReplicatedStorage/Assets/VFX/<Archetype>/<BasicAttackTemplate>`。
+- Q
+  - 飞行阶段使用 `QSkillFx`。
+  - 命中阶段可使用独立命中模板，或继续使用附着型模板。
+- E
+  - 可做成地面圈、脚底附着或目标附着型模板。
+- R
+  - HumMage 使用“前摇圈 + 爆发”的两段式模板。
+  - DeadMage 使用通道型模板 `RSkillFx`。
+
+**服务端与客户端的数据路径**:
+1. 玩家施法，服务端在 `CombatService` 中完成判定与真实结算。
+2. 服务端通过 `PlayAbilityFx` / `MatchEvent` 等现有事件，把需要播放的特效标签广播给客户端。
+3. 客户端在 `SkillInputBindings.luau` 中根据：
+   - 英雄 archetype
+   - `fxTag`
+   - 起点 / 方向 / 终点 / 目标 / 持续时间
+   查找 `ReplicatedStorage/Assets/VFX/<Archetype>/<TemplateName>`。
+4. 找到模板时 clone 并播放；找不到时回退到代码内置的默认简易特效。
+
+**Q 命中时序规则**:
+- `QSkillHit` 不能在施法瞬间就出现。
+- 正确顺序是：
+  1. 服务端先完成真实命中结算。
+  2. 客户端先播放 `QSkillFx` 飞行。
+  3. 命中表现按飞行距离与飞行时间延迟触发，尽量对齐投射物真正飞到目标的时刻。
+- 这条规则已经在 HumMage Q 上验证通过。
+
+**R 的范围与多段表现规则**:
+- `RSkillIndicator` 代表“范围预警”，必须先出现。
+- `RSkillImpact` 代表“延迟结束后的真实爆发”，必须在 `DelayTime` 到达后再出现。
+- 范围型视觉优先对齐真实判定范围，而不是只凭肉眼估计。
+- 以 HumMage R 为例：
+  - 实际 `Radius = 16`
+  - 实际直径 = `32`
+  - 因此地面圈或范围型冲击层应优先按 `32` 做视觉对齐。
+
+**DeadMage 的正式 VFX 对接规则**:
+- 普攻：`DeadMageBasicAttack`
+  - 紫色小球模板，结构与 HumMage 普攻相近。
+- Q：`QSkillFx`
+  - 飞出去的是紫色云雾。
+  - 命中后附着在目标头顶附近，持续到 Q 的 debuff 倒计时结束。
+  - 如果目标死亡，附着效果立即消失。
+- E：`ESkillFx`
+  - 目标脚下的深紫色圈。
+  - 持续到 E 的 root debuff 倒计时结束。
+  - 目标死亡后立即消失。
+  - 允许做“从地下升起”的入场动画，但模板本体仍应在 Studio 中做成天然平铺地面的资源。
+- R：`RSkillFx`
+  - 绿色通道 / 吸取效果。
+  - 如果存在 `RSkillFx` 自定义模板，则不再显示代码里的默认 Beam 线条。
+
+**DeadMage Studio 配置步骤**:
+1. 在 `ReplicatedStorage/Assets/VFX` 下新建 `DeadMage` 文件夹。
+2. 建立四个模板：
+   - `DeadMageBasicAttack`
+   - `QSkillFx`
+   - `ESkillFx`
+   - `RSkillFx`
+3. 先在 Studio 中检查模板本体朝向和尺寸是否正确。
+4. 再进游戏验证：
+   - 普攻是否命中模板
+   - Q 是否先飞行再附着
+   - E 是否贴地、跟随、按 debuff 结束消失
+   - R 是否只显示自定义通道效果
+5. 如有需要，再通过客户端 `[VFX]` 调试日志确认命中模板、回退或缺失原因。
+
+**DeadMage 配置脚本使用方式**:
+- 推荐在 Studio 的 Command Bar 中执行初始化脚本，而不是手工一个个插对象。
+- 脚本负责：
+  - 创建 `ReplicatedStorage/Assets/VFX/DeadMage`
+  - 生成 `DeadMageBasicAttack`
+  - 生成 `QSkillFx`
+  - 生成 `ESkillFx`
+  - 生成 `RSkillFx`
+- 执行脚本后，应立刻在 Explorer 中确认路径是否存在于当前正在运行的 place，而不是只存在于另一个未保存的 Studio 会话。
+
+**DeadMage Studio 初始化脚本示例**:
 ```lua
-Constants.AbilityVisuals = {
-    火球术 = {
-        ProjectileColor = Color3.fromRGB(255, 100, 0),
-        ProjectileSize = Vector3.new(1, 1, 1),
-        HitEffect = "ExplosionSmall",
-    },
-    寒冰箭 = {
-        ProjectileColor = Color3.fromRGB(100, 200, 255),
-        Trail = true,
-        HitEffect = "IceBurst",
-    },
-}
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local function ensureFolder(parent, name)
+    local folder = parent:FindFirstChild(name)
+    if not folder then
+        folder = Instance.new("Folder")
+        folder.Name = name
+        folder.Parent = parent
+    end
+    return folder
+end
+
+local assets = ensureFolder(ReplicatedStorage, "Assets")
+local vfx = ensureFolder(assets, "VFX")
+local deadMage = ensureFolder(vfx, "DeadMage")
+
+local function rebuild(name, builder)
+    local old = deadMage:FindFirstChild(name)
+    if old then
+        old:Destroy()
+    end
+    return builder(deadMage)
+end
+
+rebuild("DeadMageBasicAttack", function(parent)
+    local part = Instance.new("Part")
+    part.Name = "DeadMageBasicAttack"
+    part.Shape = Enum.PartType.Ball
+    part.Size = Vector3.new(0.8, 0.8, 0.8)
+    part.Material = Enum.Material.Neon
+    part.Color = Color3.fromRGB(170, 70, 255)
+    part.Transparency = 0.12
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Parent = parent
+    return part
+end)
+
+rebuild("QSkillFx", function(parent)
+    local part = Instance.new("Part")
+    part.Name = "QSkillFx"
+    part.Shape = Enum.PartType.Ball
+    part.Size = Vector3.new(2.2, 2.2, 2.2)
+    part.Material = Enum.Material.Neon
+    part.Color = Color3.fromRGB(130, 60, 190)
+    part.Transparency = 0.55
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Parent = parent
+    local smoke = Instance.new("ParticleEmitter")
+    smoke.Name = "SmokeBurst"
+    smoke.Rate = 18
+    smoke.Lifetime = NumberRange.new(0.35, 0.6)
+    smoke.Speed = NumberRange.new(0.2, 1.5)
+    smoke.Parent = part
+    return part
+end)
+
+rebuild("ESkillFx", function(parent)
+    local part = Instance.new("Part")
+    part.Name = "ESkillFx"
+    part.Size = Vector3.new(12, 0.15, 12)
+    part.Material = Enum.Material.Neon
+    part.Color = Color3.fromRGB(110, 30, 170)
+    part.Transparency = 0.22
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Parent = parent
+    return part
+end)
+
+rebuild("RSkillFx", function(parent)
+    local part = Instance.new("Part")
+    part.Name = "RSkillFx"
+    part.Shape = Enum.PartType.Cylinder
+    part.Size = Vector3.new(1.2, 8, 8)
+    part.Material = Enum.Material.Neon
+    part.Color = Color3.fromRGB(70, 255, 120)
+    part.Transparency = 0.55
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Parent = parent
+    return part
+end)
 ```
 
-**代码位置**:
+**如何判断这次配置是否成功**:
+- 客户端 Output 中如果看到：
+  - `template hit`
+  说明模板已命中。
+- 如果看到：
+  - `fallback`
+  说明运行时回退到了默认特效。
+- 如果看到：
+  - `Missing template ... available=HumMage`
+  说明当前运行的 place 里没有 `DeadMage` 资源目录，问题在 Studio 资源未保存或未存在于当前 place，而不是技能代码本身。
 
-- 配置: `Constants.luau`
-- 客户端: `ClientMain.local.luau` (特效渲染)
-- 服务器: `CombatService.luau` (触发)
+**自动清理要求**:
+- 所有运行时特效必须自动销毁。
+- 模板资源永久保留在 `ReplicatedStorage`。
+- clone 到场景中的实例只应短时存在，用完立即清理。
 
-**实现步骤**:
+**当前实施顺序建议**:
+1. 先在 Studio 建好 `HumMage` 与 `DeadMage` 的模板。
+2. 先打通普攻与 Q。
+3. 再接 E。
+4. 最后做 R 的两段式或通道式表现与范围校准。
+5. 每完成一个模板，就在游戏里验证一次：
+   - 是否成功挂接
+   - 是否时序正常
+   - 是否自动销毁
 
-1. 设计技能特效样式
-2. 配置特效映射表
-3. 技能释放时创建特效
-4. 命中时播放命中特效
-5. 自动清理特效对象
+**后续新英雄的 VFX 扩展规则**:
+- 当前没有配置资源模板的英雄，仍然使用代码里的默认临时特效。
+- 因此“未做专属 VFX”不等于“技能没有表现”，只是表现仍是默认版本。
+- 后续给新英雄补技能特效时，先按以下规则判断：
+  1. 如果技能表现仍属于当前已有类型，优先不改代码。
+     - 常见已有类型包括：
+       - 普攻投射物
+       - 单体飞行投射物
+       - 穿透飞行投射物
+       - 命中爆点
+       - 地面前摇圈
+       - 地面爆发
+       - 通道线或通道模型
+     - 这类情况通常只需要：
+       - 在 `Constants.luau` 中补视觉标签
+       - 在 `ReplicatedStorage/Assets/VFX/<HeroName>/...` 下建立模板
+  2. 如果技能表现超出当前播放框架，才需要改代码。
+     - 例如：
+       - 回旋镖往返
+       - 连锁闪电多段跳转
+       - 持续跟随角色的复杂光环
+       - 多段预警区
+       - 地面持续灼烧区域
+       - 需要特殊时序控制的复杂多段特效
+     - 这类情况通常要新增：
+       - 服务端事件参数
+       - 客户端播放逻辑
+       - 可能还要补新的模板命名约定
+
+**推荐扩展顺序**:
+1. 先判断该技能能否复用现有播放类型。
+2. 如果能复用，先只做资源模板与 `Constants` 映射。
+3. 只有确认现有类型不够表达时，才新增代码。
+
+**当前正式建议**:
+- 新英雄优先尽量复用 `HumMage` 与 `DeadMage` 这一轮已经跑通的结构。
+- 优先沉淀“模板命名 + 常量映射”的扩展方式。
+- 不要每做一个英雄就立刻新增一整套新的播放代码。
 
 ---
+
 
 ### Slice 5 战斗实现补充：施法提交顺序规则
 
@@ -6177,3 +6454,141 @@ AI 槽补位规则当前已经统一，不能再只在同服开战路径下生�
 - `match_end` 到达后清理 `currentBattleRoomState`
 - `finished` 状态不再驱动房间面板
 - `room_updated(finished)` 不再抢掉结算流程
+
+#### 12.10.27 超级兵系统设计基线
+
+为支持后续“三路推进 + 破一路出超级兵”的正式规则，当前小兵系统采用“模板驱动”的实现方式，而不是为普通兵和超级兵分别维护两套完全独立的逻辑。
+
+当前设计目标如下：
+
+1. 普通兵与超级兵共用同一套刷兵、寻路、攻击、受伤、血条与客户端视觉链路。
+2. 普通兵与超级兵的差异应集中收口在模板参数层。
+3. 后续如果要调整小兵平衡，只应优先修改模板参数，而不是在多个服务或多个客户端文件中分散改值。
+
+##### 12.10.27.1 当前模板口径
+
+当前在 `ReplicatedStorage/Shared/Constants.luau` 的 `Constants.Minions.Templates` 中，正式定义两套模板：
+
+1. `Normal`
+2. `Super`
+
+当前模板含义如下：
+
+- `SizeMultiplier`
+  - 逻辑小兵底座 Part 的尺寸倍率。
+- `VisualScaleMultiplier`
+  - 客户端视觉模型的缩放倍率。
+- `MaxHealthMultiplier`
+  - 小兵最大生命倍率。
+- `AttackDamageMultiplier`
+  - 小兵攻击力倍率。
+
+当前基线参数如下：
+
+- 普通兵 `Normal`
+  - `SizeMultiplier = 0.7`
+  - `VisualScaleMultiplier = 0.7`
+  - `MaxHealthMultiplier = 1.0`
+  - `AttackDamageMultiplier = 1.0`
+- 超级兵 `Super`
+  - `SizeMultiplier = 1.0`
+  - `VisualScaleMultiplier = 1.0`
+  - `MaxHealthMultiplier = 1.2`
+  - `AttackDamageMultiplier = 1.2`
+
+这意味着当前正式口径是：
+
+1. 普通兵相对过去旧体型缩小到 `0.7`。
+2. 普通兵数值不变。
+3. 超级兵体型恢复到旧的基准大小 `1.0`。
+4. 超级兵攻击与生命提升到当前基准值的 `1.2` 倍。
+
+##### 12.10.27.2 刷兵判定规则
+
+当前超级兵不是通过单独模板模型直接手工替换，而是在每次刷兵时由服务端动态判断该路是否应该升级。
+
+正式规则如下：
+
+1. 小兵按 lane 分路刷出。
+2. 每一路小兵都有自己这一侧要推进的目标塔列表。
+3. 如果该路目标塔列表中的塔已经全部被摧毁，则该路后续刷出的兵改为 `Super` 模板。
+4. 如果该路仍有任意存活塔，则继续刷 `Normal` 模板。
+
+这套规则的实际效果是：
+
+- 某一路两座或三座塔全部破掉后，该路后续兵线会升级。
+- 升级后的小兵会沿原有路线继续推进。
+- 当该路已经没有塔可打时，小兵会自然切换为攻击基地。
+
+也就是说，当前超级兵并不是额外增加一个新目标类型，而是在“该路只剩基地作为最终目标”这一阶段，后续新刷出的该路小兵自动升级。
+
+##### 12.10.27.3 服务端职责划分
+
+当前服务端职责如下：
+
+- `ServerScriptService/Game/MinionService.luau`
+  - 负责在刷兵时判断 lane 是否进入超级兵阶段。
+  - 负责把模板名写入小兵属性。
+  - 负责把模板倍率应用到 `MaxHealth` 与攻击力计算。
+  - 负责把尺寸倍率应用到逻辑小兵 Part 尺寸。
+
+当前关键属性包括：
+
+- `MinionTemplateName`
+- `SizeMultiplier`
+- `VisualScaleMultiplier`
+- `MaxHealth`
+- `Health`
+
+其中：
+
+1. `MinionTemplateName` 用来标记该兵当前属于普通兵还是超级兵。
+2. `SizeMultiplier` 用于逻辑尺寸。
+3. `VisualScaleMultiplier` 用于客户端视觉缩放。
+
+##### 12.10.27.4 客户端视觉职责
+
+客户端不自行猜测某个兵是不是超级兵，也不自行决定大小。
+
+正式规则如下：
+
+1. 客户端视觉层只读取服务端写入的小兵属性。
+2. 客户端视觉模型按 `VisualScaleMultiplier` 做缩放。
+3. 普通兵与超级兵仍复用同一套美术模板，当前只通过缩放表现体型差异。
+
+当前对应文件为：
+
+- `StarterPlayerScripts/Client/MinionVisualBindings.luau`
+
+这条规则的重要意义是：
+
+- 超级兵的判定权在服务端。
+- 客户端只负责表现，不负责业务判断。
+- 后续即使扩展更多模板档位，也不需要重写整套客户端逻辑。
+
+##### 12.10.27.5 后续调参原则
+
+后续如果需要调整普通兵/超级兵强度，正式建议按以下顺序处理：
+
+1. 优先改 `Constants.Minions.Templates`
+2. 其次改 `Constants.Minions.Classes`
+3. 最后才考虑单独增加新模板或新视觉资源
+
+正式建议如下：
+
+1. 如果只是“普通兵太大/太小”，改 `Normal.SizeMultiplier` 与 `Normal.VisualScaleMultiplier`。
+2. 如果只是“超级兵太硬/太弱”，改 `Super.MaxHealthMultiplier` 与 `Super.AttackDamageMultiplier`。
+3. 如果只是近战与远程兵种差异要调，改 `Classes.Melee` 与 `Classes.Ranged`。
+4. 只有在“超级兵外形也要明显不同”时，才考虑单独做新的超级兵模型模板。
+
+##### 12.10.27.6 当前保留的扩展空间
+
+当前这套模板机制已经为后续扩展保留了以下空间：
+
+1. 以后可以按 lane 单独定义不同超级兵倍率。
+2. 以后可以按波次定义更强的后期超级兵。
+3. 以后可以按兵种定义“近战超级兵”和“远程超级兵”的不同成长。
+4. 以后可以在不改客户端判定逻辑的前提下，新增更多模板档位。
+
+因此，当前这版实现不仅是一次性的数值修正，也是一套后续可持续演进的超级兵模板基线。
+

@@ -585,6 +585,13 @@ function MatchAndLoopBindings.CreateHudHelpers(config)
 
 		if selfBarsTitle then
 			selfBarsTitle.Visible = shouldShowCombatHud
+			selfBarsTitle.Text = string.format(
+				"Self - %s Lv.%d EXP %d/%d",
+				heroConfig.DisplayName or getCurrentHeroArchetypeName(),
+				level,
+				xp,
+				xpToNext
+			)
 		end
 		if healthBarFrame and healthBarFill and healthBarLabel then
 			healthBarFrame.Visible = shouldShowCombatHud
