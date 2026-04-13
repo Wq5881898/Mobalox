@@ -73,6 +73,12 @@ local RoomService = nil
 if roomServiceModule and roomServiceModule:IsA("ModuleScript") then
 	RoomService = require(roomServiceModule)
 end
+local tutorialServiceModule = gameFolder:FindFirstChild("TutorialService")
+	or gameFolder:FindFirstChild("TutorialService.legacy")
+local TutorialService = nil
+if tutorialServiceModule and tutorialServiceModule:IsA("ModuleScript") then
+	TutorialService = require(tutorialServiceModule)
+end
 local minionServiceModule = gameFolder:FindFirstChild("MinionService")
 	or gameFolder:FindFirstChild("MinionService.legacy")
 
@@ -155,6 +161,9 @@ end
 if MatchStatsService and MatchStatsService.Start then
 	MatchStatsService.Start(Constants)
 else
+end
+if TutorialService and TutorialService.Start then
+	TutorialService.Start(Constants)
 end
 HeroService.Start(Constants)
 CombatService.Start(Constants)

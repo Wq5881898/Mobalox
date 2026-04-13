@@ -159,6 +159,7 @@ local BillboardBindings = requireClientModule("BillboardBindings")
 HeroAnimationBindings = requireClientModule("HeroAnimationBindings")
 local MinionVisualBindings = requireClientModule("MinionVisualBindings")
 local MinimapBindings = requireClientModule("MinimapBindings")
+local TutorialGuideBindings = requireClientModule("TutorialGuideBindings")
 local HudBarsBindings = requireClientModule("HudBarsBindings")
 local HeroHealthWatcherBindings = requireClientModule("HeroHealthWatcherBindings")
 local CombatActionButtonsBindings = requireClientModule("CombatActionButtonsBindings")
@@ -167,6 +168,7 @@ local ClientHudViewBindings = requireClientModule("ClientHudViewBindings")
 local RoomPanelRuntimeBindings = requireClientModule("RoomPanelRuntimeBindings")
 local RoomRuntimeContext = requireClientModule("RoomRuntimeContext")
 local ClientRemotes = requireClientModule("ClientRemotes")
+local tutorialGuideConfig = require(sharedFolder:WaitForChild("TutorialGuideConfig"))
 
 localPlayer.CharacterAdded:Connect(function(character)
 	bindCameraToCharacter(character, "CharacterAdded")
@@ -271,6 +273,15 @@ local roomRuntime = RoomRuntimeContext.Create({
 	clientRemotes = clientRemotes,
 })
 local roomPanelView = roomRuntime.roomPanelView
+
+TutorialGuideBindings.Create({
+	constants = Constants,
+	hudGui = hudGui,
+	playerGui = playerGui,
+	tutorialConfig = tutorialGuideConfig,
+	completeTutorialRemote = clientRemotes.completeTutorial,
+	guideButton = hudView.gameGuideButton,
+})
 
 local skillButtons = SkillInputBindings.BuildSkillButtons({
 	constants = Constants,

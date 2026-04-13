@@ -1,0 +1,663 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local TutorialGuideBindings = {}
+
+local localPlayer = Players.LocalPlayer
+
+local function splitPath(path)
+	local parts = {}
+	for segment in string.gmatch(path, "[^%.]+") do
+		table.insert(parts, segment)
+	end
+	return parts
+end
+
+local function resolvePath(path, timeoutSeconds)
+	if type(path) ~= "string" or path == "" then
+		return nil
+	end
+
+	local parts = splitPath(path)
+	if #parts == 0 then
+		return nil
+	end
+
+	local current
+	local first = parts[1]
+	if first == "Workspace" then
+		current = Workspace
+	elseif first == "Players" then
+		current = Players
+	elseif first == "LocalPlayer" then
+		current = localPlayer
+	elseif first == "PlayerGui" then
+		current = localPlayer:FindFirstChild("PlayerGui")
+	else
+		current = game:GetService(first)
+	end
+
+	if not current then
+		return nil
+	end
+
+	local deadline = nil
+	if type(timeoutSeconds) == "number" and timeoutSeconds > 0 then
+		deadline = os.clock() + timeoutSeconds
+	end
+
+	for index = 2, #parts do
+		local child = current:FindFirstChild(parts[index])
+		if not child and deadline ~= nil then
+			local remaining = deadline - os.clock()
+			if remaining > 0 then
+				child = current:WaitForChild(parts[index], remaining)
+			end
+		end
+
+		current = child
+		if not current then
+			return nil
+		end
+	end
+
+	return current
+end
+
+local function getRootPart()
+	local character = localPlayer.Character
+	return character and character:FindFirstChild("HumanoidRootPart") or nil
+end
+
+local function getHeadPart()
+	local character = localPlayer.Character
+	if not character then
+		return nil
+	end
+
+	return character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getAdorneeWorldPosition(instance)
+	if not instance then
+		return nil
+	end
+
+	if instance:IsA("BasePart") then
+		return instance.Position
+	end
+
+	if instance:IsA("Model") then
+		local rootPart = instance.PrimaryPart or instance:FindFirstChild("HumanoidRootPart")
+		if rootPart and rootPart:IsA("BasePart") then
+			return rootPart.Position
+		end
+	end
+
+	if instance:IsA("GuiObject") then
+		local absolutePosition = instance.AbsolutePosition
+		local absoluteSize = instance.AbsoluteSize
+		return Vector2.new(
+			absolutePosition.X + absoluteSize.X * 0.5,
+			absolutePosition.Y + absoluteSize.Y * 0.5
+		)
+	end
+
+	return nil
+end
+
+local function isValidTarget(instance)
+	return instance ~= nil and instance.Parent ~= nil
+end
+
+function TutorialGuideBindings.Create(config)
+	local constants = config.constants
+	local hudGui = config.hudGui
+	local playerGui = config.playerGui
+	local tutorialConfig = config.tutorialConfig
+	local completeTutorialRemote = config.completeTutorialRemote
+	local guideButton = config.guideButton
+
+	local overlayFrame = Instance.new("Frame")
+	overlayFrame.Name = "TutorialGuideOverlay"
+	overlayFrame.Size = UDim2.fromScale(1, 1)
+	overlayFrame.BackgroundTransparency = 1
+	overlayFrame.Visible = false
+	overlayFrame.ZIndex = 40
+	overlayFrame.Parent = hudGui
+
+	local instructionLabel = Instance.new("TextLabel")
+	instructionLabel.Name = "TutorialInstructionLabel"
+	instructionLabel.AnchorPoint = Vector2.new(0.5, 0)
+	instructionLabel.Size = tutorialConfig.InstructionText.Size
+	instructionLabel.Position = tutorialConfig.InstructionText.Position
+	instructionLabel.BackgroundColor3 = tutorialConfig.InstructionText.BackgroundColor
+	instructionLabel.BackgroundTransparency = tutorialConfig.InstructionText.BackgroundTransparency
+	instructionLabel.BorderSizePixel = 0
+	instructionLabel.TextColor3 = tutorialConfig.InstructionText.TextColor
+	instructionLabel.TextStrokeTransparency = 0.65
+	instructionLabel.TextScaled = false
+	instructionLabel.TextSize = 18
+	instructionLabel.Font = Enum.Font.GothamBold
+	instructionLabel.TextWrapped = true
+	instructionLabel.Text = ""
+	instructionLabel.Visible = false
+	instructionLabel.ZIndex = 41
+	instructionLabel.Parent = overlayFrame
+
+	local instructionCorner = Instance.new("UICorner")
+	instructionCorner.CornerRadius = UDim.new(0, 12)
+	instructionCorner.Parent = instructionLabel
+
+	local arrowContainer = Instance.new("Frame")
+	arrowContainer.Name = "ArrowContainer"
+	arrowContainer.Size = UDim2.fromScale(1, 1)
+	arrowContainer.BackgroundTransparency = 1
+	arrowContainer.Visible = false
+	arrowContainer.ZIndex = 42
+	arrowContainer.Parent = overlayFrame
+
+	local tapCatcher = Instance.new("TextButton")
+	tapCatcher.Name = "TutorialTapCatcher"
+	tapCatcher.Size = UDim2.fromScale(1, 1)
+	tapCatcher.BackgroundTransparency = 1
+	tapCatcher.Text = ""
+	tapCatcher.Visible = false
+	tapCatcher.ZIndex = 43
+	tapCatcher.Parent = overlayFrame
+
+	local bubbleGui = Instance.new("BillboardGui")
+	bubbleGui.Name = "TutorialBubbleGui"
+	bubbleGui.AlwaysOnTop = true
+	bubbleGui.Enabled = false
+	bubbleGui.LightInfluence = 0
+	bubbleGui.Size = tutorialConfig.Bubble.Size
+	bubbleGui.StudsOffsetWorldSpace = tutorialConfig.Bubble.StudsOffset
+	bubbleGui.Parent = playerGui
+
+	local bubbleFrame = Instance.new("Frame")
+	bubbleFrame.Name = "BubbleFrame"
+	bubbleFrame.Size = UDim2.fromScale(1, 1)
+	bubbleFrame.BackgroundColor3 = tutorialConfig.Bubble.BackgroundColor
+	bubbleFrame.BorderSizePixel = 0
+	bubbleFrame.Parent = bubbleGui
+
+	local bubbleCorner = Instance.new("UICorner")
+	bubbleCorner.CornerRadius = UDim.new(0, 16)
+	bubbleCorner.Parent = bubbleFrame
+
+	local bubbleLabel = Instance.new("TextLabel")
+	bubbleLabel.Name = "BubbleLabel"
+	bubbleLabel.BackgroundTransparency = 1
+	bubbleLabel.Size = UDim2.new(1, -18, 1, -18)
+	bubbleLabel.Position = UDim2.fromOffset(9, 9)
+	bubbleLabel.TextColor3 = tutorialConfig.Bubble.TextColor
+	bubbleLabel.TextStrokeTransparency = 1
+	bubbleLabel.TextScaled = false
+	bubbleLabel.TextSize = 18
+	bubbleLabel.Font = Enum.Font.GothamBold
+	bubbleLabel.TextWrapped = true
+	bubbleLabel.Text = ""
+	bubbleLabel.Parent = bubbleFrame
+
+	local bubblePointer = Instance.new("Frame")
+	bubblePointer.Name = "BubblePointer"
+	bubblePointer.AnchorPoint = Vector2.new(0.5, 0)
+	bubblePointer.Size = UDim2.fromOffset(18, 18)
+	bubblePointer.Position = UDim2.new(0.5, 0, 1, -2)
+	bubblePointer.BackgroundColor3 = tutorialConfig.Bubble.BackgroundColor
+	bubblePointer.BorderSizePixel = 0
+	bubblePointer.Rotation = 45
+	bubblePointer.Parent = bubbleFrame
+
+	local arrowPool = {}
+	local currentStepIndex = 0
+	local currentStep = nil
+	local currentTarget = nil
+	local currentTouchedConnection = nil
+	local currentUiActivatedConnection = nil
+	local tutorialRunning = false
+	local currentStepToken = 0
+	local autoStartConsumed = false
+	local completionSent = false
+
+	local function getOrCreateArrow(index)
+		local arrow = arrowPool[index]
+		if arrow then
+			return arrow
+		end
+
+		if tutorialConfig.ArrowImage ~= nil and tutorialConfig.ArrowImage ~= "" then
+			arrow = Instance.new("ImageLabel")
+			arrow.Image = tutorialConfig.ArrowImage
+			arrow.ScaleType = Enum.ScaleType.Fit
+			arrow.ImageColor3 = tutorialConfig.ArrowColor
+			arrow.ImageTransparency = tutorialConfig.ArrowTransparency
+		else
+			arrow = Instance.new("TextLabel")
+			arrow.Text = tutorialConfig.ArrowText
+			arrow.TextColor3 = tutorialConfig.ArrowColor
+			arrow.TextStrokeColor3 = tutorialConfig.ArrowOutlineColor
+			arrow.TextStrokeTransparency = 0
+			arrow.TextScaled = false
+			arrow.TextSize = 26
+			arrow.Font = Enum.Font.GothamBlack
+			arrow.BackgroundTransparency = 1
+		end
+
+		arrow.Name = "GuideArrow_" .. tostring(index)
+		arrow.AnchorPoint = Vector2.new(0.5, 0.5)
+		arrow.Size = tutorialConfig.ArrowSize
+		arrow.BackgroundTransparency = 1
+		arrow.Visible = false
+		arrow.ZIndex = 42
+		arrow.Parent = arrowContainer
+		arrowPool[index] = arrow
+		return arrow
+	end
+
+	local function hideAllArrows()
+		for _, arrow in ipairs(arrowPool) do
+			arrow.Visible = false
+		end
+	end
+
+	local function disconnectStepConnections()
+		if currentTouchedConnection then
+			currentTouchedConnection:Disconnect()
+			currentTouchedConnection = nil
+		end
+		if currentUiActivatedConnection then
+			currentUiActivatedConnection:Disconnect()
+			currentUiActivatedConnection = nil
+		end
+	end
+
+	local function updateGuideButton()
+		if not guideButton then
+			return
+		end
+
+		guideButton.AutoButtonColor = true
+		guideButton.Active = true
+		guideButton.Text = tutorialConfig.ButtonText
+	end
+
+	local function setBubbleAdornee()
+		bubbleGui.Adornee = getHeadPart()
+	end
+
+	local function showBubble(text, token)
+		local bubbleDuration = tutorialConfig.Bubble.Duration
+		local fadeDuration = tutorialConfig.Bubble.FadeDuration
+		setBubbleAdornee()
+		bubbleLabel.Text = text or ""
+		bubbleGui.Enabled = true
+		bubbleFrame.BackgroundTransparency = 0
+		bubblePointer.BackgroundTransparency = 0
+		bubbleLabel.TextTransparency = 0
+
+		task.delay(math.max(bubbleDuration - fadeDuration, 0), function()
+			if token ~= currentStepToken then
+				return
+			end
+
+			local tweenInfo = TweenInfo.new(fadeDuration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			TweenService:Create(bubbleFrame, tweenInfo, { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(bubblePointer, tweenInfo, { BackgroundTransparency = 1 }):Play()
+			local labelTween = TweenService:Create(bubbleLabel, tweenInfo, { TextTransparency = 1 })
+			labelTween:Play()
+			labelTween.Completed:Connect(function()
+				if token == currentStepToken then
+					bubbleGui.Enabled = false
+				end
+			end)
+		end)
+	end
+
+	local function getCurrentStepTarget(waitForTarget)
+		if currentStep == nil then
+			return nil
+		end
+
+		local resolveTimeout = nil
+		if waitForTarget == true then
+			resolveTimeout = currentStep.ResolveTimeout or tutorialConfig.TargetResolveTimeout
+		end
+
+		if currentStep.CompletionType == "click_ui" then
+			return resolvePath(currentStep.UiTargetPath, resolveTimeout)
+		end
+
+		return resolvePath(currentStep.TargetPath, resolveTimeout)
+	end
+
+	local function stopTutorial()
+		tutorialRunning = false
+		currentStep = nil
+		currentTarget = nil
+		currentStepToken += 1
+		instructionLabel.Visible = false
+		instructionLabel.Text = ""
+		arrowContainer.Visible = false
+		overlayFrame.Visible = false
+		tapCatcher.Visible = false
+		hideAllArrows()
+		disconnectStepConnections()
+		updateGuideButton()
+	end
+
+	local function completeTutorialIfNeeded()
+		if completionSent then
+			return
+		end
+
+		local completedAttributeName = constants.Tutorial.PlayerAttributes.Completed
+		if localPlayer:GetAttribute(completedAttributeName) == true then
+			completionSent = true
+			return
+		end
+
+		if completeTutorialRemote == nil then
+			return
+		end
+
+		completionSent = true
+		local ok, result, err = pcall(function()
+			return completeTutorialRemote:InvokeServer()
+		end)
+		if not ok then
+			warn(("[TutorialGuide] Failed to send completion state: %s"):format(tostring(result)))
+			return
+		end
+
+		if result ~= true then
+			warn(("[TutorialGuide] Completion remote returned failure: %s"):format(tostring(err)))
+		end
+	end
+
+	local beginStep
+
+	local function finishCurrentTutorial()
+		stopTutorial()
+		completeTutorialIfNeeded()
+	end
+
+	local function completeCurrentStep()
+		if not tutorialRunning or currentStep == nil then
+			return
+		end
+
+		local token = currentStepToken + 1
+		currentStepToken = token
+		local completedStep = currentStep
+		disconnectStepConnections()
+		hideAllArrows()
+		arrowContainer.Visible = false
+		tapCatcher.Visible = false
+
+		if type(completedStep.OnCompleted) == "function" then
+			local ok, err = pcall(completedStep.OnCompleted)
+			if not ok then
+				warn(("[TutorialGuide] Step callback failed for %s: %s")
+					:format(tostring(completedStep.Id), tostring(err)))
+			end
+		end
+
+		showBubble(completedStep.CompletionBubbleText or "Good.", token)
+
+		task.delay(tutorialConfig.Bubble.Duration, function()
+			if token ~= currentStepToken then
+				return
+			end
+
+			if currentStepIndex >= #tutorialConfig.Steps then
+				finishCurrentTutorial()
+				return
+			end
+			beginStep(currentStepIndex + 1)
+		end)
+	end
+
+	beginStep = function(stepIndex)
+		currentStepIndex = stepIndex
+		currentStep = tutorialConfig.Steps[stepIndex]
+		currentTarget = nil
+		disconnectStepConnections()
+		currentStepToken += 1
+
+		if currentStep == nil then
+			finishCurrentTutorial()
+			return
+		end
+
+		instructionLabel.Text = currentStep.InstructionText or ""
+		instructionLabel.Visible = instructionLabel.Text ~= ""
+		tapCatcher.Visible = currentStep.CompletionType == "tap_anywhere"
+		arrowContainer.Visible = currentStep.CompletionType == "reach_target" or currentStep.CompletionType == "click_ui"
+
+		currentTarget = getCurrentStepTarget(true)
+		if currentTarget == nil and (currentStep.CompletionType == "reach_target" or currentStep.CompletionType == "click_ui") then
+			warn(("[TutorialGuide] Missing target for step %s (%s)")
+				:format(tostring(currentStep.Id), tostring(currentStep.TargetPath or currentStep.UiTargetPath)))
+		end
+
+		if currentStep.CompletionType == "reach_target" and currentStep.UseTouched == true and currentTarget and currentTarget:IsA("BasePart") then
+			currentTouchedConnection = currentTarget.Touched:Connect(function(hit)
+				local character = localPlayer.Character
+				if hit and character and hit:IsDescendantOf(character) then
+					completeCurrentStep()
+				end
+			end)
+		end
+
+		if currentStep.CompletionType == "click_ui" and currentTarget and currentTarget:IsA("GuiButton") then
+			currentUiActivatedConnection = currentTarget.Activated:Connect(function()
+				completeCurrentStep()
+			end)
+		end
+	end
+
+	local function startTutorial(_reason)
+		if #tutorialConfig.Steps == 0 then
+			warn("[TutorialGuide] Tutorial config has no steps.")
+			return
+		end
+
+		tutorialRunning = true
+		overlayFrame.Visible = true
+		bubbleGui.Enabled = false
+		beginStep(1)
+		updateGuideButton()
+	end
+
+	tapCatcher.Activated:Connect(function()
+		if tutorialRunning and currentStep and currentStep.CompletionType == "tap_anywhere" then
+			completeCurrentStep()
+		end
+	end)
+
+	if guideButton then
+		guideButton.Activated:Connect(function()
+			startTutorial("manual")
+		end)
+	end
+
+	local function tryAutoStart()
+		if autoStartConsumed then
+			return
+		end
+
+		if tutorialConfig.AutoStartOnFirstJoin == false then
+			return
+		end
+
+		local attributes = constants.Tutorial.PlayerAttributes
+		local dataLoaded = localPlayer:GetAttribute(attributes.DataLoaded) == true
+		local shouldAutoStart = localPlayer:GetAttribute(attributes.ShouldAutoStart) == true
+		if not dataLoaded or not shouldAutoStart then
+			return
+		end
+
+		autoStartConsumed = true
+		startTutorial("auto")
+	end
+
+	local completedAttributeName = constants.Tutorial.PlayerAttributes.Completed
+	local dataLoadedAttributeName = constants.Tutorial.PlayerAttributes.DataLoaded
+	local shouldAutoStartAttributeName = constants.Tutorial.PlayerAttributes.ShouldAutoStart
+
+	localPlayer:GetAttributeChangedSignal(completedAttributeName):Connect(updateGuideButton)
+	localPlayer:GetAttributeChangedSignal(dataLoadedAttributeName):Connect(function()
+		updateGuideButton()
+		tryAutoStart()
+	end)
+	localPlayer:GetAttributeChangedSignal(shouldAutoStartAttributeName):Connect(tryAutoStart)
+	localPlayer.CharacterAdded:Connect(setBubbleAdornee)
+
+	local function updateArrows()
+		if not tutorialRunning or currentStep == nil then
+			hideAllArrows()
+			return
+		end
+
+		if currentStep.CompletionType == "tap_anywhere" then
+			hideAllArrows()
+			return
+		end
+
+		currentTarget = getCurrentStepTarget()
+		if not isValidTarget(currentTarget) then
+			hideAllArrows()
+			return
+		end
+
+		local camera = Workspace.CurrentCamera
+		if not camera then
+			hideAllArrows()
+			return
+		end
+
+		local rootPart = getRootPart()
+		if not rootPart then
+			hideAllArrows()
+			return
+		end
+
+		if currentStep.CompletionType == "reach_target" then
+			local targetPosition = getAdorneeWorldPosition(currentTarget)
+			if typeof(targetPosition) ~= "Vector3" then
+				hideAllArrows()
+				return
+			end
+
+			local reachRadius = currentStep.ReachRadius or tutorialConfig.DefaultReachRadius
+			if (rootPart.Position - targetPosition).Magnitude <= reachRadius then
+				completeCurrentStep()
+				return
+			end
+
+			local startScreen, startOnScreen = camera:WorldToViewportPoint(rootPart.Position + Vector3.new(0, 0.4, 0))
+			local targetScreen, targetOnScreen = camera:WorldToViewportPoint(targetPosition + Vector3.new(0, 1.5, 0))
+			if startScreen.Z <= 0 or targetScreen.Z <= 0 then
+				hideAllArrows()
+				return
+			end
+
+			local viewportSize = camera.ViewportSize
+			local padding = 24
+			local startPoint = Vector2.new(
+				math.clamp(startScreen.X, padding, viewportSize.X - padding),
+				math.clamp(startScreen.Y, padding, viewportSize.Y - padding)
+			)
+			local targetPoint = Vector2.new(
+				math.clamp(targetScreen.X, padding, viewportSize.X - padding),
+				math.clamp(targetScreen.Y, padding, viewportSize.Y - padding)
+			)
+
+			if not startOnScreen and not targetOnScreen then
+				hideAllArrows()
+				return
+			end
+
+			local delta = targetPoint - startPoint
+			local distance = delta.Magnitude
+			if distance <= 1 then
+				hideAllArrows()
+				return
+			end
+
+			local angle = math.deg(math.atan2(delta.Y, delta.X))
+			local arrowCount = math.clamp(math.floor(distance / tutorialConfig.ArrowSpacingPixels), 1, tutorialConfig.ArrowMaxCount)
+			for index = 1, arrowCount do
+				local arrow = getOrCreateArrow(index)
+				local alpha = index / (arrowCount + 1)
+				local position = startPoint:Lerp(targetPoint, alpha)
+				arrow.Position = UDim2.fromOffset(position.X, position.Y)
+				arrow.Rotation = angle
+				arrow.Visible = true
+			end
+			for index = arrowCount + 1, #arrowPool do
+				arrowPool[index].Visible = false
+			end
+			return
+		end
+
+		if currentStep.CompletionType == "click_ui" then
+			local targetPoint = getAdorneeWorldPosition(currentTarget)
+			if typeof(targetPoint) ~= "Vector2" then
+				hideAllArrows()
+				return
+			end
+
+			local rootScreen = camera:WorldToViewportPoint(rootPart.Position + Vector3.new(0, 0.4, 0))
+			if rootScreen.Z <= 0 then
+				hideAllArrows()
+				return
+			end
+
+			local startPoint = Vector2.new(rootScreen.X, rootScreen.Y)
+			local delta = targetPoint - startPoint
+			local distance = delta.Magnitude
+			if distance <= 1 then
+				hideAllArrows()
+				return
+			end
+
+			local angle = math.deg(math.atan2(delta.Y, delta.X))
+			local arrowCount = math.clamp(math.floor(distance / tutorialConfig.ArrowSpacingPixels), 1, tutorialConfig.ArrowMaxCount)
+			for index = 1, arrowCount do
+				local arrow = getOrCreateArrow(index)
+				local alpha = index / (arrowCount + 1)
+				local position = startPoint:Lerp(targetPoint, alpha)
+				arrow.Position = UDim2.fromOffset(position.X, position.Y)
+				arrow.Rotation = angle
+				arrow.Visible = true
+			end
+			for index = arrowCount + 1, #arrowPool do
+				arrowPool[index].Visible = false
+			end
+			return
+		end
+
+		hideAllArrows()
+	end
+
+	updateGuideButton()
+	tryAutoStart()
+
+	RunService:BindToRenderStep(
+		constants.Tutorial.RenderStepName .. "_" .. tostring(localPlayer.UserId),
+		Enum.RenderPriority.Last.Value,
+		updateArrows
+	)
+
+	return {
+		startTutorial = startTutorial,
+		stopTutorial = stopTutorial,
+	}
+end
+
+return TutorialGuideBindings

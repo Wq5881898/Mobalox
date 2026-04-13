@@ -346,6 +346,27 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	visionToggleButton.Font = Enum.Font.GothamBold
 	visionToggleButton.Parent = hudGui
 
+	local gameGuideButton = Instance.new("TextButton")
+	gameGuideButton.Name = "GameGuideButton"
+	gameGuideButton.AnchorPoint = Vector2.new(1, 0)
+	gameGuideButton.Size = UDim2.fromOffset(116, 32)
+	gameGuideButton.Position = UDim2.new(1, -14, 0, 12)
+	gameGuideButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	gameGuideButton.BackgroundTransparency = 0.18
+	gameGuideButton.BorderSizePixel = 0
+	gameGuideButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	gameGuideButton.TextStrokeTransparency = 0.6
+	gameGuideButton.TextScaled = false
+	gameGuideButton.TextSize = 14
+	gameGuideButton.Font = Enum.Font.GothamBold
+	gameGuideButton.Text = "Game Guide"
+	gameGuideButton.ZIndex = 20
+	gameGuideButton.Parent = hudGui
+
+	local gameGuideCorner = Instance.new("UICorner")
+	gameGuideCorner.CornerRadius = UDim.new(0, 10)
+	gameGuideCorner.Parent = gameGuideButton
+
 	return {
 		hudGui = hudGui,
 		infoToggleButton = infoToggleButton,
@@ -372,6 +393,7 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 		matchResultBodyLabel = matchResultBodyLabel,
 		matchResultPlayAgainButton = matchResultPlayAgainButton,
 		visionToggleButton = visionToggleButton,
+		gameGuideButton = gameGuideButton,
 	}
 end
 

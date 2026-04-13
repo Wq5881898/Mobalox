@@ -26,6 +26,21 @@ Constants.Remotes = {
 	PlayAbilityFx = "PlayAbilityFx",
 	PlayCombatFx = "PlayCombatFx",
 	MatchEvent = "MatchEvent",
+	RequestCompleteTutorial = "RequestCompleteTutorial",
+}
+
+Constants.Tutorial = {
+	DataStoreName = "TutorialGuideState_v1",
+	StateVersion = 1,
+	AutoStartOnFirstJoin = true,
+	PlayerAttributes = {
+		Completed = "GuideCompleted",
+		DataLoaded = "GuideDataLoaded",
+		ShouldAutoStart = "GuideShouldAutoStart",
+	},
+	RenderStepName = "TutorialGuideArrows",
+	WorkspaceFolderName = "TutorialGuide",
+	StudioTreatAsFirstJoin = true,
 }
 
 Constants.AbilityKeys = {

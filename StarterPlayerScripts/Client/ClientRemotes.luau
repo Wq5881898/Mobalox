@@ -47,6 +47,7 @@ function ClientRemotes.Load(replicatedStorage, constants)
 		playAbilityFx = getRequiredRemote(constants.Remotes.PlayAbilityFx),
 		playCombatFx = getRequiredRemote(constants.Remotes.PlayCombatFx),
 		matchEvent = getRequiredRemote(constants.Remotes.MatchEvent),
+		completeTutorial = getRequiredRemote(constants.Remotes.RequestCompleteTutorial),
 	}
 end
 
