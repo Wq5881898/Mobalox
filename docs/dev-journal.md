@@ -1,4 +1,4 @@
-﻿# Mobalox Dev Journal
+# Mobalox Dev Journal
 
 ## Topic Index
 
@@ -212,7 +212,7 @@ Major Issues Encountered During Split:
 
 Stabilization Decisions That Worked:
 
-- Never trust 鈥渋t compiles once鈥? require repeated create/leave/close/open loops.
+- Never trust "it compiles once"; require repeated create/leave/close/open loops.
 - For each split step:
   - move code
   - immediately rebind call sites
@@ -231,9 +231,9 @@ Final Result:
 
 Reflection / Lessons Learned:
 
-- Splitting a live gameplay script is not only a 鈥渃ode movement鈥?task; it is a state-machine migration task.
+- Splitting a live gameplay script is not only a "code movement" task; it is a state-machine migration task.
 - Most high-cost bugs were sequencing bugs, not algorithm bugs.
-- 鈥淔orward-declare + later assign鈥?can silence one problem but create type noise; prefer deterministic construction order.
+- "Forward-declare + later assign" can silence one problem but create type noise; prefer deterministic construction order.
 - Avoid mixed ownership during migration: one behavior must have one owner at any given commit.
 - For Roblox + sync workflow, prioritize behavior evidence and logs first; do not over-index on sync suspicion.
 - Keep a permanent migration rule:
@@ -1680,7 +1680,7 @@ What was implemented:
 Lessons learned:
 
 - if towers and bases are both defensive structures, they need the same aggro language or the combat space feels arbitrary
-- once aggro exists, most 鈥渢argeting feels messy鈥?problems become parameter tuning instead of structural rewrites
+- once aggro exists, most "targeting feels messy" problems become parameter tuning instead of structural rewrites
 
 ### Milestone - HUD, Skill Upgrades, Lane Clash, And Base Win State
 
@@ -2014,77 +2014,77 @@ Lessons learned:
 - spawn healing should be written as an explicit zone rule, not an implicit "close enough to center" rule, because level geometry and player expectation are area-based
 ## Wave Spawn Formation Note
 
-- 鐜拌薄锛?
-  - 鎯宠瀹炵幇鈥滃厛鍒蜂袱涓繎鎴橈紝寤惰繜鍚庡啀鍒蜂袱涓繙绋嬧€濓紝浣嗕綋鎰熶笂涓€鐩村儚鍥涗釜鍏靛悓鏃跺埛鍑恒€?
-  - 鍗充娇寤惰繜閫昏緫鐢熸晥锛屼袱涓悓娉㈡灏忓叺涔熷彲鑳戒笉鏄苟鎺掞紝鑰屾槸鍓嶅悗閿欏紑銆?
+- Symptom:
+  - The intended behavior was "spawn two melee minions first, then spawn two ranged minions after a delay", but in practice it kept feeling like all four minions appeared at the same time.
+  - Even when the delay logic worked, the two minions within the same wave could still appear front-to-back instead of side-by-side.
 
-- 鏍瑰洜锛?
-  - 闂鍒嗘垚涓ゅ眰锛屼笉鑳芥贩鐫€鏀癸細
-  - 绗竴灞傛槸娉㈡璋冨害锛氭槸鍚︾湡鐨勬妸杩戞垬娉㈠拰杩滅▼娉㈡媶鎴愪袱涓嫭绔嬭皟鐢ㄣ€?
-  - 绗簩灞傛槸鍑虹敓鐐规湞鍚戯細鍚屼竴娉袱涓叺鐨勨€滃睍寮€杞粹€濆鏋滃彇閿欙紝浼氱湅璧锋潵涓嶆槸骞舵帓銆?
+- Root cause:
+  - The issue had two separate layers and they could not be debugged as one mixed problem:
+  - The first layer was wave scheduling: whether melee and ranged sub-waves were actually split into two separate spawn calls.
+  - The second layer was spawn orientation: if the lateral expansion axis for two minions in the same wave was chosen incorrectly, they would not look parallel even when the timing was correct.
 
-- 杩欐鏀跺彛鏂瑰紡锛?
-  - 鍒峰叺鏀规垚涓ゆ寮忥細
-    - 鍏堝埛涓や釜杩戞垬
-    - `1s` 鍚庡啀鍒蜂袱涓繙绋?
-  - 鍚屾尝娆′袱涓叺鐨勫苟鎺掑睍寮€杞存敼涓烘寜 `spawnPart.CFrame.LookVector` 澶勭悊銆?
+- Final fix applied in this pass:
+  - Wave spawning was converted into a two-phase sequence:
+    - spawn the two melee minions first
+    - spawn the two ranged minions `1s` later
+  - The side-by-side expansion axis for the two minions in the same wave was changed to follow `spawnPart.CFrame.LookVector`.
 
-- 缁忛獙锛?
-- 鍏电嚎鎺掑竷闂涓嶈鍚屾椂鏀光€滈槦褰㈢畻娉曘€佸埛鍏甸『搴忋€佹湞鍚戣酱銆佸欢杩熸椂闂粹€濄€?
-- 鍏堢‘璁ゅ欢杩熸槸鍚︾湡鐨勭敓鏁堬紝鍐嶅崟鐙慨灞曞紑杞淬€?
-- 濡傛灉绾㈡柟瀵广€佽摑鏂逛笉瀵癸紝浼樺厛鎬€鐤戞槸 `Spawn` 鏈濆悜鍜屽亸绉昏酱涓嶅尮閰嶏紝鑰屼笉鏄埛鍏垫暟閲忔垨鍏电閫昏緫閿欒銆?
+- Lesson:
+- Do not change formation math, spawn order, orientation axis, and delay timing all at once when debugging lane spacing.
+- First verify whether the delay is really working, then fix the expansion axis separately.
+- If Red looks correct but Blue does not, suspect a mismatch between `Spawn` orientation and offset axis before suspecting minion count or minion-type logic.
 
 ## Combat / Base Targeting Hotfix
 
-- 瀹￠槄鏀跺彛鍚庝慨浜嗕袱鏉＄湡瀹炲€煎緱鏀剁揣鐨勯棶棰樸€?
+- A focused post-review pass tightened two real issues that were worth fixing immediately.
 
 - `BaseService`
-  - 鐜拌薄锛?
-    - 鍩哄湴鏀诲嚮鐩爣鍒嗘敮閲岋紝鍓嶉潰鎺掗櫎浜嗘晫鏂硅嫳闆勫拰鐜╁鑻遍泟鍚庯紝鍓╀笅鐨勫璞′細鐩存帴璧?`MinionService.ApplyDamage(...)`銆?
-  - 椋庨櫓锛?
-    - 杩欎細鎶娾€滀换浣曞叾浠?BasePart鈥濋兘褰撴垚灏忓叺澶勭悊锛屽垎鏀繃瀹姐€?
-  - 淇硶锛?
-    - 鍩哄湴鐜板湪鍙細鍦?`target.Name` 鏄庣‘鏄皬鍏靛悕鏃讹紝鎵嶈皟鐢?`MinionService.ApplyDamage(...)`銆?
+  - Symptom:
+    - In the base attack target branch, after excluding enemy heroes and player heroes, the remaining object would be sent directly to `MinionService.ApplyDamage(...)`.
+  - Risk:
+    - That made the branch too broad and effectively treated any other `BasePart` as a minion.
+  - Fix:
+    - The base now calls `MinionService.ApplyDamage(...)` only when `target.Name` clearly matches a minion target name.
 
 - `CombatService`
-  - 鐜拌薄锛?
-    - `isLockedTargetOnAbilityPath()` 鍘熷厛鍐欐浣跨敤 `Q` 鐨?`AbilityVisuals` 鍙傛暟鏉ョ畻鎶€鑳借矾寰勯暱搴︺€?
-  - 椋庨櫓锛?
-    - 褰撳墠鏈繀绔嬪埢鎶ラ敊锛屼絾瀵瑰鎶€鑳界郴缁熶笉閫氱敤锛岃€屼笖渚濊禆纭紪鐮?`Q`銆?
-  - 淇硶锛?
-    - 鐜板湪鏀规垚鎸変紶鍏ョ殑 `abilityKey` 璇诲彇瀵瑰簲鐨?`AbilityVisuals[abilityKey]`銆?
-    - 濡傛灉璇ユ妧鑳芥病鏈?`StepDistance / StepCount` 閰嶇疆锛屽氨鐩存帴杩斿洖 `false`锛屼笉鍐嶅亣璁?`Q` 涓€瀹氬瓨鍦ㄣ€?
+  - Symptom:
+    - `isLockedTargetOnAbilityPath()` was hardcoded to use the `Q` entry in `AbilityVisuals` to calculate skill path length.
+  - Risk:
+    - This might not fail immediately, but it was not suitable for a multi-skill system and depended on a hardcoded `Q` path.
+  - Fix:
+    - It now reads the matching `AbilityVisuals[abilityKey]` entry based on the incoming `abilityKey`.
+    - If the skill has no `StepDistance / StepCount` configuration, it now returns `false` directly instead of assuming `Q` always exists.
 
 ## EnemyHero Minion Skill Hotfix
 
-- 鐜拌薄锛?
-  - 鏁屾柟 AI 鑻遍泟鑳芥甯稿鐜╁鏀炬妧鑳姐€?
-  - 浣嗗湪鎺ㄧ嚎鏃朵笉浼氬绾㈡柟灏忓叺鏀炬妧鑳斤紝鏃ュ織閲屼篃娌℃湁 `EnemyHero used Q/E on minion ...`銆?
+- Symptom:
+  - Enemy AI heroes could cast skills on player targets normally.
+  - But while pushing lanes they would not cast skills on Red minions, and logs also showed no `EnemyHero used Q/E on minion ...` entries.
 
-- 瀹规槗璇垽鐨勬柟鍚戯細
-  - 涓€寮€濮嬪緢鍍忔槸鈥滄妧鑳借窛绂讳笉澶熲€濃€滄帹绾跨姸鎬佹病杩涒€濃€滄妧鑳戒紭鍏堢骇琚櫘鏀绘姠鎺夆€濄€?
-  - 杩欎簺閮藉彲鑳藉奖鍝嶄綋鎰燂紝浣嗕笉鏄繖娆＄殑鐪熸鏍瑰洜銆?
+- Easy false leads:
+  - At first it looked like a simple "skill range too short", "lane push state never entered", or "basic attacks kept stealing priority from abilities" issue.
+  - Those could affect feel, but they were not the real cause this time.
 
-- 鐪熸鏍瑰洜锛?
-  - `EnemyHeroService` 閲屽灏忓叺鏅敾/鎶€鑳界殑閫昏緫锛屼竴鐩村湪鐩存帴浣跨敤 `MinionService`銆?
-  - 浣嗘ā鍧楀唴閮ㄥ疄闄呬笂娌℃湁鎸佹湁 `MinionService` 鐨勫紩鐢ㄣ€?
-  - 缁撴灉灏辨槸锛?
-    - 鏅敾瀵瑰叺鍒嗘敮涓嶇ǔ瀹?
-    - `tryUseAbilityAgainstMinion()` 涓€寮€濮嬪氨鍥犱负娌℃湁 `MinionService` 鐩存帴杩斿洖 `false`
-    - 鎵€浠?AI 鐪嬭捣鏉ュ儚鈥滄案杩滀笉浼氬灏忓叺鏀炬妧鑳解€?
+- Real root cause:
+  - `EnemyHeroService` was directly using `MinionService` in the logic for minion basic attacks and minion-targeted skills.
+  - But the module did not actually hold a valid `MinionService` reference internally.
+  - As a result:
+    - minion basic attack branches were unstable
+    - `tryUseAbilityAgainstMinion()` returned `false` immediately because `MinionService` was missing
+    - the AI therefore looked like it would never cast skills on minions
 
-- 淇硶锛?
-  - 涓嶅湪 `EnemyHeroService` 椤跺眰鐩存帴 `require(MinionService)`锛岄伩鍏嶅惊鐜緷璧栥€?
-  - 鏀规垚閫氳繃 `BindDependencies()` 娉ㄥ叆锛?
+- Fix:
+  - Do not `require(MinionService)` directly at the top of `EnemyHeroService`, to avoid circular dependency.
+  - Inject it through `BindDependencies()` instead:
     - `HeroService`
     - `TowerService`
     - `MinionService`
-  - 妯″潡鍐呴儴缁熶竴鏀圭敤 `minionServiceRef`
-    - 瀵瑰皬鍏垫櫘鏀?
-    - 瀵瑰皬鍏垫妧鑳戒激瀹?
+  - Use `minionServiceRef` consistently inside the module:
+    - for minion basic attacks
+    - for minion skill damage
 
-- 缁忛獙锛?
-  - 褰?AI 鈥滃涓€绫荤洰鏍囪兘鎵撱€佸鍙︿竴绫荤洰鏍囧畬鍏ㄤ笉鐢熸晥鈥濇椂锛屽厛鏌ユ槸涓嶆槸鐩爣鏈嶅姟寮曠敤娌℃帴涓娿€?
+- Lesson:
+  - When AI can hit one target class but completely fails against another, first verify whether the target service reference was actually wired in.
 
 ## Pre-Match Team Selection Slice
 
@@ -2107,87 +2107,86 @@ Lessons learned:
   - no AI slot fill yet
   - no mode-selection UI yet
   - no full red/blue combat-rule refactor yet
-  - 涓嶈鍙洴琛屼负鐘舵€佹満鍜屾妧鑳藉喎鍗达紝鏈嶅姟渚濊禆鏈敞鍏ヤ篃浼氳〃鐜版垚鈥淎I 鍐崇瓥閿欎簡鈥濄€?
+  - do not focus only on behavior state machines and cooldowns; a missing service dependency can also look like "the AI decision logic is wrong"
 
 ## Neutral Spawn And Team-Aware Aggro Hotfix
 
-- 閫夎竟闃舵瑙掕壊鍑虹敓鐐规敼涓?`Workspace.Spawns.NeutralSpawn`銆?
-- 鐜╁鐐?`Join Red / Join Blue` 鏃讹紝鍙褰?`SelectedTeam / TeamSide`锛屼笉鍐嶇珛鍒讳紶閫佸埌绾㈣摑鍑虹敓鐐广€?
-- 10 绉掗€夎竟缁撴潫銆侀樀钀ラ攣瀹氬悗锛屾墠缁熶竴浼犻€佸埌锛?
+- During the team-selection phase, character spawn was changed to `Workspace.Spawns.NeutralSpawn`.
+- When a player clicks `Join Red / Join Blue`, the system now records only `SelectedTeam / TeamSide` and no longer teleports immediately to the faction spawn.
+- After the 10-second selection window ends and teams lock, players are teleported together to:
   - `Red -> RedSpawn`
   - `Blue -> BlueSpawn`
-- 灏忓叺銆佸銆佸熀鍦般€佽摑鏂?AI 鐨勭帺瀹剁洰鏍囪繃婊わ紝鏀规垚鎸?`TeamSide` 鍒ゆ柇锛屼笉鍐嶉粯璁も€滄墍鏈夌湡浜虹帺瀹堕兘鏄孩鏂光€濄€?
-- 杩欐淇鐨勭洿鎺ョ洰鐨勶紝鏄伩鍏嶅嚭鐜帮細
-  - 鐜╁閫変簡钃濇柟
-  - 鍗翠粛鐒惰钃濇柟灏忓叺 / 钃濆 / 钃濆熀鍦?/ 钃濇柟 AI 褰撴垚鏁屼汉鏀诲嚮
-- 杩欎粛鐒跺彧鏄弻杈圭湡浜哄鎴樺墠鐨勫吋瀹瑰眰锛?
-  - 鍏堜慨鏁屾垜璇嗗埆鍜屽嚭鐢熺偣
-  - 瀹屾暣鍙岃竟鎴樻枟瑙勫垯閲嶆瀯浠嶇劧鏄悗缁?slice
+- Minion, tower, base, and Blue-side AI target filtering for players now checks `TeamSide` instead of assuming all real players are on Red.
+- The direct purpose of this fix was to prevent cases where:
+  - a player selected Blue
+  - but was still attacked as an enemy by Blue minions, Blue towers, the Blue base, or Blue-side AI
+- This was still only a compatibility layer before full two-side real-player combat:
+  - first fix enemy/friendly recognition and spawn routing
+  - full two-side combat rule refactoring remains a later slice
 
 ## MatchService / Unit Identity Slice
 
-- 鏂板 `MatchService`锛屾妸璧涘墠閫夎竟銆侀樀钀ラ攣瀹氥€佺帺瀹?roster 鍜?AI 妲戒綅韬唤闆嗕腑鍒颁竴灞傘€?
-- 鐜板湪姣忎釜鐪熶汉鐜╁閮戒細鏈夌ǔ瀹氳韩浠藉瓧娈碉細
+- Added `MatchService` to centralize pre-match team selection, team lock, player roster state, and AI slot identity into one layer.
+- Every real player now has stable identity fields:
   - `UnitId`
   - `ControllerType = Player`
   - `UnitTeam`
   - `UnitHeroArchetype`
-- AI 涔熸敼鎴愬浐瀹氭Ы浣嶏細
+- AI was also moved to fixed slots:
   - `UnitId = AI_1`
   - `ControllerType = AI`
   - `Team`
   - `HeroArchetype`
-- 鍏抽敭鍘熷垯鏀规垚锛?
-  - 闃佃惀鍜?AI 韬唤鍦ㄨ禌鍓嶉攣瀹氬悗缁熶竴纭畾
-  - 鍚庣画鍑虹敓鐐广€侀噸鐢熴€丄I 闃佃惀璇诲彇銆佹晫鎴戝垽鏂兘浼樺厛璧?`MatchService`
-- 杩欎竴姝ョ殑鐩殑涓嶆槸涓€娆℃€ч噸鍐欏叏閮ㄦ垬鏂楃郴缁燂紝鑰屾槸鍏堝缓绔嬬粺涓€韬唤婧愶紝閬垮厤缁х画鍦ㄥ悇鏈嶅姟閲屾暎钀?`SelectedTeam / TeamSide / 榛樿绾㈣摑` 鐨?patch 鍒ゆ柇銆?
+- Core rule updated to:
+  - team and AI identity are finalized after pre-match lock
+  - later spawn routing, respawn, AI team reads, and enemy/friendly checks all prefer `MatchService`
+- The goal of this step was not to rewrite the entire combat system in one pass. It was to establish a unified identity source so the project could stop scattering `SelectedTeam / TeamSide / default Red-Blue` patch logic across services.
 
 ## Team Debugging Lesson
 
-- 鐜拌薄锛?
-  - AI 鍑虹敓鐐瑰凡缁忔寜闃佃惀淇浜嗭紝浣嗚涓哄拰闃插尽濉斾粐鎭ㄤ粛鐒跺儚鍦ㄦ寜鍙︿竴杈归樀钀ヨ窇銆?
+- Symptom:
+  - AI spawn routing had already been corrected by faction, but behavior and tower aggro still looked as if they were running under the opposite team.
 
-- 杩欐鏈夋晥鐨勫仛娉曪細
-  - 涓嶅啀缁х画鍑幇璞＄寽娴嬨€?
-  - 鐩存帴鍦ㄥ叧閿摼璺笂鍔犳湇鍔＄鏃ュ織锛?
-    - AI 鍑虹敓/閲嶇敓鏃舵渶缁堝啓鍏ョ殑 `TeamSide`
-    - AI 鎺ㄧ嚎鏃惰鍒扮殑 team銆佹晫鏂瑰叺銆佽窡闅忓叺
-    - 濉斿湪鏌ヨ AI 鏄惁搴旇繘浠囨仺琛ㄦ椂鐨?requester team / AI team
+- What actually worked in this pass:
+  - Stop guessing from surface behavior.
+  - Add server-side logs directly along the critical chain:
+    - final `TeamSide` written when AI spawns or respawns
+    - team, enemy minion, and followed minion values read during AI lane push
+    - requester team / AI team values used when towers decide whether AI should enter the aggro list
 
-- 缁撴灉锛?
-  - 鏃ュ織鍑嗗杩囩▼涓『鎵嬫毚闇插嚭涓€鏉＄湡瀹?bug锛?
-    - 绾㈠鏌ヨ AI 鏃讹紝鎶?`requestingTeamName` 閿欎紶鎴愪簡 `Blue`
-    - 浼氱洿鎺ユ薄鏌撯€滅孩濉旀槸鍚︽妸钃濇柟 AI 褰撴晫浜衡€濊繖鏉″垽鏂?
+- Result:
+  - During log preparation, one real bug surfaced immediately:
+    - when Red tower queried AI, `requestingTeamName` was mistakenly passed as `Blue`
+    - that directly corrupted the "does Red tower treat Blue AI as an enemy" decision
 
-- 缁忛獙锛?
-  - 鏁屾垜鍒ゆ柇闂涓€鏃﹁法浜嗏€滃嚭鐢熴€佽涓恒€佷粐鎭ㄢ€濆鏉￠摼锛屼笉瑕佺户缁彧鐪嬪崟鐐圭幇璞°€?
-  - 鍏堟妸锛?
-    - 韬唤鍐欏叆鐐?
-    - 琛屼负璇诲彇鐐?
-    - 鏀诲嚮/浠囨仺璇诲彇鐐?
-    涓夊眰鏃ュ織鎵撻綈銆?
-  - 寰堝鏃跺€欑湡姝ｇ殑 bug 涓嶅湪浣犳€€鐤戠殑涓婚摼璺紝鑰屾槸鍦ㄦ梺杈逛竴涓弬鏁颁紶鍙嶃€侀樀钀?requester 浼犻敊杩欑灏忛敊璇笂銆?
+- Lesson:
+  - Once enemy/friendly bugs span multiple chains such as spawn, behavior, and aggro, stop staring at a single symptom.
+  - Log all three layers first:
+    - identity write points
+    - behavior read points
+    - attack / aggro read points
+  - Many times the real bug is not in the main chain you suspect, but in a nearby parameter flip such as a reversed requester team.
 
 ## High-Impact Bugfix: Red Tower Requester Team Was Reversed
 
-- 鐪熷疄闂锛?
-  - 绾㈠鍦ㄦ煡璇?`EnemyHeroService.GetClosestEnemyHero(...)` 鏃讹紝
-  - `requestingTeamName` 閿欎紶鎴愪簡 `Blue`锛?
-  - 鑰屼笉鏄?`Red`銆?
+- Actual issue:
+  - When Red tower called `EnemyHeroService.GetClosestEnemyHero(...)`,
+  - `requestingTeamName` was incorrectly passed as `Blue`,
+  - instead of `Red`.
 
-- 涓轰粈涔堝奖鍝嶅緢澶э細
-  - 杩欎笉鏄竴涓眬閮ㄦ樉绀洪棶棰橈紝鑰屾槸鐩存帴姹℃煋浜嗏€滅孩濉旀妸璋佸綋鏁屼汉鈥濈殑鏍瑰垽鏂€?
-  - 浼氬鑷达細
-    - 绾㈠瀵?AI 鐨勬晫鎴戣瘑鍒紓甯?
-    - 鍚庣画浠囨仺銆佹敾鍑汇€佽涓鸿瀵熼兘琚甫鍋?
-    - 鎺掓煡鏃跺緢瀹规槗璇互涓烘槸 AI 闃佃惀銆佸嚭鐢熺偣銆佹帹绾块€昏緫閿欎簡
+- Why the impact was large:
+  - This was not a local display issue. It directly polluted the root decision for "who Red tower considers an enemy".
+  - It could cause:
+    - incorrect enemy/friendly recognition for AI from Red tower
+    - downstream aggro, attack, and behavior observations to all become misleading
+    - debugging to falsely focus on AI faction, spawn logic, or lane push logic
 
-- 淇锛?
-  - 鎶婄孩濉旇姹?AI 鐩爣鏃剁殑 requester team 鏀瑰洖 `Red`銆?
+- Fix:
+  - Change the requester team back to `Red` when Red tower queries AI targets.
 
-- 缁忛獙锛?
-  - 闃佃惀绯荤粺閲岋紝涓€涓?requester team / target team 鐨勫弬鏁颁紶鍙嶏紝褰卞搷浼氶潪甯稿ぇ銆?
-  - 杩欑 bug 鐨勫嵄瀹充笉浜氫簬涓婚€昏緫鍐欓敊锛屽洜涓哄畠浼氭妸鏁存潯鏁屾垜鍒ゆ柇閾鹃兘鈥滄倓鎮勫甫姝€濄€?
+- Lesson:
+  - In a team system, reversing a requester team / target team parameter can have outsized impact.
+  - The damage is comparable to breaking primary gameplay logic, because it quietly bends the entire enemy/friendly decision chain.
 
 ## 2026-03-21 Work Summary
 
@@ -2349,7 +2348,7 @@ Lessons learned:
 - Key debugging lessons from this slice:
   - If AI reaches the tower but refuses to attack, check siege-entry conditions and structure edge-distance before touching high-level strategy.
   - If AI is oscillating at tower edge, do not immediately blame state priority; first verify whether movement and attack ranges are measured against structure center or structure edge.
-  - If AI seems to 鈥渄isappear鈥? confirm whether it actually died or simply retreated beyond player view and resumed wave logic off-screen.
+  - If AI seems to "disappear", confirm whether it actually died or simply retreated beyond player view and resumed wave logic off-screen.
 
 - Outcome:
   - AI now shows much more reasonable tower respect.
@@ -2372,7 +2371,7 @@ Lessons learned:
   - Minions re-scanned too frequently.
   - They had almost no target stickiness.
   - They could prefer enemy minions even when an enemy hero was right in front of them.
-  - They lacked a proper 鈥渞ecent attacker鈥?response model.
+  - They lacked a proper "recent attacker" response model.
 
 - System changes:
   - Reduced target re-scan cadence from the old high-frequency loop to a slower decision interval.
@@ -2406,7 +2405,7 @@ Lessons learned:
     - distance weighting
 
 - Design lesson:
-  - 鈥淗ero should be higher priority than minion鈥?is not enough by itself.
+  - "Hero should be higher priority than minion" is not enough by itself.
   - A usable lane aggro system also needs:
     - lock duration
     - switch cost
@@ -2862,7 +2861,7 @@ Lessons learned:
 
 - Conclusion:
   - Empty-room delayed destroy (60s) is functioning end-to-end.
-  - Previously observed 鈥渞ooms not destroyed鈥?issue is closed for this build.
+  - Previously observed "rooms not destroyed" issue is closed for this build.
 
 - Practical experience:
   - To judge destroy correctness, always verify this chain in order:
@@ -2995,7 +2994,7 @@ Lessons learned:
       - minion pressure
       - tower damage timestamp
       - siege support timestamp
-    - prevents one AI鈥檚 pressure/recall/state from polluting others.
+    - prevents one AI's pressure/recall/state from polluting others.
   - State-machine correctness restored:
     - state evaluation now anchored to current `heroPart`, not global singleton assumptions.
   - Damage-notify precision:
@@ -3544,7 +3543,7 @@ Files:
 - `ServerScriptService/game/EnemyHeroService.luau`
 - `StarterPlayerScripts/Client/ClientMain.local.luau`
 
-## 2026-03-28 ClientMain 鎷嗗垎鍏ㄨ繃绋?+ 鏈疆缂洪櫡淇鏀跺彛
+## 2026-03-28 ClientMain Split Completion + Current Defect Cleanup Closure
 
 Date:
 
@@ -3552,54 +3551,54 @@ Date:
 
 Goal:
 
-- 瑙ｅ喅 `ClientMain.local.luau` 浣撻噺杩囧ぇ瀵艰嚧鐨?Luau 鏈湴瀵勫瓨鍣ㄤ笂闄愰闄╋紙`exceeded limit 200`锛夈€?
-- 鍦ㄤ笉鏀瑰彉鐜╂硶琛屼负鐨勫墠鎻愪笅锛岄檷浣庡鎴风椤跺眰灞€閮ㄥ彉閲忔暟閲忋€侀檷浣庤€﹀悎骞舵彁鍗囧彲缁存姢鎬с€?
-- 鏀跺彛杩戞湡鎴樻枟涓庡紩瀵肩浉鍏崇己闄凤紝淇濊瘉 Phase 5 鍚庣画鏈哄埗寮€鍙戠ǔ瀹氥€?
+- Reduce the Luau local register pressure caused by the size of `ClientMain.local.luau` (`exceeded limit 200`).
+- Lower the number of top-level client locals, reduce coupling, and improve maintainability without changing gameplay behavior.
+- Close recent combat and guidance-related defects so later Phase 5 work can continue on a stable base.
 
-Client 鎷嗗垎鍏ㄨ繃绋嬶紙鎸夎惤鍦伴『搴忥級:
+Client split sequence (in execution order):
 
-1. HUD 瑙嗗浘鑱岃矗涓嬫矇
-- 鏂板 `ClientHudViewBindings.luau`锛岀敱妯″潡鍐呴儴鍒涘缓 `CombatHud ScreenGui`锛宍ClientMain` 浠呮帴鏀?view銆?
-- 鍘婚櫎 `ClientMain` 鐩存帴鏋勯€?HUD 鏍硅妭鐐圭殑鑱岃矗锛屽噺灏?UI 鏋勫缓鍣煶銆?
+1. HUD view responsibility extraction
+- Added `ClientHudViewBindings.luau`, which creates the `CombatHud ScreenGui` inside the module, while `ClientMain` only receives the view.
+- Removed direct HUD root construction responsibility from `ClientMain`, reducing UI construction noise.
 
-2. HUD 瀛愭ā鍧楁媶鍒?
-- 鏂板 `HudBarsBindings.luau`锛欻P/MP 涓庢瘮璧涜鏃舵潯鍒涘缓涓庡紩鐢ㄩ泦涓鐞嗐€?
-- 鏂板 `CombatActionButtonsBindings.luau`锛欰/T/Recall 绛夋垬鏂楁寜閽垱寤洪泦涓鐞嗐€?
-- 鏂板 `HeroHealthWatcherBindings.luau`锛氭湰鍦拌嫳闆勮钃濆睘鎬х洃鍚粦瀹氶泦涓鐞嗐€?
-- 鏂板 `BillboardBindings.luau`锛氬ご椤惰钃濇潯/鐘舵€佹枃鏈帶鍒跺櫒妯″潡鍖栥€?
+2. HUD submodule split
+- Added `HudBarsBindings.luau` to centralize HP/MP and match timer bar creation and references.
+- Added `CombatActionButtonsBindings.luau` to centralize combat button creation such as A/T/Recall.
+- Added `HeroHealthWatcherBindings.luau` to centralize local hero HP/MP attribute watch bindings.
+- Added `BillboardBindings.luau` to modularize overhead HP/MP bars and status text control.
 
-3. 鎴块棿闈㈡澘绯荤粺鎷嗗垎
-- 鏂板 `RoomPanelViewBindings.luau`锛氭埧闂撮潰鏉?UI 鏋勫缓銆?
-- 鏂板 `RoomPanelRuntimeBindings.luau`锛氭寜閽笌杩滅▼浜嬩欢缁戝畾銆?
-- 鏂板 `RoomRuntimeContext.luau`锛氭埧闂寸姸鎬佷笌鎺у埗鍣ㄤ笂涓嬫枃锛坰tate/controller/refresh/bind锛夎仛鍚堛€?
-- `ClientMain` 鏀逛负閫氳繃 `roomRuntime` 璁块棶 `state` 涓庡埛鏂版帴鍙ｏ紝鍑忓皯鏁ｈ惤鐘舵€佸彉閲忋€?
+3. Room panel system split
+- Added `RoomPanelViewBindings.luau` for room panel UI construction.
+- Added `RoomPanelRuntimeBindings.luau` for button and remote-event binding.
+- Added `RoomRuntimeContext.luau` to aggregate room state and controller context (`state/controller/refresh/bind`).
+- `ClientMain` now accesses room `state` and refresh interfaces through `roomRuntime`, reducing scattered state variables.
 
-4. 杩滅▼寮曠敤鏀舵暃
-- 鏂板 `ClientRemotes.luau`锛岀粺涓€鍔犺浇瀹㈡埛绔墍闇€ RemoteEvent/RemoteFunction銆?
-- `ClientMain` 涓嶅啀缁存姢澶ч噺鍒嗘暎 `WaitForChild(...)` 椤跺眰寮曠敤銆?
+4. Remote reference consolidation
+- Added `ClientRemotes.luau` to load all client-side `RemoteEvent` / `RemoteFunction` references in one place.
+- `ClientMain` no longer maintains a large number of top-level scattered `WaitForChild(...)` references.
 
-5. 椤跺眰 local 闄嶈浇锛堝瘎瀛樺櫒椋庨櫓娌荤悊锛?
-- 灏?`heroHelpers/targetingHelpers/groundTargetingHelpers/visionHelpers/hudHelpers` 鐨勫ぇ閲忚В鏋?local 鍥炴敹涓鸿〃璁块棶銆?
-- `ClientMain` 椤跺眰 local 琛屾暟杩涗竴姝ヤ笅闄嶏紙鏈疆宸查檷鍒版洿瀹夊叏鍖洪棿锛夛紝闄嶄綆鍐嶆瑙﹀彂 200 瀵勫瓨鍣ㄤ笂闄愭鐜囥€?
+5. Top-level local reduction (register-risk mitigation)
+- Reclaimed many destructured locals from `heroHelpers/targetingHelpers/groundTargetingHelpers/visionHelpers/hudHelpers` back into table-based access.
+- Top-level local count in `ClientMain` dropped further into a safer range, lowering the chance of hitting the 200-register limit again.
 
-鏈疆缂洪櫡淇:
+Defect fixes in this pass:
 
-1. BOM 缂栫爜瀵艰嚧妯″潡鍔犺浇澶辫触锛圲+FEFF锛?
-- 鐥囩姸: `Expected identifier ... got Unicode character U+feff`
-- 褰卞搷: `StatusService` 鎴?`ClientHudViewBindings` 鍔犺浇澶辫触锛岃繛甯?`RequestCastAbility` infinite yield銆?
-- 澶勭悊: 鍘婚櫎鏂囦欢 BOM锛岀粺涓€鏀逛负鏃?BOM UTF-8 淇濆瓨锛涜ˉ鍏呮帓鏌ユ墜娈碉紙棣栧瓧鑺傛鏌ワ級銆?
+1. BOM encoding caused module load failure (`U+FEFF`)
+- Symptom: `Expected identifier ... got Unicode character U+feff`
+- Impact: `StatusService` or `ClientHudViewBindings` failed to load, which also caused `RequestCastAbility` infinite yield.
+- Fix: remove BOM and save consistently as UTF-8 without BOM; document byte-level inspection as a troubleshooting method.
 
-2. DeadMage 寮曞琚€滆鍔ㄦ帹鎸も€濊鎵撴柇
-- 鍘熷洜: 寮曞绉诲姩鎵撴柇鍩轰簬鈥滅浉瀵硅捣鐐逛綅绉昏窛绂烩€濆垽鏂€?
-- 淇: 鏀逛负鈥滀富鍔ㄧЩ鍔ㄨ緭鍏モ€濇墦鏂紙`Humanoid.MoveDirection`锛夛紝琚叺绾?鍗曚綅纰版挒鎺ㄥ紑涓嶅啀璇垽銆?
-- 淇濇寔涓嶅彉: 鐪╂檿銆佽秴璺濄€佹浜?鐩爣涓㈠け浠嶄細鎵撴柇銆?
+2. DeadMage channeling was incorrectly interrupted by passive pushing
+- Cause: channel movement interruption was based on displacement distance from the initial point.
+- Fix: change interruption to depend on active movement input (`Humanoid.MoveDirection`); being pushed by minions or unit collisions no longer causes a false interrupt.
+- Unchanged: stun, excessive distance, death, or target loss still interrupt correctly.
 
-3. 鏅敾 A 涓?T 鐩爣琛屼负閲嶅彔瀵艰嚧浣撻獙娣蜂贡
-- 鐜拌薄: A 浼氶殣寮忓垏鎹㈢洰鏍囪矾寰勶紝鍜屾墜鍔ㄥ垏鎹㈢洰鏍囬€昏緫鍐茬獊銆?
-- 淇: 鏈嶅姟绔敼涓衡€滄湰娆℃敾鍑荤洰鏍囬€夋嫨鈥濓紝涓嶈嚜鍔ㄤ慨鏀归攣瀹氱洰鏍囥€?
-- 鏂拌鍒欙紙宸茶惤鍦帮級:
-  - 閿佸畾鐩爣鍦ㄥ皠绋嬪唴: 鐩存帴鏀诲嚮閿佸畾鐩爣銆?
-  - 閿佸畾鐩爣涓嶅湪灏勭▼鍐? 浼樺厛鏀诲嚮灏勭▼鍐呰嫳闆勶紱鑻ユ棤鑻遍泟鍒欐敾鍑诲皠绋嬪唴闃插尽寤虹瓚锛堝/鍩哄湴锛夛紱鑻ヤ粛鏃犲垯鏀诲嚮灏勭▼鍐呮渶杩戝皬鍏点€?
+3. Basic attack A and target-cycling T overlapped and confused target behavior
+- Symptom: A could implicitly switch target pathing and conflict with manual target-cycling logic.
+- Fix: the server now treats this as "target selection for this attack only" and does not automatically modify the locked target.
+- New rule now in production:
+  - If the locked target is in range, attack the locked target directly.
+  - If the locked target is out of range, prioritize an in-range hero; if none exists, attack an in-range defensive structure (tower/base); if none exists, attack the nearest in-range minion.
 
 Files:
 
@@ -3619,11 +3618,11 @@ Files:
 Verification focus:
 
 - Client startup no longer reports `Out of local registers` in `ClientMain`.
-- 鎴块棿闈㈡澘娴佺▼: 鍒涘缓/鍔犲叆/绂诲紑/寮€濮嬩笌鍒锋柊閾捐矾姝ｅ父銆?
-- DeadMage 寮曞鎵撴柇: 涓诲姩绉诲姩鎵撴柇锛岃鍔ㄦ帹鎸や笉鎵撴柇锛岃秴璺?鐪╂檿/姝讳骸姝ｅ父鎵撴柇銆?
-- 鏅敾 A 鐩爣浼樺厛绾х鍚堣鍒欙紝涓斾笉瑙﹀彂闅愬紡閿佸畾鐩爣鍒囨崲銆?
+- Room panel flow remains healthy across create/join/leave/start/refresh chains.
+- DeadMage channel interruption now responds to active movement only; passive pushing no longer interrupts, while distance/stun/death still do.
+- Basic attack A target priority follows the defined rule and does not trigger implicit locked-target switching.
 
-## 2026-03-29 Bugfix: 姝讳骸鍚庡案浣撲粛鍙Е鍙戞櫘鏀?鎶€鑳借姹?
+## 2026-03-29 Bugfix: Corpse State Could Still Trigger Basic Attacks / Skill Requests
 
 Date:
 
@@ -3631,26 +3630,26 @@ Date:
 
 Issue:
 
-- 鐜╁姝讳骸鍚庯紝灏镐綋鐘舵€佷笅浠嶅彲鑳借Е鍙戞櫘鏀伙紙Attack锛変笌鎶€鑳借姹傦紙Q/E/R锛夈€?
-- 鐜拌薄鍖呭惈鈥滃案浣撳嚭鍒€鈥濆拰娼滃湪鎶€鑳介噴鏀捐姹傜┛閫忋€?
+- After player death, the corpse state could still trigger basic attacks (`Attack`) and skill requests (`Q/E/R`).
+- Symptoms included "corpse attack swing" behavior and potential skill-request penetration after death.
 
 Root cause:
 
-- `CombatService` 鏈嶅姟绔姹傚叆鍙ｄ粎鏍￠獙浜?`Character` 涓?`HumanoidRootPart` 鏄惁瀛樺湪銆?
-- 鏈 `Humanoid.Health > 0` 鍋氱‖鎷︽埅锛屽鑷存浜＄姸鎬佽姹備粛鏈夋満浼氳繘鍏ュ悗缁鐞嗛摼璺€?
+- The server request entry points in `CombatService` only validated `Character` and `HumanoidRootPart` existence.
+- There was no hard gate on `Humanoid.Health > 0`, so death-state requests could still reach later handling stages.
 
 Fix:
 
-1. 鏂板缁熶竴娲讳綋鏍￠獙鍑芥暟锛?
+1. Added a unified living-body validation helper:
 - `getLivingHumanoidAndRootPart(character)`
-- 浠呭綋 `Humanoid` 瀛樺湪涓?`Health > 0`锛屽苟涓?`HumanoidRootPart` 瀛樺湪鏃舵墠杩斿洖鏈夋晥缁撴灉銆?
+- It returns a valid result only when `Humanoid` exists, `Health > 0`, and `HumanoidRootPart` also exists.
 
-2. 鏅敾/鎶€鑳藉叆鍙ｅ姞纭嫤鎴細
-- `requestCastAbility.OnServerEvent` 鏀逛负鍏堣蛋娲讳綋鏍￠獙锛屾浜＄洿鎺ユ嫆缁濄€?
-- `requestBasicAttack.OnServerEvent` 鏀逛负鍏堣蛋娲讳綋鏍￠獙锛屾浜＄洿鎺ユ嫆缁濄€?
+2. Added hard rejection at basic attack / skill entry points:
+- `requestCastAbility.OnServerEvent` now validates living state first and rejects immediately on death.
+- `requestBasicAttack.OnServerEvent` now validates living state first and rejects immediately on death.
 
-3. 鍙岀洰褰曞悓姝ワ細
-- 鍚屾淇鍒?`ServerScriptService/Game/CombatService.luau` 涓?`ServerScriptService/game/CombatService.luau`锛岄伩鍏嶅ぇ灏忓啓鐩綍鍒嗗弶瀵艰嚧鍥炲綊涓嶄竴鑷淬€?
+3. Synchronized both directory variants:
+- Applied the same fix to both `ServerScriptService/Game/CombatService.luau` and `ServerScriptService/game/CombatService.luau` to avoid regressions caused by path-case divergence.
 
 Files:
 
@@ -3659,39 +3658,39 @@ Files:
 
 Regression checks:
 
-- 姝讳骸鐘舵€佷笅杩炵画鐐瑰嚮/闀挎寜 Attack 涓嶅啀瑙﹀彂鏈夋晥鏅敾銆?
-- 姝讳骸鐘舵€佷笅 Q/E/R 璇锋眰琚湇鍔＄鎷掔粷銆?
-- 澶嶆椿鍚庢櫘鏀讳笌鎶€鑳芥仮澶嶆甯搞€?
+- Repeated click/hold on Attack while dead no longer triggers valid basic attacks.
+- Q/E/R requests are rejected by the server while dead.
+- Basic attacks and skills work normally again after respawn.
 
-## 2026-03-29 寮€鍙戠粡楠屾€荤粨锛歎I 鍒濆鍖栧€艰杩愯鏃跺埛鏂拌鐩?
+## 2026-03-29 Development Lesson: UI Initialization Value Was Overwritten By Runtime Refresh
 
-鐜拌薄锛?
+Symptoms:
 
-- `RecallButton` 鍦ㄥ垱寤烘椂璁剧疆涓?`B\nRecall`锛屼絾杩愯涓缁堝彧鏄剧ず `B`銆?
-- `TargetButton`锛坄T\nTarget`锛夋樉绀烘甯革紝瀵艰嚧闂鐪嬭捣鏉ュ儚鏄€淏 鎸夐挳鏍峰紡寮傚父鈥濄€?
+- `RecallButton` was created with `B\nRecall`, but during runtime it always showed only `B`.
+- `TargetButton` (`T\nTarget`) displayed normally, which made the issue look like a button-style problem specific to Recall.
 
-鏍瑰洜锛?
+Root cause:
 
-- `MatchAndLoopBindings.refreshHud/refreshSkillButtons` 鍦ㄥ惊鐜埛鏂版椂鎶?`recallButton.Text` 閲嶅啓涓?`"B"`銆?
-- 杩欑被鈥滃垱寤洪樁娈佃祴鍊?+ 鍒锋柊闃舵瑕嗙洊鈥濆啿绐侊紝瀹规槗琚鍒ゆ垚瀛椾綋/鎹㈣/甯冨眬闂銆?
+- `MatchAndLoopBindings.refreshHud/refreshSkillButtons` rewrote `recallButton.Text` back to `"B"` during repeated refresh.
+- This kind of conflict between "set during creation" and "overwrite during refresh" is easy to misdiagnose as a font, newline, or layout issue.
 
-淇锛?
+Fix:
 
-- 灏嗗埛鏂伴€昏緫涓殑 `recallButton.Text` 缁熶竴鏀逛负 `B\nRecall`锛屼笌鍒涘缓閫昏緫涓€鑷淬€?
+- Unified the refresh-time `recallButton.Text` assignment to `B\nRecall` so it matches the creation-time logic.
 
-缁忛獙瑙勫垯锛堝悗缁粺涓€鎵ц锛夛細
+Rule going forward:
 
-1. UI 鏂囨鎴栨牱寮忔敼鍔ㄥ繀椤诲叏閾捐矾妫€鏌ワ細
-- `Create(...)` 鍒濆璧嬪€肩偣
-- `refresh...(...)` 杩愯鏃惰祴鍊肩偣
-- `OnAttributeChanged / 寰幆鏇存柊` 瑙﹀彂鐐?
+1. Any UI text or style change must be checked across the full chain:
+- initial assignment in `Create(...)`
+- runtime assignment points in `refresh...(...)`
+- trigger points such as `OnAttributeChanged` and loop refreshes
 
-2. 瀵光€滃彧鏈変竴涓帶浠跺紓甯糕€濈殑闂锛屼紭鍏堟帓鏌モ€滆瑕嗙洊鍐欏洖鈥濓紝鍐嶆帓鏌ュ瓧浣?鎹㈣/甯冨眬銆?
+2. When only one control behaves incorrectly, prioritize checking whether its value is being overwritten before investigating font, newline, or layout issues.
 
-3. 瀵瑰叧閿寜閽枃妗堬紝寤鸿寤虹珛鍗曚竴鏉ユ簮锛?
-- 渚嬪闆嗕腑鍦ㄤ竴涓?`ApplyActionButtonLabels(...)`锛岄伩鍏嶅澶勫悇鑷啓 `Text`銆?
+3. For critical button labels, prefer a single source of truth:
+- for example, centralize them in one `ApplyActionButtonLabels(...)` helper instead of assigning `Text` in multiple places.
 
-娑夊強鏂囦欢锛?
+Files involved:
 
 - `StarterPlayerScripts/Client/CombatActionButtonsBindings.luau`
 - `StarterPlayerScripts/Client/MatchAndLoopBindings.luau`
@@ -3725,7 +3724,7 @@ Execution rule going forward:
   - presentation acceptance
 - Do not mark hero slice complete if either side is missing.
 
-## 2026-03-30 鏂囨。缂栫爜淇涓庢ā鍨嬫帴鍏ュ噯澶?
+## 2026-03-30 Documentation Encoding Repair And Model Integration Preparation
 
 Date:
 
@@ -3733,32 +3732,32 @@ Date:
 
 Summary:
 
-- 淇 `phase_5_work_guide.md` 涓枃涔辩爜闂锛堥敊璇紪鐮佹钀介噸鍐欎负鍙涓枃锛夈€?
-- 灏?A/T 鐩爣閫昏緫闄勫綍涓庘€滆嫳闆勮祫浜т笌 VFX 瑙勮寖鈥濆叧閿钀芥敼涓轰腑鏂囪鏄庯紝淇濈暀蹇呰鑻辨枃鏍囪瘑锛堝瀛楁鍚嶃€佺被鍚嶃€佹妧鑳介敭锛夈€?
-- 缁熶竴纭鍚庣画鑻遍泟妯″瀷鐩綍鍛藉悕瑙勮寖浣跨敤 `Heroes`锛堜笉浣跨敤 `hero`/`heros`锛夈€?
-- 瀵?`ElfArcher_Model` 瀹屾垚鎺ュ叆鍓嶅喅绛栵細褰撳墠闃舵鍏堜互 R6 璺戦€氱帺娉曚笌琛ㄧ幇閾捐矾锛屽啀鍦ㄥ悗缁樁娈靛仛 R15 璇曠偣杩佺Щ銆?
+- Repaired Chinese-garbled sections in `phase_5_work_guide.md` by rewriting the damaged paragraphs into readable content.
+- Rewrote the A/T target-logic appendix and the key parts of the "Hero Asset And VFX Spec" into clearer human-readable documentation while preserving necessary English identifiers such as field names, class names, and skill keys.
+- Standardized future hero model directory naming on `Heroes` and explicitly ruled out `hero` / `heros`.
+- Finalized the pre-integration decision for `ElfArcher_Model`: use R6 first to stabilize gameplay and presentation flow, then evaluate R15 migration later as a pilot.
 
 Details:
 
-1. 鏂囨。缂栫爜涓庡唴瀹逛慨澶?
-- 閲嶆柊鍐欏叆 `docs/phase_5_work_guide.md` 鐨勫彈鎹熸钀斤紝缁熶竴涓?UTF-8 鏃?BOM銆?
-- 琛ラ綈骞舵牎瀵光€滃鏋勫缓瑙勮寖锛氶€昏緫濉?+ 鍙鍖栧眰鈥濈珷鑺備腑鏂囧唴瀹癸紝鍖呭惈锛?
-  - 鐩綍鍛藉悕绾﹀畾
-  - 閫昏緫濉?鍙鍖栧眰灞炴€ц鑼?
-  - 鍗曞鎺ュ叆鑴氭湰妯℃澘
-  - 瑙嗛噹锛堟垬浜夎糠闆撅級鎺ュ叆涓庡父瑙侀棶棰樻帓鏌?
+1. Documentation encoding and content repair
+- Rewrote damaged sections of `docs/phase_5_work_guide.md` and standardized them to UTF-8 without BOM.
+- Completed and verified the "tower construction specification: logic tower + visualization layer" section, including:
+  - directory naming conventions
+  - logic-tower / visualization-layer attribute rules
+  - single-tower integration script template
+  - fog-of-war integration notes and common troubleshooting guidance
 
-2. 瑙勫垯鏂囨。涓枃鍖?
-- 灏嗕互涓嬩袱娈靛畬鏁存敼涓轰腑鏂囷紝渚夸簬鍚庣画鍥㈤槦瀵归綈锛?
+2. Documentation language alignment
+- Reworked the following two sections into clearer, team-aligned documentation:
   - `Appendix - Basic Attack Priority (A)`
   - `Appendix - Targeting Logic (T + A)`
-- 灏?`Hero Asset And VFX Spec v1` 涓讳綋璇存槑鏀逛负涓枃鍙欒堪锛屼繚鐣欏繀瑕佽嫳鏂囨湳璇笌浠ｇ爜鏍囪瘑銆?
+- Rewrote the main explanation in `Hero Asset And VFX Spec v1` while preserving necessary English terminology and code identifiers.
 
-3. 妯″瀷鎺ュ叆鍓嶇疆缁撹锛堟矡閫氳褰曪級
-- 閫氳繃鑴氭湰楠岃瘉 `ElfArcher_Model` 褰撳墠 `HumanoidRigType = R6`銆?
-- 鏄庣‘缁撹锛?
-  - 鐭湡锛歊6 浼樺厛锛屽厛淇濊瘉鎶€鑳芥満鍒朵笌琛ㄧ幇鑱斿姩绋冲畾銆?
-  - 涓湡锛氬緟鑻遍泟浜х嚎绋冲畾鍚庯紝鍐嶈繘琛?R15 璇曠偣杩佺Щ涓庡姩鐢昏祫浜у崌绾с€?
+3. Pre-integration model conclusion (communication record)
+- Verified by script that `ElfArcher_Model` currently has `HumanoidRigType = R6`.
+- Final conclusion:
+  - Short term: prioritize R6 first and stabilize gameplay and presentation integration.
+  - Mid term: after the hero pipeline is stable, run an R15 pilot migration and animation-asset upgrade.
 
 Files:
 
@@ -4097,7 +4096,7 @@ What was missing:
 - Result: the skill was already interrupted, but the animation visually kept playing.
 
 4. Basic attack local gating was first too strict, then too permissive.
-- The strict version blocked attacks when there was no locked target, which unintentionally removed the older 鈥渁uto attack nearby valid target鈥?behavior.
+- The strict version blocked attacks when there was no locked target, which unintentionally removed the older "auto attack nearby valid target" behavior.
 - The permissive version restored server auto-targeting, but then allowed empty swings when there were no nearby valid targets at all.
 
 What was implemented:
@@ -4121,7 +4120,7 @@ What was implemented:
 - This fixed the mismatch where interrupted channeling still visually persisted.
 
 4. Server-side windup logic stayed authoritative.
-- We did not move authority to 鈥渃lient waits until windup finishes and then sends the request鈥?
+- We did not move authority to "client waits until windup finishes and then sends the request".
 - The final model remains:
   - client does light validation and starts predicted visuals
   - server accepts or rejects
@@ -4130,7 +4129,7 @@ What was implemented:
 
 Design conclusions that should be preserved:
 
-1. 鈥淣o animation if the action is obviously invalid鈥?is now a hard client rule.
+1. "No animation if the action is obviously invalid" is now a hard client rule.
 - This includes:
   - no mana
   - cooldown active
@@ -4697,7 +4696,7 @@ The working sequence was:
 2. Create a new empty place under the same experience.
 3. Rename that new place to `battle_place`.
 4. Verify the new place from Creator Dashboard using the breadcrumb:
-   - `浣滃搧 / mobalox / 鍦烘櫙 / battle_place / 鍩烘湰璁剧疆`
+   - `Creations / mobalox / Places / battle_place / Basic Settings`
 5. Record the real place id from the URL:
    - `https://create.roblox.com/dashboard/creations/experiences/9899784096/places/120123526610139/configure`
 6. Open `battle_place` in Studio.
@@ -5156,6 +5155,7 @@ Rule captured from this fix:
 4. Broadcast visuals after the commit if they represent a successfully cast ability.
 
 This rule now serves as the implementation standard for future dash, blink, stun, heal, buff, and ultimate handlers.
+
 ## 2026-04-07 HumMage VFX Hookup, Studio Asset Pathing, And Timing Rules
 
 We started the real Slice 5 VFX pass by wiring `HumMage` into a resource-driven VFX path instead of relying only on code-generated temporary parts.
@@ -5233,95 +5233,149 @@ The stable workflow for this VFX pass was:
 
 This is now the recommended pattern for the rest of Slice 5.
 
+## 2026-04-07 DeadMage VFX Hookup, Studio Asset Debugging, And Persistent Effect Finalization
 
-## 2026-04-07 DeadMage VFX 瀵规帴銆丼tudio 璧勬簮鎺掓晠涓庢寔缁晥鏋滄敹鍙?
-浠婂ぉ瀹屾垚浜?`DeadMage` 鐨勯杞祫婧愰┍鍔?VFX 瀵规帴锛屽苟鎶婅繖鏉″伐浣滄祦浠庘€滀唬鐮侀粯璁ょ壒鏁堚€濇帹杩涘埌浜嗏€淪tudio 璧勬簮妯℃澘 + 浠ｇ爜鎸傛帴鈥濈殑姝ｅ紡瀹炵幇闃舵銆?
-### 1. 鏈€缁堥噰鐢ㄧ殑 Studio 璧勬簮璺緞
+Today completed the first resource-driven VFX hookup pass for `DeadMage`, and pushed this workflow from "code-default temporary visuals" into the more formal "Studio resource template + code hookup" stage.
 
-DeadMage 鐨勬寮忚祫婧愯矾寰勫畾涓猴細
+### 1. Final Studio asset path used for DeadMage
+
+The formal runtime resource layout is:
 
 - `ReplicatedStorage/Assets/VFX/DeadMage/DeadMageBasicAttack`
 - `ReplicatedStorage/Assets/VFX/DeadMage/QSkillFx`
 - `ReplicatedStorage/Assets/VFX/DeadMage/ESkillFx`
 - `ReplicatedStorage/Assets/VFX/DeadMage/RSkillFx`
 
-杩欓噷寤剁画浜?HumMage 宸茬粡璺戦€氱殑缁撴瀯锛?- 璧勬簮姘歌繙鏀惧湪 `ReplicatedStorage/Assets/VFX/...`
-- 杩愯鏃剁敱瀹㈡埛绔?clone 鍒板満鏅腑鎾斁
-- 鎵句笉鍒版ā鏉挎椂浠嶅厑璁稿洖閫€鍒伴粯璁や复鏃剁壒鏁?
-### 2. 鐪熸鏆撮湶鍑烘潵鐨勭涓€涓棶棰橈細涓嶆槸浠ｇ爜娌℃帴锛岃€屾槸杩愯鏃惰祫婧愭牴鏈笉瀛樺湪
+This follows the same structure already proven by HumMage:
 
-DeadMage 绗竴杞帴鍏ュけ璐ユ椂锛屽鎴风娌℃湁鎶ヨ剼鏈敊璇紝浣嗘墍鏈夋妧鑳介兘鍦ㄥ洖閫€榛樿鏁堟灉銆傚姞浜?`[VFX]` 璋冭瘯鏃ュ織鍚庯紝鐪熸鏍瑰洜琚槑纭畾浣嶏細
+- resources live under `ReplicatedStorage/Assets/VFX/...`
+- the client clones them into the scene at runtime
+- if a template is missing, the system may still fall back to default temporary visuals
 
-- 瀹㈡埛绔凡缁忚兘鎵惧埌 `ReplicatedStorage/Assets/VFX`
-- 浣嗚繍琛屾椂鍙湅鍒?`HumMage`
-- 鐪嬩笉鍒?`DeadMage`
+### 2. First real issue exposed: not missing code hookup, but missing runtime assets
 
-鏃ュ織鐩存帴鏄剧ず涓猴細
+During the first failed DeadMage hookup pass, the client did not throw script errors, but all skills fell back to default visuals. After adding `[VFX]` debug logs, the real cause became explicit:
+
+- the client could resolve `ReplicatedStorage/Assets/VFX`
+- but at runtime it only saw `HumMage`
+- and did not see `DeadMage`
+
+The log made it explicit:
+
 - `Missing template archetype=DeadMage template=... reason=missing_archetype_folder available=HumMage`
 
-杩欒鏄庨棶棰樹笉鍦ㄦ妧鑳戒唬鐮侊紝鑰屽湪 Studio 璧勬簮涓嶅湪褰撳墠杩愯鐨?place 涓€傝繖涓粡楠屽緢閲嶈锛?
-- 濡傛灉杩愯鏃舵棩蹇楀彧鐪嬪埌 `HumMage`锛岃鏄?`DeadMage` 璧勬簮娌℃湁鐪熸瀛樺湪浜庡綋鍓嶆祴璇曠殑 place
-- 杩欓€氬父鏄?Studio 璧勬簮寤哄湪浜嗗埆鐨?place銆佹病淇濆瓨锛屾垨鑰呭綋鍓嶈窇鐨勪笉鏄綘鍒氱紪杈戣繃鐨?place
+That means the problem was not in skill code, but in Studio assets not actually existing in the currently running place. This is an important rule:
 
-杩欐灏辨槸閫氳繃杩欐潯鏃ュ織锛屾妸鈥滀唬鐮佹寕鎺ュけ璐モ€濆拰鈥淪tudio 璧勬簮娌¤繘杩愯鏃垛€濅弗鏍煎尯鍒嗗紑浜嗐€?
-### 3. 杩欒疆鏈€缁堟帴鍏ョ殑 DeadMage 鎶€鑳界壒鏁?
-褰撳墠宸茬粡鎺ュ叆鐨?DeadMage 瑙嗚璺緞濡備笅锛?
-- 鏅敾锛歚DeadMageBasicAttack`
-  - 绱壊灏忕悆妯℃澘
-- Q锛歚QSkillFx`
-  - 椋炶绱浘
-  - 鍛戒腑鍚庣户缁綔涓洪檮鐫€鍨嬫寔缁晥鏋滀娇鐢?- E锛歚ESkillFx`
-  - 娣辩传鑹茶剼涓嬪湀
-- R锛歚RSkillFx`
-  - 缁胯壊閫氶亾 / 鍚稿彇鏁堟灉
+- if runtime logs only show `HumMage`, then `DeadMage` assets were not really present in the test place
+- this usually means the assets were created in another place, were not saved, or the currently running place is not the one that was just edited
 
-杩欐骞朵笉鏄彧鎺ヤ簡璧勬簮鍚嶏紝鑰屾槸鎶婅繖浜涜祫婧愮湡姝ｆ寕鍒颁簡鎶€鑳藉疄闄呴€昏緫閲屻€?
-### 4. DeadMage Q 鐨勬寮忚涔?
-Q 杩欒疆鏀跺彛鍑轰簡涓ゆ潯姝ｅ紡瑙勫垯锛?
-1. Q 鐨勮瑙変笉鏄€滃懡涓悗鐬棿娑堝け鈥濓紝鑰屾槸鈥滃懡涓悗闄勭潃鍦ㄧ洰鏍囪韩涓婏紝鎸佺画鍒?debuff 鍊掕鏃剁粨鏉熲€?2. 鐩爣姝讳骸鏃讹紝闄勭潃鏁堟灉蹇呴』绔嬪嵆閿€姣侊紝涓嶈兘鍥犱负 debuff 鍊掕鏃舵湭缁撴潫鑰岀户缁偓绌烘畫鐣?
-杩欐浠ｇ爜涓婂凡缁忓疄鐜帮細
-- 椋炶闃舵浣跨敤 `QSkillFx`
-- 鍛戒腑鍚庨檮鐫€鍒扮洰鏍囧ご椤堕檮杩?- 鎸佺画鏃堕暱涓?Q debuff 鐨勭湡瀹炴寔缁椂闂翠竴鑷?- 鐩爣姝讳骸鎴栧璞℃秷澶卞悗锛岀壒鏁堢珛鍗抽攢姣?
-鍙﹀杩樺崟鐙慨浜嗛檮鐫€楂樺害锛?- 瑙掕壊妯″瀷浼樺厛鎸?`Head` / `HumanoidRootPart` 璁＄畻涓婃柟浣嶇疆
-- `EnemyHero` 杩欑被 `BasePart` 鐩爣涔熷崟鐙姮楂橈紝閬垮厤绱浘鎸傚湪鑳稿彛鐢氳嚦鏇翠綆鐨勪綅缃?
-### 5. DeadMage E 鐨勬寮忚涔?
-E 杩欒疆涓嶆槸涓€娆℃€у懡涓湀锛岃€屾槸鎸佺画鍨?root 琛ㄧ幇銆傛渶缁堟敹鍙ｈ鍒欎负锛?
-- E 鍦ㄧ洰鏍囪剼涓嬩腑蹇冩樉绀烘繁绱壊鍦?- 鍦堝瓨鍦ㄧ殑鏃堕暱涓?root debuff 鍊掕鏃朵竴鑷?- root 缁撴潫鏃舵秷澶?- 鐩爣姝讳骸鏃剁珛鍗虫秷澶?- 濡傛灉鐩爣鍦ㄧЩ鍔ㄦ垨浣嶇Щ杩囩▼涓紝鍦堣鎸佺画璺熼殢鑴氫笅涓績锛岃€屼笉鏄仠鐣欏湪鏃т綅缃?
-杩欐杩橀澶栧姞浜嗕竴灞傚叆鍦鸿〃鐜帮細
-- 鍦堝厛浠庡湴涓嬬害 `-5` 鐨勪綅缃崌璧?- 鍐嶆姮鍒板湴闈?- 褰㈡垚鈥滀粠鍦颁笅鍐掑嚭鈥濈殑鏁堟灉
+This pass cleanly separated "code hookup failure" from "Studio assets never reached runtime".
 
-杩欐潯瀹炵幇閲岃繕韪╁嚭涓€涓緢鏄庣‘鐨?Studio 璧勬簮缁忛獙锛?- `ESkillFx` 涓嶅簲璇ュ啀渚濊禆杩愯鏃朵唬鐮佸幓鐭鏂瑰悜
-- 鏈€绋崇殑鍋氭硶鏄細鍦?Studio 閲屾妸瀹冩湰浣撳氨鍋氭垚澶╃劧骞抽摵鍦ㄥ湴闈?- 浠ｇ爜鍙礋璐ｄ綅缃窡闅忥紝涓嶈礋璐ｆ棆杞ˉ鍋?
-### 6. DeadMage R 鐨勬寮忚涔?
-DeadMage R 鍋氱殑鏄€氶亾 / 鍚稿彇鍨嬫晥鏋溿€傝繖閲岃俯鍑烘潵鐨勫叧閿棶棰樹笉鏄ā鏉挎壘涓嶅埌锛岃€屾槸锛?
-- 浠ｇ爜鍘熸湰鑷甫涓€鏉￠粯璁?`Beam`
-- 鑷畾涔?`RSkillFx` 鍙堥澶栨寕杩涙潵
-- 缁撴灉杩愯鏃朵細鍚屾椂鐪嬪埌涓€鏉￠粯璁ょ嚎鍜屼竴濂楄嚜瀹氫箟閫氶亾鏁堟灉
+### 3. DeadMage skill visuals actually connected in this pass
 
-杩欐宸茬粡鏀跺彛鎴愭寮忚鍒欙細
-- 濡傛灉 `DeadMage/RSkillFx` 妯℃澘瀛樺湪
-- 灏变笉鍐嶅垱寤洪粯璁?`Beam`
-- 鍙繚鐣欒嚜瀹氫箟閫氶亾鏁堟灉
+Current visual hookup:
 
-杩欐牱 DeadMage R 鐨勮瑙夎涔夋墠骞插噣銆?
-### 7. 杩欒疆涓轰粈涔堣鍔?`[VFX]` 鏃ュ織
+- basic attack: `DeadMageBasicAttack`
+  - purple orb projectile template
+- Q: `QSkillFx`
+  - purple flight effect
+  - continues as an attached persistent effect after hit
+- E: `ESkillFx`
+  - deep-purple ground circle under the target
+- R: `RSkillFx`
+  - channel / drain style effect
 
-杩欒疆鎺ュ叆鏈€鍊煎緱淇濈暀鐨勭粡楠屼箣涓€锛屽氨鏄笉瑕佸湪 VFX 鎺ュ叆澶辫触鏃跺彧闈犺倝鐪肩寽銆?
-杩欐鐨?`[VFX]` 鏃ュ織琚瘉鏄庢槸蹇呰鐨勶紝鍥犱负瀹冭兘鏄庣‘鍖哄垎鍥涚被闂锛?
-1. 鏈嶅姟绔湁娌℃湁鍙戠壒鏁堜簨浠?2. 瀹㈡埛绔湁娌℃湁鏀跺埌鐗规晥浜嬩欢
-3. 瀹㈡埛绔湁娌℃湁鍛戒腑妯℃澘
-4. 鏄惁宸茬粡闈欓粯鍥為€€鍒伴粯璁ゆ晥鏋?
-杩欓伩鍏嶄簡鈥滅湅璧锋潵鍍忎唬鐮佹病鎺ワ紝鍏跺疄鏄?Studio 璧勬簮娌¤繘杩愯鏃垛€濈殑璇垽銆?
-### 8. 杩欒疆瀵?Slice 5 鐨勬剰涔?
-HumMage 瑙ｅ喅鐨勬槸绗竴鎵规ā鏉挎寕鎺ャ€丵 鍛戒腑鏃跺簭銆丷 鑼冨洿鏍″噯銆?
-DeadMage 鍒欒繘涓€姝ユ妸 Slice 5 鐨勮兘鍔涜竟鐣屾帹杩涘埌浜嗭細
-- 璧勬簮椹卞姩鐨勬櫘鏀绘姇灏勭墿
-- 椋炶鍚庨檮鐫€鐨勬寔缁?debuff 瑙嗚
-- 璺熼殢鑴氫笅涓績鐨勬寔缁?root 瑙嗚
-- 鑷畾涔夐€氶亾妯℃澘鍙栦唬榛樿 Beam
-- 浣跨敤鏃ュ織鎺掓煡 Studio 璧勬簮涓庤繍琛屾椂涓嶄竴鑷撮棶棰?
-杩欐剰鍛崇潃 Slice 5 涓嶅啀鍙槸鈥滄妸鐗规晥鍋氬嚭鏉モ€濓紝鑰屾槸宸茬粡褰㈡垚浜嗕竴濂楁洿瀹屾暣鐨勫疄鐜版柟娉曪細
-- 鍏堝湪 Studio 涓缓绔嬫ā鏉?- 鍐嶅仛 `Constants` 涓庝唬鐮佹寕鎺?- 鍐嶇敤 `[VFX]` 鏃ュ織纭杩愯鏃跺懡涓儏鍐?- 鏈€鍚庣粏璋冩椂搴忋€侀檮鐫€鐐广€佹浜℃竻鐞嗕笌璺熼殢閫昏緫
+This was not just naming alignment. These assets were actually connected into the gameplay path.
+
+### 4. Final semantic rule for DeadMage Q
+
+This pass established two final rules for Q:
+
+1. Q visual behavior is not "disappear immediately on hit"; it should attach to the target and remain for the full debuff duration.
+2. If the target dies, the attached effect must be destroyed immediately instead of lingering until the debuff timer would have ended.
+
+Implemented behavior:
+
+- flight stage uses `QSkillFx`
+- after hit, the effect attaches above the target
+- duration follows the real Q debuff duration
+- if the target dies or disappears, the effect is removed immediately
+
+Attachment height was also corrected:
+
+- humanoid targets prefer `Head` / `HumanoidRootPart` as the vertical anchor
+- `EnemyHero`-style `BasePart` targets are also lifted explicitly so the effect does not sit too low on the body
+
+### 5. Final semantic rule for DeadMage E
+
+E is not a one-shot impact circle. It is a persistent root-state visual.
+
+Final rule set:
+
+- show a deep-purple circle centered under the target's feet
+- circle lifetime matches the root debuff duration
+- remove it when root ends
+- remove it immediately if the target dies
+- if the target moves or is displaced, the circle must keep following the foot-center instead of staying at the old position
+
+This pass also added an entrance motion layer:
+
+- the circle rises from roughly `-5` below ground
+- then settles onto the ground plane
+- producing a "coming up from underground" effect
+
+A Studio-side lesson also came out of this:
+
+- `ESkillFx` should not rely on runtime code to correct its orientation
+- the stable approach is to build it in Studio already aligned flat to the ground
+- runtime code should only follow position, not compensate orientation
+
+### 6. Final semantic rule for DeadMage R
+
+DeadMage R is a channel / drain visual. The key issue here was not a missing template, but visual duplication:
+
+- code already created a default `Beam`
+- custom `RSkillFx` was also attached
+- runtime then showed both a default beam and a custom channel effect at the same time
+
+Final rule:
+
+- if `DeadMage/RSkillFx` exists, do not create the default `Beam`
+- keep only the custom channel effect
+
+That keeps DeadMage R visually clean and unambiguous.
+
+### 7. Why the `[VFX]` logs mattered
+
+One of the most reusable lessons from this pass is that VFX hookup debugging should not rely on visual guessing alone.
+
+The `[VFX]` logs were necessary because they let us distinguish four separate failure classes:
+
+1. whether the server sent the VFX event
+2. whether the client received the VFX event
+3. whether the client found the template
+4. whether runtime silently fell back to the default effect
+
+That avoids the common false diagnosis of "code hookup failed" when the real problem is that Studio assets never reached the live runtime place.
+
+### 8. What this advanced in Slice 5
+
+HumMage already proved the first resource-backed VFX path, including Q timing and R range alignment.
+
+DeadMage pushed Slice 5 further by validating:
+
+- resource-driven basic attack projectiles
+- post-hit attached debuff visuals
+- persistent root visuals that follow target foot position
+- custom channel templates replacing default `Beam`
+- log-based debugging for Studio asset vs runtime mismatches
+
+This means Slice 5 is no longer only about "making effects appear". It now has a more complete implementation workflow:
+
+- build the template in Studio
+- wire it through `Constants` and runtime code
+- use `[VFX]` logs to confirm runtime resolution
+- then tune timing, attachment points, cleanup, and follow behavior
 
 ## 2026-04-09 Spawn camera reset investigation baseline
 
@@ -5537,3 +5591,4 @@ What looked like a minor minion size cleanup turned into a useful systems baseli
 - the client remains presentation-only.
 
 This is now a reasonable base version for further lane-system expansion.
+
