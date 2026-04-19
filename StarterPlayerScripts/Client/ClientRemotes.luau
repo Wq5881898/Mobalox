@@ -38,6 +38,8 @@ function ClientRemotes.Load(replicatedStorage, constants)
 		joinBattle = getRoomRemote(constants.Remotes.RequestJoinBattle),
 		leaveBattle = getRoomRemote(constants.Remotes.RequestLeaveBattle),
 		selectBattleTeam = getRoomRemote(constants.Remotes.RequestSelectBattleTeam),
+		selectBattleHero = getRoomRemote(constants.Remotes.RequestSelectBattleHero),
+		setBattleHeroRule = getRoomRemote(constants.Remotes.RequestSetBattleHeroRule),
 		startBattle = getRoomRemote(constants.Remotes.RequestStartBattle),
 		claimAiSlot = getRoomRemote(constants.Remotes.RequestClaimAiSlot),
 		getBattleState = getRoomRemote(constants.Remotes.RequestGetBattleState),

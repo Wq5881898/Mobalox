@@ -4,7 +4,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	local battlePanel = Instance.new("Frame")
 	battlePanel.Name = "BattleRoomPanel"
 	battlePanel.Size = UDim2.fromOffset(560, 360)
-	battlePanel.Position = UDim2.new(0.5, -280, 0.5, -180)
+	battlePanel.Position = UDim2.new(0.5, -280, 0.5, -170)
 	battlePanel.BackgroundColor3 = Color3.fromRGB(14, 14, 14)
 	battlePanel.BackgroundTransparency = 0.1
 	battlePanel.BorderSizePixel = 0
@@ -12,14 +12,43 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	battlePanel.Parent = hudGui
 
 	local battleTitle = Instance.new("TextLabel")
-	battleTitle.Size = UDim2.new(1, -20, 0, 30)
-	battleTitle.Position = UDim2.fromOffset(10, 8)
+	battleTitle.Name = "BattlePanelTitle"
+	battleTitle.Size = UDim2.fromOffset(190, 30)
+	battleTitle.Position = UDim2.fromOffset(152, 5)
 	battleTitle.BackgroundTransparency = 1
 	battleTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
 	battleTitle.Font = Enum.Font.GothamBold
 	battleTitle.TextScaled = true
 	battleTitle.Text = "Battle Rooms"
 	battleTitle.Parent = battlePanel
+
+	local heroUniqueToggleButton = Instance.new("TextButton")
+	heroUniqueToggleButton.Name = "HeroUniqueToggleButton"
+	heroUniqueToggleButton.Size = UDim2.fromOffset(86, 24)
+	heroUniqueToggleButton.Position = UDim2.fromOffset(340, 8)
+	heroUniqueToggleButton.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
+	heroUniqueToggleButton.BorderSizePixel = 0
+	heroUniqueToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	heroUniqueToggleButton.Font = Enum.Font.GothamBold
+	heroUniqueToggleButton.TextScaled = false
+	heroUniqueToggleButton.TextSize = 11
+	heroUniqueToggleButton.Text = "Hero Unique"
+	heroUniqueToggleButton.Visible = false
+	heroUniqueToggleButton.Parent = battlePanel
+
+	local teamHeroUniqueToggleButton = Instance.new("TextButton")
+	teamHeroUniqueToggleButton.Name = "TeamHeroUniqueToggleButton"
+	teamHeroUniqueToggleButton.Size = UDim2.fromOffset(86, 24)
+	teamHeroUniqueToggleButton.Position = UDim2.fromOffset(432, 8)
+	teamHeroUniqueToggleButton.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
+	teamHeroUniqueToggleButton.BorderSizePixel = 0
+	teamHeroUniqueToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	teamHeroUniqueToggleButton.Font = Enum.Font.GothamBold
+	teamHeroUniqueToggleButton.TextScaled = false
+	teamHeroUniqueToggleButton.TextSize = 11
+	teamHeroUniqueToggleButton.Text = "Team Unique"
+	teamHeroUniqueToggleButton.Visible = false
+	teamHeroUniqueToggleButton.Parent = battlePanel
 
 	local closeBattlePanelButton = Instance.new("TextButton")
 	closeBattlePanelButton.Name = "CloseBattlePanelButton"
@@ -35,7 +64,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 
 	local battleStatus = Instance.new("TextLabel")
 	battleStatus.Size = UDim2.new(1, -20, 0, 22)
-	battleStatus.Position = UDim2.fromOffset(10, 38)
+	battleStatus.Position = UDim2.fromOffset(10, 32)
 	battleStatus.BackgroundTransparency = 1
 	battleStatus.TextColor3 = Color3.fromRGB(255, 220, 140)
 	battleStatus.Font = Enum.Font.GothamBold
@@ -140,6 +169,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	leaveRoomButton.Parent = battlePanel
 
 	local startRoomButton = Instance.new("TextButton")
+	startRoomButton.Name = "StartRoomButton"
 	startRoomButton.Size = UDim2.fromOffset(96, 30)
 	startRoomButton.Position = UDim2.fromOffset(450, 324)
 	startRoomButton.BackgroundColor3 = Color3.fromRGB(70, 130, 70)
@@ -176,8 +206,9 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	refreshRoomsButton.Parent = battlePanel
 
 	local selectRedMageButton = Instance.new("TextButton")
+	selectRedMageButton.Name = "SelectRedTeamButton"
 	selectRedMageButton.Size = UDim2.fromOffset(220, 28)
-	selectRedMageButton.Position = UDim2.fromOffset(48, 166)
+	selectRedMageButton.Position = UDim2.fromOffset(48, 54)
 	selectRedMageButton.BackgroundColor3 = Color3.fromRGB(120, 70, 70)
 	selectRedMageButton.BorderSizePixel = 0
 	selectRedMageButton.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -185,6 +216,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	selectRedMageButton.TextScaled = false
 	selectRedMageButton.TextSize = 16
 	selectRedMageButton.Text = "Red Team"
+	selectRedMageButton.Visible = false
 	selectRedMageButton.Parent = battlePanel
 
 	local selectRedOrcButton = Instance.new("TextButton")
@@ -201,8 +233,9 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	selectRedOrcButton.Parent = battlePanel
 
 	local selectBlueMageButton = Instance.new("TextButton")
+	selectBlueMageButton.Name = "SelectBlueTeamButton"
 	selectBlueMageButton.Size = UDim2.fromOffset(220, 28)
-	selectBlueMageButton.Position = UDim2.fromOffset(292, 166)
+	selectBlueMageButton.Position = UDim2.fromOffset(292, 54)
 	selectBlueMageButton.BackgroundColor3 = Color3.fromRGB(70, 90, 150)
 	selectBlueMageButton.BorderSizePixel = 0
 	selectBlueMageButton.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -210,6 +243,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	selectBlueMageButton.TextScaled = false
 	selectBlueMageButton.TextSize = 16
 	selectBlueMageButton.Text = "Blue Team"
+	selectBlueMageButton.Visible = false
 	selectBlueMageButton.Parent = battlePanel
 
 	local selectBlueOrcButton = Instance.new("TextButton")
@@ -227,27 +261,29 @@ function RoomPanelViewBindings.CreateView(hudGui)
 
 	local waitingHeroScrollFrame = Instance.new("ScrollingFrame")
 	waitingHeroScrollFrame.Name = "WaitingHeroScrollFrame"
-	waitingHeroScrollFrame.Size = UDim2.fromOffset(532, 86)
-	waitingHeroScrollFrame.Position = UDim2.fromOffset(14, 74)
+	waitingHeroScrollFrame.Size = UDim2.fromOffset(532, 108)
+	waitingHeroScrollFrame.Position = UDim2.fromOffset(14, 206)
 	waitingHeroScrollFrame.BackgroundTransparency = 1
 	waitingHeroScrollFrame.BorderSizePixel = 0
+	waitingHeroScrollFrame.ElasticBehavior = Enum.ElasticBehavior.Never
+	waitingHeroScrollFrame.ScrollingDirection = Enum.ScrollingDirection.Y
 	waitingHeroScrollFrame.ScrollBarThickness = 8
 	waitingHeroScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 	waitingHeroScrollFrame.Visible = false
 	waitingHeroScrollFrame.Parent = battlePanel
 
 	local waitingHeroGridLayout = Instance.new("UIGridLayout")
-	waitingHeroGridLayout.CellSize = UDim2.fromOffset(128, 22)
+	waitingHeroGridLayout.CellSize = UDim2.fromOffset(100, 22)
 	waitingHeroGridLayout.CellPadding = UDim2.fromOffset(6, 6)
-	waitingHeroGridLayout.FillDirectionMaxCells = 4
+	waitingHeroGridLayout.FillDirectionMaxCells = 5
 	waitingHeroGridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	waitingHeroGridLayout.Parent = waitingHeroScrollFrame
 
 	local waitingHeroButtons = {}
-	local WAITING_HERO_TEST_SLOT_COUNT = 12
+	local WAITING_HERO_TEST_SLOT_COUNT = 24
 	for index = 1, WAITING_HERO_TEST_SLOT_COUNT do
 		local button = Instance.new("TextButton")
-		button.Size = UDim2.fromOffset(128, 22)
+		button.Size = UDim2.fromOffset(100, 22)
 		button.BackgroundColor3 = Color3.fromRGB(64, 64, 64)
 		button.BorderSizePixel = 0
 		button.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -296,7 +332,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	local function createWaitingSlotColumn(parentFrame, x)
 		local title = Instance.new("TextLabel")
 		title.Size = UDim2.fromOffset(220, 16)
-		title.Position = UDim2.fromOffset(x, 179)
+		title.Position = UDim2.fromOffset(x, 68)
 		title.BackgroundTransparency = 1
 		title.TextColor3 = Color3.fromRGB(225, 225, 225)
 		title.Font = Enum.Font.GothamBold
@@ -311,7 +347,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 		for slotIndex = 1, 5 do
 			local frame = Instance.new("TextButton")
 			frame.Size = UDim2.fromOffset(220, 20)
-			frame.Position = UDim2.fromOffset(x, 199 + (slotIndex - 1) * 22)
+			frame.Position = UDim2.fromOffset(x, 88 + (slotIndex - 1) * 22)
 			frame.BackgroundColor3 = Color3.fromRGB(16, 16, 16)
 			frame.BorderColor3 = Color3.fromRGB(245, 245, 245)
 			frame.BorderSizePixel = 1
@@ -350,6 +386,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 
 	return {
 		battlePanel = battlePanel,
+		battleTitle = battleTitle,
 		closeBattlePanelButton = closeBattlePanelButton,
 		battleStatus = battleStatus,
 		createModeLabel = createModeLabel,
@@ -368,6 +405,8 @@ function RoomPanelViewBindings.CreateView(hudGui)
 		selectRedOrcButton = selectRedOrcButton,
 		selectBlueMageButton = selectBlueMageButton,
 		selectBlueOrcButton = selectBlueOrcButton,
+		heroUniqueToggleButton = heroUniqueToggleButton,
+		teamHeroUniqueToggleButton = teamHeroUniqueToggleButton,
 		waitingHeroScrollFrame = waitingHeroScrollFrame,
 		waitingHeroButtons = waitingHeroButtons,
 		claimAiButton = claimAiButton,

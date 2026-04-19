@@ -4,7 +4,7 @@ function HudBarsBindings.Create(hudGui)
 	local matchTimerLabel = Instance.new("TextLabel")
 	matchTimerLabel.Name = "MatchTimerLabel"
 	matchTimerLabel.AnchorPoint = Vector2.new(0.5, 0)
-	matchTimerLabel.Size = UDim2.fromOffset(76, 30)
+	matchTimerLabel.Size = UDim2.fromOffset(76, 20)
 	matchTimerLabel.Position = UDim2.new(0.5, 0, 0, 0)
 	matchTimerLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	matchTimerLabel.BackgroundTransparency = 0.2
@@ -20,9 +20,9 @@ function HudBarsBindings.Create(hudGui)
 	local exitMatchButton = Instance.new("TextButton")
 	exitMatchButton.Name = "ExitMatchButton"
 	exitMatchButton.AnchorPoint = Vector2.new(0.5, 0)
-	exitMatchButton.Size = UDim2.fromOffset(76, 30)
+	exitMatchButton.Size = UDim2.fromOffset(76, 20)
 	exitMatchButton.Position = UDim2.new(0.5, 92, 0, 0)
-	exitMatchButton.BackgroundColor3 = Color3.fromRGB(90, 50, 50)
+	exitMatchButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	exitMatchButton.BackgroundTransparency = 0.2
 	exitMatchButton.BorderSizePixel = 0
 	exitMatchButton.TextColor3 = Color3.fromRGB(255, 255, 255)

@@ -196,6 +196,7 @@ function RoomRuntimeContext.Create(config)
 				context.state.currentBattleRoomState = value
 			end,
 			battlePanel = context.roomPanelView.battlePanel,
+			battleTitle = context.roomPanelView.battleTitle,
 			getLastBattlePanelVisible = function()
 				return context.state.lastBattlePanelVisible
 			end,
@@ -211,6 +212,7 @@ function RoomRuntimeContext.Create(config)
 				context.state.battlePanelManuallyClosed = value
 			end,
 			battleStatus = context.roomPanelView.battleStatus,
+			constants = context.constants,
 			slotActionsLabel = context.roomPanelView.slotActionsLabel,
 			startRequirementHint = context.roomPanelView.startRequirementHint,
 			getStartRequirementHintRequested = function()
@@ -223,6 +225,7 @@ function RoomRuntimeContext.Create(config)
 			leaveRoomButton = context.roomPanelView.leaveRoomButton,
 			joinRoomButton = context.roomPanelView.joinRoomButton,
 			createBattleButton = context.roomPanelView.createBattleButton,
+			battleTitle = context.roomPanelView.battleTitle,
 			claimAiButton = context.roomPanelView.claimAiButton,
 			createModeButtons = context.roomPanelView.createModeButtons,
 			roomsList = context.roomPanelView.roomsList,
@@ -234,11 +237,15 @@ function RoomRuntimeContext.Create(config)
 			selectRedOrcButton = context.roomPanelView.selectRedOrcButton,
 			selectBlueMageButton = context.roomPanelView.selectBlueMageButton,
 			selectBlueOrcButton = context.roomPanelView.selectBlueOrcButton,
+			heroUniqueToggleButton = context.roomPanelView.heroUniqueToggleButton,
+			teamHeroUniqueToggleButton = context.roomPanelView.teamHeroUniqueToggleButton,
 			waitingHeroScrollFrame = context.roomPanelView.waitingHeroScrollFrame,
 			waitingHeroButtons = context.roomPanelView.waitingHeroButtons,
 			updateWaitingSelectionButtons = function(inRoom, isPlaying, isPlayingSpectator)
 				context.roomPanelBindings.UpdateWaitingSelectionButtons({
 					constants = context.constants,
+					currentBattleRoomState = context.state.currentBattleRoomState,
+					localUserId = context.localPlayer and context.localPlayer.UserId or nil,
 					selectedWaitingTeam = context.state.selectedWaitingTeam,
 					selectedWaitingHeroArchetype = context.state.selectedWaitingHeroArchetype,
 					selectRedMageButton = context.roomPanelView.selectRedMageButton,
@@ -362,6 +369,8 @@ function RoomRuntimeContext.Create(config)
 			end,
 			waitingHeroArchetypes = context.state.waitingHeroArchetypes,
 			requestSelectBattleTeam = context.clientRemotes.selectBattleTeam,
+			requestSelectBattleHero = context.clientRemotes.selectBattleHero,
+			requestSetBattleHeroRule = context.clientRemotes.setBattleHeroRule,
 			requestClaimAiSlot = context.clientRemotes.claimAiSlot,
 		})
 	end

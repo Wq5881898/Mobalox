@@ -114,6 +114,32 @@ local function isValidTarget(instance)
 	return instance ~= nil and instance.Parent ~= nil
 end
 
+local function clampToViewportAxis(value, axisSize, padding)
+	local safePadding = math.max(tonumber(padding) or 0, 0)
+	local maxValue = math.max(axisSize - safePadding, safePadding)
+	return math.clamp(value, safePadding, maxValue)
+end
+
+local function isAttributeCompletionSatisfied(step)
+	if step == nil or type(step.CompleteWhenAttributePath) ~= "string" or step.CompleteWhenAttributePath == "" then
+		return false
+	end
+	if type(step.CompleteWhenAttributeName) ~= "string" or step.CompleteWhenAttributeName == "" then
+		return false
+	end
+
+	local target = resolvePath(step.CompleteWhenAttributePath)
+	if not target then
+		return false
+	end
+
+	local expectedValue = step.CompleteWhenAttributeValue
+	if expectedValue == nil then
+		expectedValue = true
+	end
+	return target:GetAttribute(step.CompleteWhenAttributeName) == expectedValue
+end
+
 function TutorialGuideBindings.Create(config)
 	local constants = config.constants
 	local hudGui = config.hudGui
@@ -684,7 +710,9 @@ function TutorialGuideBindings.Create(config)
 			currentUiActivatedConnection = currentTarget.Activated:Connect(function()
 				completeCurrentStep()
 			end)
+		end
 
+		if currentStep.CompletionType == "click_ui" and currentTarget and currentTarget:IsA("GuiObject") then
 			if currentStep.InstructionMode == "inline_target" then
 				table.insert(currentUiLayoutConnections, currentTarget:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
 					layoutInlineInstructionForGuiTarget(currentTarget)
@@ -773,6 +801,11 @@ function TutorialGuideBindings.Create(config)
 			return
 		end
 
+		if isAttributeCompletionSatisfied(currentStep) then
+			completeCurrentStep()
+			return
+		end
+
 		if currentStep.CompleteWhenVisiblePath then
 			local visibilityTarget = resolvePath(currentStep.CompleteWhenVisiblePath)
 			if visibilityTarget and visibilityTarget:IsA("GuiObject") and visibilityTarget.Visible == true then
@@ -834,12 +867,12 @@ function TutorialGuideBindings.Create(config)
 			local viewportSize = camera.ViewportSize
 			local padding = 24
 			local startPoint = Vector2.new(
-				math.clamp(startScreen.X, padding, viewportSize.X - padding),
-				math.clamp(startScreen.Y, padding, viewportSize.Y - padding)
+				clampToViewportAxis(startScreen.X, viewportSize.X, padding),
+				clampToViewportAxis(startScreen.Y, viewportSize.Y, padding)
 			)
 			local targetPoint = Vector2.new(
-				math.clamp(targetScreen.X, padding, viewportSize.X - padding),
-				math.clamp(targetScreen.Y, padding, viewportSize.Y - padding)
+				clampToViewportAxis(targetScreen.X, viewportSize.X, padding),
+				clampToViewportAxis(targetScreen.Y, viewportSize.Y, padding)
 			)
 
 			if not startOnScreen and not targetOnScreen then

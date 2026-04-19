@@ -129,17 +129,82 @@ function RoomPanelBindings.BuildWaitingHeroArchetypes(constants)
 	return ordered
 end
 
+local function getCurrentPlayerWaitingSlot(currentBattleRoomState, localUserId)
+	if not currentBattleRoomState or not localUserId then
+		return nil
+	end
+
+	for _, slot in currentBattleRoomState.Slots or {} do
+		if slot.ControllerType == "Player" and slot.PlayerUserId == localUserId then
+			return slot
+		end
+	end
+
+	return nil
+end
+
+local function countWaitingPlayersOnTeam(currentBattleRoomState, teamName, ignoreUserId)
+	local count = 0
+	if not currentBattleRoomState then
+		return count
+	end
+	for _, slot in currentBattleRoomState.Slots or {} do
+		if slot.ControllerType == "Player"
+			and slot.Team == teamName
+			and slot.PlayerUserId ~= ignoreUserId
+		then
+			count += 1
+		end
+	end
+	return count
+end
+
+local function isHeroSelectableForClient(constants, currentBattleRoomState, teamName, archetypeName, localUserId)
+	local rules = constants.Rooms and constants.Rooms.HeroSelectionRules or nil
+	local summary = currentBattleRoomState and currentBattleRoomState.Summary or nil
+	local currentRule = summary and summary.HeroSelectionRule or (rules and rules.None) or "none"
+	if not rules or currentRule == rules.None then
+		return true
+	end
+
+	for _, slot in currentBattleRoomState.Slots or {} do
+		if slot.ControllerType == "Player"
+			and slot.PlayerUserId ~= localUserId
+			and slot.HeroArchetype == archetypeName
+		then
+			if currentRule == rules.GlobalUnique then
+				return false
+			end
+			if currentRule == rules.TeamUnique and slot.Team == teamName then
+				return false
+			end
+		end
+	end
+
+	return true
+end
+
 function RoomPanelBindings.UpdateWaitingSelectionButtons(config, inRoom, isPlaying, isPlayingSpectator)
 	local constants = config.constants
+	local currentBattleRoomState = config.currentBattleRoomState
+	local localUserId = config.localUserId
 	local selectedWaitingTeam = config.selectedWaitingTeam
 	local selectedWaitingHeroArchetype = config.selectedWaitingHeroArchetype
 	local selectRedMageButton = config.selectRedMageButton
 	local selectBlueMageButton = config.selectBlueMageButton
 	local waitingHeroButtons = config.waitingHeroButtons
 	local waitingHeroArchetypes = config.waitingHeroArchetypes
+	local currentPlayerSlot = getCurrentPlayerWaitingSlot(currentBattleRoomState, localUserId)
+	if currentPlayerSlot then
+		selectedWaitingTeam = currentPlayerSlot.Team
+		selectedWaitingHeroArchetype = currentPlayerSlot.HeroArchetype
+	end
 
 	local canPickTeam = inRoom and (not isPlaying or isPlayingSpectator == true)
-	local canPickHero = inRoom and not isPlaying
+	local canPickHero = inRoom and not isPlaying and selectedWaitingTeam ~= nil
+	local teamSize = tonumber(currentBattleRoomState and currentBattleRoomState.Summary and currentBattleRoomState.Summary.TeamSize) or 1
+	local redTeamFull = countWaitingPlayersOnTeam(currentBattleRoomState, constants.Teams.Red, currentPlayerSlot and currentPlayerSlot.Team == constants.Teams.Red and localUserId or nil) >= teamSize
+	local blueTeamFull = countWaitingPlayersOnTeam(currentBattleRoomState, constants.Teams.Blue, currentPlayerSlot and currentPlayerSlot.Team == constants.Teams.Blue and localUserId or nil) >= teamSize
 
 	selectRedMageButton.BackgroundColor3 = selectedWaitingTeam == constants.Teams.Red
 		and Color3.fromRGB(165, 95, 95)
@@ -151,23 +216,39 @@ function RoomPanelBindings.UpdateWaitingSelectionButtons(config, inRoom, isPlayi
 	selectRedMageButton.TextSize = selectedWaitingTeam == constants.Teams.Red and 19 or 16
 	selectBlueMageButton.TextSize = selectedWaitingTeam == constants.Teams.Blue and 19 or 16
 
-	selectRedMageButton.Active = canPickTeam
-	selectRedMageButton.AutoButtonColor = canPickTeam
-	selectBlueMageButton.Active = canPickTeam
-	selectBlueMageButton.AutoButtonColor = canPickTeam
+	selectRedMageButton.Active = canPickTeam and not redTeamFull
+	selectRedMageButton.AutoButtonColor = canPickTeam and not redTeamFull
+	selectBlueMageButton.Active = canPickTeam and not blueTeamFull
+	selectBlueMageButton.AutoButtonColor = canPickTeam and not blueTeamFull
+	selectRedMageButton.TextTransparency = (canPickTeam and not redTeamFull) and 0 or 0.35
+	selectBlueMageButton.TextTransparency = (canPickTeam and not blueTeamFull) and 0 or 0.35
 
 	for index, button in waitingHeroButtons do
 		local archetypeName = waitingHeroArchetypes[index]
 		if archetypeName and inRoom and not isPlaying then
 			local archetype = constants.HeroArchetypes[archetypeName]
+			local selectable = canPickHero and isHeroSelectableForClient(
+				constants,
+				currentBattleRoomState,
+				selectedWaitingTeam,
+				archetypeName,
+				localUserId
+			)
 			button:SetAttribute("HeroArchetype", archetypeName)
 			button.Text = archetype and archetype.DisplayName or archetypeName
 			button.Visible = true
-			button.Active = canPickHero
-			button.AutoButtonColor = canPickHero
-			button.BackgroundColor3 = selectedWaitingHeroArchetype == archetypeName
-				and Color3.fromRGB(98, 108, 138)
-				or Color3.fromRGB(64, 64, 64)
+			button.Active = selectable
+			button.AutoButtonColor = selectable
+			if selectedWaitingHeroArchetype == archetypeName then
+				button.BackgroundColor3 = Color3.fromRGB(98, 108, 138)
+				button.TextColor3 = Color3.fromRGB(255, 255, 255)
+			elseif selectable then
+				button.BackgroundColor3 = Color3.fromRGB(64, 64, 64)
+				button.TextColor3 = Color3.fromRGB(255, 255, 255)
+			else
+				button.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+				button.TextColor3 = Color3.fromRGB(150, 150, 150)
+			end
 		else
 			button:SetAttribute("HeroArchetype", nil)
 			button.Text = "-"
@@ -439,6 +520,15 @@ function RoomPanelBindings.CreateController(config)
 		end
 
 		if teleportInProgress then
+			if config.battleTitle then
+				config.battleTitle.Text = "Battle Rooms"
+			end
+			if config.heroUniqueToggleButton then
+				config.heroUniqueToggleButton.Visible = false
+			end
+			if config.teamHeroUniqueToggleButton then
+				config.teamHeroUniqueToggleButton.Visible = false
+			end
 			local roomName = summary and tostring(summary.RoomName or summary.RoomId or "?") or "current room"
 			config.battleStatus.Text = ("Teleporting to battle from %s..."):format(roomName)
 			config.slotActionsLabel.Visible = true
@@ -474,6 +564,15 @@ function RoomPanelBindings.CreateController(config)
 		end
 
 		if not config.roomSystemAvailable then
+			if config.battleTitle then
+				config.battleTitle.Text = "Battle Rooms"
+			end
+			if config.heroUniqueToggleButton then
+				config.heroUniqueToggleButton.Visible = false
+			end
+			if config.teamHeroUniqueToggleButton then
+				config.teamHeroUniqueToggleButton.Visible = false
+			end
 			config.roomTrace("panel", "visible but remotes unavailable")
 			config.battleStatus.Text = "Room service not ready (missing remotes)."
 			config.slotActionsLabel.Text = ""
@@ -512,7 +611,7 @@ function RoomPanelBindings.CreateController(config)
 					tostring(summary.Status or "?")
 				)
 				if roomStatus == "waiting" and not hasOwnedPlayerSlot then
-					config.battleStatus.Text = config.battleStatus.Text .. " - Please select a hero and team then click Start."
+					config.battleStatus.Text = config.battleStatus.Text .. " - Please select a team and hero then click Start."
 				elseif isPlayingSpectator then
 					config.battleStatus.Text = config.battleStatus.Text .. " - Select an available slot and click Join Battle."
 				end
@@ -525,6 +624,9 @@ function RoomPanelBindings.CreateController(config)
 		local canStart = inRoom and (currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status == "waiting")
 		local isPlaying = inRoom and (currentBattleRoomState.Summary and currentBattleRoomState.Summary.Status == "playing")
 		local isOwner = inRoom and summary and localUserId and summary.OwnerUserId == localUserId
+		local heroSelectionRule = summary and summary.HeroSelectionRule or ((config.constants.Rooms and config.constants.Rooms.HeroSelectionRules and config.constants.Rooms.HeroSelectionRules.None) or "none")
+		local heroSelectionRuleLocked = summary and summary.HeroSelectionRuleLocked == true or false
+		local currentPlayerSlot = getCurrentPlayerWaitingSlot(currentBattleRoomState, localUserId)
 		local shouldShowStartRequirementHint = canStart
 			and isOwner == true
 			and not hasOwnedPlayerSlot
@@ -547,11 +649,40 @@ function RoomPanelBindings.CreateController(config)
 			config.setSelectedClaimSlotId(nil)
 		end
 		config.startRoomButton.Visible = canStart and isOwner == true
+		if config.battleTitle then
+			config.battleTitle.Text = inRoom and roomStatus == "waiting" and "Select Hero" or "Battle Rooms"
+		end
+		if config.heroUniqueToggleButton and config.teamHeroUniqueToggleButton then
+			local showHeroRuleButtons = inRoom and roomStatus == "waiting" and isOwner == true
+			local rules = config.constants.Rooms and config.constants.Rooms.HeroSelectionRules or {}
+			config.heroUniqueToggleButton.Visible = showHeroRuleButtons
+			config.teamHeroUniqueToggleButton.Visible = showHeroRuleButtons
+			if showHeroRuleButtons then
+				local heroUniqueOn = heroSelectionRule == rules.GlobalUnique
+				local teamUniqueOn = heroSelectionRule == rules.TeamUnique
+				config.heroUniqueToggleButton.Active = not heroSelectionRuleLocked
+				config.heroUniqueToggleButton.AutoButtonColor = not heroSelectionRuleLocked
+				config.teamHeroUniqueToggleButton.Active = not heroSelectionRuleLocked
+				config.teamHeroUniqueToggleButton.AutoButtonColor = not heroSelectionRuleLocked
+				config.heroUniqueToggleButton.BackgroundColor3 = heroUniqueOn
+					and Color3.fromRGB(158, 132, 56)
+					or Color3.fromRGB(48, 48, 48)
+				config.teamHeroUniqueToggleButton.BackgroundColor3 = teamUniqueOn
+					and Color3.fromRGB(88, 112, 168)
+					or Color3.fromRGB(48, 48, 48)
+				config.heroUniqueToggleButton.TextTransparency = heroSelectionRuleLocked and 0.35 or 0
+				config.teamHeroUniqueToggleButton.TextTransparency = heroSelectionRuleLocked and 0.35 or 0
+			end
+		end
 		if config.startRequirementHint then
 			config.startRequirementHint.Visible = shouldShowStartRequirementHint == true
 			config.startRequirementHint.Text = shouldShowStartRequirementHint
-				and "Please select a hero and team then click Start."
+				and "Please select a team and hero then click Start."
 				or ""
+		end
+		if config.battlePanel then
+			config.battlePanel:SetAttribute("TutorialHasSelectedTeam", currentPlayerSlot ~= nil and currentPlayerSlot.Team ~= nil)
+			config.battlePanel:SetAttribute("TutorialHasSelectedHero", currentPlayerSlot ~= nil and currentPlayerSlot.HeroArchetype ~= nil)
 		end
 		config.leaveRoomButton.Visible = inRoom
 		config.joinRoomButton.Visible = not inRoom
@@ -572,6 +703,8 @@ function RoomPanelBindings.CreateController(config)
 		if config.waitingHeroScrollFrame then
 			config.waitingHeroScrollFrame.Visible = inRoom and not isPlaying
 		end
+		config.setSelectedWaitingTeam(currentPlayerSlot and currentPlayerSlot.Team or nil)
+		config.setSelectedWaitingHeroArchetype(currentPlayerSlot and currentPlayerSlot.HeroArchetype or nil)
 		config.updateWaitingSelectionButtons(inRoom, isPlaying, isPlayingSpectator)
 		renderWaitingSlots(config, currentBattleRoomState, inRoom, isPlaying, isPlayingSpectator)
 	end
@@ -622,8 +755,12 @@ function RoomPanelBindings.Bind(config)
 	local redWaitingSlots = config.redWaitingSlots or {}
 	local blueWaitingSlots = config.blueWaitingSlots or {}
 	local requestSelectBattleTeam = config.requestSelectBattleTeam
+	local requestSelectBattleHero = config.requestSelectBattleHero
+	local requestSetBattleHeroRule = config.requestSetBattleHeroRule
 	local claimAiButton = config.claimAiButton
 	local requestClaimAiSlot = config.requestClaimAiSlot
+	local heroUniqueToggleButton = config.heroUniqueToggleButton
+	local teamHeroUniqueToggleButton = config.teamHeroUniqueToggleButton
 	local localPlayer = Players.LocalPlayer
 	local roomsConfig = constants and constants.Rooms or nil
 	local teleportEnabled = roomsConfig and roomsConfig.Enabled == true and roomsConfig.UseBattlePlaceTeleport == true
@@ -651,27 +788,53 @@ function RoomPanelBindings.Bind(config)
 		end
 	end
 
-	local function trySubmitWaitingSelection()
-		local selectedTeam = getSelectedWaitingTeam()
-		local selectedHero = getSelectedWaitingHeroArchetype()
-		if not selectedTeam or not selectedHero then
-			return
-		end
+	local function submitWaitingTeamSelection(selectedTeam)
 		local currentState = getCurrentBattleRoomState()
 		local status = currentState and currentState.Summary and currentState.Summary.Status or nil
 		if status ~= "waiting" then
 			return
 		end
 
-		local ok, payload = invokeRemote(requestSelectBattleTeam, selectedTeam, selectedHero)
+		local ok, payload = invokeRemote(requestSelectBattleTeam, selectedTeam)
 		if ok == true then
 			setCurrentBattleRoomState(payload)
 			if setStartRequirementHintRequested then
 				setStartRequirementHintRequested(false)
 			end
-			battleStatus.Text = ("Selected %s | %s"):format(selectedHero, selectedTeam)
+			battleStatus.Text = ("Team selected: %s"):format(selectedTeam)
 		else
-			battleStatus.Text = ("Select failed: %s"):format(tostring(payload))
+			battleStatus.Text = ("Team select failed: %s"):format(tostring(payload))
+		end
+		refreshBattlePanel()
+	end
+
+	local function submitWaitingHeroSelection(archetypeName)
+		local currentState = getCurrentBattleRoomState()
+		local status = currentState and currentState.Summary and currentState.Summary.Status or nil
+		if status ~= "waiting" then
+			return
+		end
+
+		local ok, payload = invokeRemote(requestSelectBattleHero, archetypeName)
+		if ok == true then
+			setCurrentBattleRoomState(payload)
+			if setStartRequirementHintRequested then
+				setStartRequirementHintRequested(false)
+			end
+			battleStatus.Text = ("Hero selected: %s"):format(archetypeName)
+		else
+			battleStatus.Text = ("Hero select failed: %s"):format(tostring(payload))
+		end
+		refreshBattlePanel()
+	end
+
+	local function submitHeroSelectionRule(ruleName)
+		local ok, payload = invokeRemote(requestSetBattleHeroRule, ruleName)
+		if ok == true then
+			setCurrentBattleRoomState(payload)
+			battleStatus.Text = "Hero rule updated."
+		else
+			battleStatus.Text = ("Rule update failed: %s"):format(tostring(payload))
 		end
 		refreshBattlePanel()
 	end
@@ -807,7 +970,12 @@ function RoomPanelBindings.Bind(config)
 				if setStartRequirementHintRequested then
 					setStartRequirementHintRequested(true)
 				end
-				battleStatus.Text = "Please select team and hero before starting."
+				battleStatus.Text = "Please select a team and hero before starting."
+			elseif payload == "all_players_select_hero_first" then
+				if setStartRequirementHintRequested then
+					setStartRequirementHintRequested(true)
+				end
+				battleStatus.Text = "All joined players must select a hero before starting."
 			else
 				if setStartRequirementHintRequested then
 					setStartRequirementHintRequested(false)
@@ -828,51 +996,11 @@ function RoomPanelBindings.Bind(config)
 	end)
 
 	selectRedMageButton.MouseButton1Click:Connect(function()
-		setSelectedWaitingTeam(constants.Teams.Red)
-		battleStatus.Text = "Team selected: Red"
-		local currentState = getCurrentBattleRoomState()
-		local isPlaying = currentState and currentState.Summary and currentState.Summary.Status == "playing" or false
-		local isSpectator = false
-		if currentState and currentState.Summary and isPlaying then
-			local localPlayer = Players.LocalPlayer
-			local localUserId = localPlayer and localPlayer.UserId or nil
-			if localUserId then
-				local hasSlot = false
-				for _, slot in currentState.Slots or {} do
-					if slot.ControllerType == "Player" and slot.PlayerUserId == localUserId then
-						hasSlot = true
-						break
-					end
-				end
-				isSpectator = not hasSlot
-			end
-		end
-		updateWaitingSelectionButtons(getCurrentBattleRoomState() ~= nil, isPlaying, isSpectator)
-		trySubmitWaitingSelection()
+		submitWaitingTeamSelection(constants.Teams.Red)
 	end)
 
 	selectBlueMageButton.MouseButton1Click:Connect(function()
-		setSelectedWaitingTeam(constants.Teams.Blue)
-		battleStatus.Text = "Team selected: Blue"
-		local currentState = getCurrentBattleRoomState()
-		local isPlaying = currentState and currentState.Summary and currentState.Summary.Status == "playing" or false
-		local isSpectator = false
-		if currentState and currentState.Summary and isPlaying then
-			local localPlayer = Players.LocalPlayer
-			local localUserId = localPlayer and localPlayer.UserId or nil
-			if localUserId then
-				local hasSlot = false
-				for _, slot in currentState.Slots or {} do
-					if slot.ControllerType == "Player" and slot.PlayerUserId == localUserId then
-						hasSlot = true
-						break
-					end
-				end
-				isSpectator = not hasSlot
-			end
-		end
-		updateWaitingSelectionButtons(getCurrentBattleRoomState() ~= nil, isPlaying, isSpectator)
-		trySubmitWaitingSelection()
+		submitWaitingTeamSelection(constants.Teams.Blue)
 	end)
 
 	for _, heroButton in waitingHeroButtons do
@@ -881,18 +1009,30 @@ function RoomPanelBindings.Bind(config)
 			if type(archetypeName) ~= "string" or not constants.HeroArchetypes[archetypeName] then
 				return
 			end
-			setSelectedWaitingHeroArchetype(archetypeName)
-			local selectedTeam = getSelectedWaitingTeam()
-			if selectedTeam then
-				battleStatus.Text = ("Hero selected: %s"):format(archetypeName)
-			end
-			if not selectedTeam then
-				battleStatus.Text = ("Hero selected: %s (pick team)"):format(archetypeName)
-				updateWaitingSelectionButtons(getCurrentBattleRoomState() ~= nil, false, false)
+			if not getSelectedWaitingTeam() then
+				battleStatus.Text = "Pick a team first."
+				refreshBattlePanel()
 				return
 			end
-			updateWaitingSelectionButtons(getCurrentBattleRoomState() ~= nil, false, false)
-			trySubmitWaitingSelection()
+			submitWaitingHeroSelection(archetypeName)
+		end)
+	end
+
+	if heroUniqueToggleButton then
+		heroUniqueToggleButton.MouseButton1Click:Connect(function()
+			local rules = constants.Rooms and constants.Rooms.HeroSelectionRules or {}
+			local currentState = getCurrentBattleRoomState()
+			local currentRule = currentState and currentState.Summary and currentState.Summary.HeroSelectionRule or rules.None
+			submitHeroSelectionRule(currentRule == rules.GlobalUnique and rules.None or rules.GlobalUnique)
+		end)
+	end
+
+	if teamHeroUniqueToggleButton then
+		teamHeroUniqueToggleButton.MouseButton1Click:Connect(function()
+			local rules = constants.Rooms and constants.Rooms.HeroSelectionRules or {}
+			local currentState = getCurrentBattleRoomState()
+			local currentRule = currentState and currentState.Summary and currentState.Summary.HeroSelectionRule or rules.None
+			submitHeroSelectionRule(currentRule == rules.TeamUnique and rules.None or rules.TeamUnique)
 		end)
 	end
 

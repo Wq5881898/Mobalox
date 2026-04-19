@@ -363,7 +363,7 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	local gameGuideButton = Instance.new("TextButton")
 	gameGuideButton.Name = "GameGuideButton"
 	gameGuideButton.AnchorPoint = Vector2.new(0.5, 0)
-	gameGuideButton.Size = UDim2.fromOffset(108, 30)
+	gameGuideButton.Size = UDim2.fromOffset(108, 20)
 	gameGuideButton.Position = UDim2.new(0.5, -100, 0, 0)
 	gameGuideButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	gameGuideButton.BackgroundTransparency = 0.2

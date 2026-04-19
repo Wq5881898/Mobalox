@@ -54,8 +54,11 @@ function RoomPanelRuntimeBindings.BindMain(params)
 		startRoomButton = roomPanelView.startRoomButton,
 		requestStartBattle = params.requestStartBattle,
 		refreshRoomsButton = roomPanelView.refreshRoomsButton,
+		battleTitle = roomPanelView.battleTitle,
 		selectRedMageButton = roomPanelView.selectRedMageButton,
 		selectBlueMageButton = roomPanelView.selectBlueMageButton,
+		heroUniqueToggleButton = roomPanelView.heroUniqueToggleButton,
+		teamHeroUniqueToggleButton = roomPanelView.teamHeroUniqueToggleButton,
 		constants = params.constants,
 		setSelectedWaitingTeam = params.setSelectedWaitingTeam,
 		getSelectedClaimSlotId = params.getSelectedClaimSlotId,
@@ -68,6 +71,8 @@ function RoomPanelRuntimeBindings.BindMain(params)
 		updateWaitingSelectionButtons = function(inRoom, isPlaying, isPlayingSpectator)
 			roomPanelBindings.UpdateWaitingSelectionButtons({
 				constants = params.constants,
+				currentBattleRoomState = params.getCurrentBattleRoomState(),
+				localUserId = game:GetService("Players").LocalPlayer.UserId,
 				selectedWaitingTeam = params.getSelectedWaitingTeam(),
 				selectedWaitingHeroArchetype = params.getSelectedWaitingHeroArchetype(),
 				selectRedMageButton = roomPanelView.selectRedMageButton,
@@ -81,6 +86,8 @@ function RoomPanelRuntimeBindings.BindMain(params)
 		redWaitingSlots = roomPanelView.redWaitingSlots,
 		blueWaitingSlots = roomPanelView.blueWaitingSlots,
 		requestSelectBattleTeam = params.requestSelectBattleTeam,
+		requestSelectBattleHero = params.requestSelectBattleHero,
+		requestSetBattleHeroRule = params.requestSetBattleHeroRule,
 		claimAiButton = roomPanelView.claimAiButton,
 		requestClaimAiSlot = params.requestClaimAiSlot,
 	})

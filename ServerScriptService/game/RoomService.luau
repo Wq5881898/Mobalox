@@ -421,6 +421,69 @@ local function countOccupiedSlots(room)
 	return count
 end
 
+local function resolveHeroSelectionRule(Constants, ruleName)
+	local rules = Constants.Rooms and Constants.Rooms.HeroSelectionRules or nil
+	local defaultRule = rules and rules.None or "none"
+	if type(ruleName) ~= "string" or ruleName == "" then
+		return defaultRule
+	end
+	if rules then
+		for _, candidateRule in rules do
+			if candidateRule == ruleName then
+				return candidateRule
+			end
+		end
+	end
+	return defaultRule
+end
+
+local function roomHasAnySelectedPlayerHero(room)
+	if not room then
+		return false
+	end
+	for _, slot in room.Slots do
+		if slot.ControllerType == "Player"
+			and type(slot.HeroArchetype) == "string"
+			and slot.HeroArchetype ~= ""
+		then
+			return true
+		end
+	end
+	return false
+end
+
+local function isHeroSelectionRuleLocked(room)
+	return roomHasAnySelectedPlayerHero(room)
+end
+
+local function isHeroSelectableForTeam(Constants, room, teamName, heroArchetype, ignoreUserId)
+	if not room then
+		return false
+	end
+
+	local rules = Constants.Rooms and Constants.Rooms.HeroSelectionRules or nil
+	local rule = resolveHeroSelectionRule(Constants, room.HeroSelectionRule)
+	if not rules or rule == rules.None then
+		return true
+	end
+
+	for _, slot in room.Slots do
+		if slot.ControllerType == "Player"
+			and slot.PlayerUserId ~= ignoreUserId
+			and slot.HeroArchetype == heroArchetype
+		then
+			if rule == rules.GlobalUnique then
+				return false
+			end
+			if rule == rules.TeamUnique and slot.Team == teamName then
+				return false
+			end
+		end
+	end
+
+	return true
+end
+
 local function getRoomSummary(room)
 	local waitingCount = 0
 	local playerCount = 0
@@ -451,6 +514,8 @@ local function getRoomSummary(room)
 		StartedAt = room.StartedAt,
 		EndedAt = room.EndedAt,
 		Winner = room.Winner,
+		HeroSelectionRule = type(room.HeroSelectionRule) == "string" and room.HeroSelectionRule or "none",
+		HeroSelectionRuleLocked = isHeroSelectionRuleLocked(room),
 		Joinable = room.Status == "waiting" or room.Status == "playing",
 		DirectorySource = "local",
 	}
@@ -1099,6 +1164,7 @@ local function bootstrapBattleRoomFromTeleportData(Constants, teleportData)
 		CreatedAt = tonumber(roomData.CreatedAt) or Workspace:GetServerTimeNow(),
 		CountdownEndsAt = nil,
 		StartedAt = tonumber(roomData.StartedAt) or Workspace:GetServerTimeNow(),
+		HeroSelectionRule = resolveHeroSelectionRule(Constants, roomData.HeroSelectionRule),
 		Spectators = {},
 		Slots = {},
 	}
@@ -1397,6 +1463,20 @@ local function isRoomFullOfPlayers(room)
 	return getRoomPlayerCount(room) >= getRoomCapacity(room)
 end
 
+local function areAllWaitingPlayersHeroReady(room)
+	if not room then
+		return false
+	end
+	for _, slot in room.Slots do
+		if slot.ControllerType == "Player" then
+			if type(slot.HeroArchetype) ~= "string" or slot.HeroArchetype == "" then
+				return false
+			end
+		end
+	end
+	return true
+end
+
 cancelCountdown = function(room)
 	countdownTokenByRoomId[room.RoomId] = nil
 	room.CountdownEndsAt = nil
@@ -1407,7 +1487,7 @@ local function maybeAutoStartCountdown(Constants, room)
 		return
 	end
 
-	if not isRoomFullOfPlayers(room) then
+	if not isRoomFullOfPlayers(room) or not areAllWaitingPlayersHeroReady(room) then
 		cancelCountdown(room)
 		return
 	end
@@ -1435,7 +1515,7 @@ local function maybeAutoStartCountdown(Constants, room)
 		if room.Status ~= "waiting" then
 			return
 		end
-		if not isRoomFullOfPlayers(room) then
+		if not isRoomFullOfPlayers(room) or not areAllWaitingPlayersHeroReady(room) then
 			room.CountdownEndsAt = nil
 			broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
 			return
@@ -1673,6 +1753,7 @@ function RoomService.CreateRoom(Constants, ownerPlayer, modeKey, groupedPlayers)
 		CountdownEndsAt = nil,
 		StartedAt = nil,
 		BattleMatchId = nil,
+		HeroSelectionRule = resolveHeroSelectionRule(Constants, nil),
 		Slots = buildEmptySlots(Constants, mode.TeamSize),
 		Spectators = {},
 	}
@@ -1815,7 +1896,7 @@ function RoomService.JoinRoom(Constants, player, roomId)
 	return true, room
 end
 
-function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetype)
+function RoomService.SelectWaitingTeam(Constants, player, teamName)
 	if isBattlePlace(Constants) then
 		return false, "lobby_only"
 	end
@@ -1829,19 +1910,22 @@ function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetyp
 	if teamName ~= Constants.Teams.Red and teamName ~= Constants.Teams.Blue then
 		return false, "invalid_team"
 	end
-	heroArchetype = Constants.ResolveHeroArchetypeName(heroArchetype)
-	if not heroArchetype or not Constants.CanUseHeroArchetype(heroArchetype) then
-		return false, "invalid_hero"
-	end
 
 	local currentSlot = findSlotByUserId(room, player.UserId)
 	local humanCountOnTargetTeam = countHumanPlayersByTeam(room, teamName)
 	if currentSlot and currentSlot.ControllerType == "Player" and currentSlot.Team == teamName then
-		-- Switching hero inside the same team should not consume an extra team slot.
 		humanCountOnTargetTeam -= 1
 	end
 	if humanCountOnTargetTeam >= room.TeamSize then
 		return false, "team_full"
+	end
+
+	if currentSlot and currentSlot.ControllerType == "Player" and currentSlot.Team == teamName then
+		room.Spectators[player.UserId] = nil
+		cancelEmptyRoomDestroy(room)
+		maybeAutoStartCountdown(Constants, room)
+		broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
+		return true, room
 	end
 
 	if currentSlot then
@@ -1863,8 +1947,8 @@ function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetyp
 	selectedSlot.ControllerType = "Player"
 	selectedSlot.PlayerUserId = player.UserId
 	selectedSlot.PlayerName = player.Name
-	selectedSlot.HeroArchetype = heroArchetype
-	selectedSlot.LastKnownHeroArchetype = heroArchetype
+	selectedSlot.HeroArchetype = nil
+	selectedSlot.LastKnownHeroArchetype = nil
 	selectedSlot.Level = player:GetAttribute("HeroLevel") or (Constants.Heroes.StartingLevel or 1)
 	selectedSlot.Experience = player:GetAttribute("HeroExperience") or (Constants.Heroes.StartingExperience or 0)
 	selectedSlot.Joinable = false
@@ -1873,6 +1957,76 @@ function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetyp
 	cancelEmptyRoomDestroy(room)
 
 	maybeAutoStartCountdown(Constants, room)
+	broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
+	return true, room
+end
+
+function RoomService.SelectWaitingHero(Constants, player, heroArchetype)
+	if isBattlePlace(Constants) then
+		return false, "lobby_only"
+	end
+	local room = findRoomByPlayer(player)
+	if not room then
+		return false, "not_in_room"
+	end
+	if room.Status ~= "waiting" then
+		return false, "room_not_waiting"
+	end
+
+	local currentSlot = findSlotByUserId(room, player.UserId)
+	if not currentSlot or currentSlot.ControllerType ~= "Player" then
+		return false, "select_team_first"
+	end
+
+	heroArchetype = Constants.ResolveHeroArchetypeName(heroArchetype)
+	if not heroArchetype or not Constants.CanUseHeroArchetype(heroArchetype) then
+		return false, "invalid_hero"
+	end
+
+	if not isHeroSelectableForTeam(Constants, room, currentSlot.Team, heroArchetype, player.UserId) then
+		return false, "hero_unavailable"
+	end
+
+	currentSlot.HeroArchetype = heroArchetype
+	currentSlot.LastKnownHeroArchetype = heroArchetype
+	currentSlot.Level = player:GetAttribute("HeroLevel") or (Constants.Heroes.StartingLevel or 1)
+	currentSlot.Experience = player:GetAttribute("HeroExperience") or (Constants.Heroes.StartingExperience or 0)
+	room.Spectators[player.UserId] = nil
+	cancelEmptyRoomDestroy(room)
+
+	maybeAutoStartCountdown(Constants, room)
+	broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
+	return true, room
+end
+
+function RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetype)
+	local ok, roomOrErr = RoomService.SelectWaitingTeam(Constants, player, teamName)
+	if ok ~= true then
+		return ok, roomOrErr
+	end
+	return RoomService.SelectWaitingHero(Constants, player, heroArchetype)
+end
+
+function RoomService.SetHeroSelectionRule(Constants, player, ruleName)
+	if isBattlePlace(Constants) then
+		return false, "lobby_only"
+	end
+	local room = findRoomByPlayer(player)
+	if not room then
+		return false, "not_in_room"
+	end
+	if room.Status ~= "waiting" then
+		return false, "room_not_waiting"
+	end
+	if room.OwnerUserId ~= player.UserId then
+		return false, "not_owner"
+	end
+	if isHeroSelectionRuleLocked(room) then
+		return false, "rule_locked"
+	end
+
+	local resolvedRule = resolveHeroSelectionRule(Constants, ruleName)
+	room.HeroSelectionRule = resolvedRule
 	broadcastRoomEvent(Constants, "room_updated", getRoomDetails(room))
 	return true, room
 end
@@ -1901,6 +2055,9 @@ function RoomService.StartRoom(Constants, player)
 		and Constants.HeroArchetypes[ownerSlot.HeroArchetype] ~= nil
 	if not hasValidOwnerSlot then
 		return false, "select_team_and_hero_first"
+	end
+	if not areAllWaitingPlayersHeroReady(room) then
+		return false, "all_players_select_hero_first"
 	end
 
 	ensureRoomSlotIntegrity(Constants, room)
@@ -2124,6 +2281,7 @@ local function createRemotes(Constants)
 	local requestLeaveBattle = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestLeaveBattle)
 	local requestSelectBattleTeam = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestSelectBattleTeam)
 	local requestSelectBattleHero = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestSelectBattleHero)
+	local requestSetBattleHeroRule = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestSetBattleHeroRule)
 	local requestStartBattle = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestStartBattle)
 	local requestClaimAiSlot = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestClaimAiSlot)
 	local requestGetBattleState = getOrCreateRemoteFunction(remotesFolder, Constants.Remotes.RequestGetBattleState)
@@ -2166,16 +2324,24 @@ local function createRemotes(Constants)
 		return RoomService.LeaveRoom(Constants, player)
 	end
 
-	requestSelectBattleTeam.OnServerInvoke = function(player, teamName, heroArchetype)
-		local ok, result = RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetype)
+	requestSelectBattleTeam.OnServerInvoke = function(player, teamName)
+		local ok, result = RoomService.SelectWaitingTeam(Constants, player, teamName)
 		if not ok then
 			return false, result
 		end
 		return true, getRoomDetails(result)
 	end
 
-	requestSelectBattleHero.OnServerInvoke = function(player, teamName, heroArchetype)
-		local ok, result = RoomService.SelectWaitingSlot(Constants, player, teamName, heroArchetype)
+	requestSelectBattleHero.OnServerInvoke = function(player, heroArchetype)
+		local ok, result = RoomService.SelectWaitingHero(Constants, player, heroArchetype)
+		if not ok then
+			return false, result
+		end
+		return true, getRoomDetails(result)
+	end
+
+	requestSetBattleHeroRule.OnServerInvoke = function(player, ruleName)
+		local ok, result = RoomService.SetHeroSelectionRule(Constants, player, ruleName)
 		if not ok then
 			return false, result
 		end
