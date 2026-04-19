@@ -1,6 +1,11 @@
+local UserInputService = game:GetService("UserInputService")
+
 local ClientHudViewBindings = {}
 
 function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButtons)
+	local isMobileLayout = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	local mobileScale = isMobileLayout and 0.7 or 1
+
 	local hudGui = Instance.new("ScreenGui")
 	hudGui.Name = "CombatHud"
 	hudGui.ResetOnSpawn = false
@@ -8,22 +13,22 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	hudGui.Parent = playerGui
 	local infoToggleButton = Instance.new("TextButton")
 	infoToggleButton.Name = "InfoToggleButton"
-	infoToggleButton.Size = UDim2.fromOffset(64, 30)
-	infoToggleButton.Position = UDim2.fromOffset(12, 168)
+	infoToggleButton.Size = UDim2.fromOffset(math.floor(64 * mobileScale + 0.5), math.floor(30 * mobileScale + 0.5))
+	infoToggleButton.Position = UDim2.fromOffset(12, isMobileLayout and 144 or 168)
 	infoToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	infoToggleButton.BackgroundTransparency = 0.2
 	infoToggleButton.BorderSizePixel = 0
 	infoToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 	infoToggleButton.TextScaled = false
-	infoToggleButton.TextSize = 15
+	infoToggleButton.TextSize = isMobileLayout and 12 or 15
 	infoToggleButton.Font = Enum.Font.GothamBold
 	infoToggleButton.Text = "Info"
 	infoToggleButton.Parent = hudGui
 
 	local statsPanel = Instance.new("ScrollingFrame")
 	statsPanel.Name = "StatsPanel"
-	statsPanel.Size = UDim2.fromOffset(430, 280)
-	statsPanel.Position = UDim2.fromOffset(16, 204)
+	statsPanel.Size = UDim2.fromOffset(isMobileLayout and 292 or math.floor(430 * mobileScale + 0.5), math.floor(280 * mobileScale + 0.5))
+	statsPanel.Position = UDim2.fromOffset(16, isMobileLayout and 180 or 204)
 	statsPanel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	statsPanel.BackgroundTransparency = 0.25
 	statsPanel.BorderSizePixel = 0
@@ -36,14 +41,14 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 
 	local statsLabel = Instance.new("TextLabel")
 	statsLabel.Name = "StatsLabel"
-	statsLabel.Size = UDim2.fromOffset(404, 0)
+	statsLabel.Size = UDim2.fromOffset(isMobileLayout and 268 or math.floor(404 * mobileScale + 0.5), 0)
 	statsLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 	statsLabel.BackgroundTransparency = 1
 	statsLabel.TextStrokeTransparency = 0.6
 	statsLabel.TextXAlignment = Enum.TextXAlignment.Left
 	statsLabel.TextYAlignment = Enum.TextYAlignment.Top
 	statsLabel.TextScaled = false
-	statsLabel.TextSize = 15
+	statsLabel.TextSize = isMobileLayout and 12 or 15
 	statsLabel.Font = Enum.Font.Code
 	statsLabel.RichText = true
 	statsLabel.TextWrapped = false
@@ -52,8 +57,8 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	statsLabel.Parent = statsPanel
 
 	local statsLabelPadding = Instance.new("UIPadding")
-	statsLabelPadding.PaddingLeft = UDim.new(0, 10)
-	statsLabelPadding.PaddingRight = UDim.new(0, 10)
+	statsLabelPadding.PaddingLeft = UDim.new(0, isMobileLayout and 8 or 10)
+	statsLabelPadding.PaddingRight = UDim.new(0, isMobileLayout and 6 or 10)
 	statsLabelPadding.PaddingTop = UDim.new(0, 8)
 	statsLabelPadding.PaddingBottom = UDim.new(0, 8)
 	statsLabelPadding.Parent = statsLabel
@@ -204,13 +209,19 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 	matchResultFrame.Name = "MatchResultFrame"
 	matchResultFrame.AnchorPoint = Vector2.new(0.5, 0)
 	matchResultFrame.Size = UDim2.fromOffset(620, 438)
-	matchResultFrame.Position = UDim2.new(0.5, 0, 0.12, 0)
+	matchResultFrame.Position = UDim2.new(0.5, 0, isMobileLayout and 0.06 or 0.12, 0)
 	matchResultFrame.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
 	matchResultFrame.BackgroundTransparency = 0.08
 	matchResultFrame.BorderSizePixel = 0
 	matchResultFrame.Visible = false
 	matchResultFrame.ZIndex = 30
 	matchResultFrame.Parent = hudGui
+
+	if isMobileLayout then
+		local matchResultScale = Instance.new("UIScale")
+		matchResultScale.Scale = 0.7
+		matchResultScale.Parent = matchResultFrame
+	end
 
 	local matchResultCorner = Instance.new("UICorner")
 	matchResultCorner.CornerRadius = UDim.new(0, 16)
@@ -334,38 +345,37 @@ function ClientHudViewBindings.Create(playerGui, constants, buildHeroSelectButto
 
 	local visionToggleButton = Instance.new("TextButton")
 	visionToggleButton.Name = "VisionToggleButton"
-	visionToggleButton.Size = UDim2.fromOffset(64, 30)
-	visionToggleButton.Position = UDim2.fromOffset(80, 168)
+	visionToggleButton.Size = UDim2.fromOffset(math.floor(64 * mobileScale + 0.5), math.floor(30 * mobileScale + 0.5))
+	visionToggleButton.Position = UDim2.fromOffset(
+		12 + math.floor(64 * mobileScale + 0.5) + 8,
+		isMobileLayout and 144 or 168
+	)
 	visionToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	visionToggleButton.BackgroundTransparency = 0.2
 	visionToggleButton.BorderSizePixel = 0
 	visionToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 	visionToggleButton.TextStrokeTransparency = 0.6
 	visionToggleButton.TextScaled = false
-	visionToggleButton.TextSize = 15
+	visionToggleButton.TextSize = isMobileLayout and 12 or 15
 	visionToggleButton.Font = Enum.Font.GothamBold
 	visionToggleButton.Parent = hudGui
 
 	local gameGuideButton = Instance.new("TextButton")
 	gameGuideButton.Name = "GameGuideButton"
-	gameGuideButton.AnchorPoint = Vector2.new(1, 0)
-	gameGuideButton.Size = UDim2.fromOffset(116, 32)
-	gameGuideButton.Position = UDim2.new(1, -14, 0, 12)
+	gameGuideButton.AnchorPoint = Vector2.new(0.5, 0)
+	gameGuideButton.Size = UDim2.fromOffset(108, 30)
+	gameGuideButton.Position = UDim2.new(0.5, -100, 0, 0)
 	gameGuideButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	gameGuideButton.BackgroundTransparency = 0.18
+	gameGuideButton.BackgroundTransparency = 0.2
 	gameGuideButton.BorderSizePixel = 0
 	gameGuideButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 	gameGuideButton.TextStrokeTransparency = 0.6
 	gameGuideButton.TextScaled = false
-	gameGuideButton.TextSize = 14
+	gameGuideButton.TextSize = 15
 	gameGuideButton.Font = Enum.Font.GothamBold
 	gameGuideButton.Text = "Game Guide"
 	gameGuideButton.ZIndex = 20
 	gameGuideButton.Parent = hudGui
-
-	local gameGuideCorner = Instance.new("UICorner")
-	gameGuideCorner.CornerRadius = UDim.new(0, 10)
-	gameGuideCorner.Parent = gameGuideButton
 
 	return {
 		hudGui = hudGui,

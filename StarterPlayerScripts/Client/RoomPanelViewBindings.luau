@@ -71,6 +71,7 @@ function RoomPanelViewBindings.CreateView(hudGui)
 	end
 
 	local createBattleButton = Instance.new("TextButton")
+	createBattleButton.Name = "CreateBattleButton"
 	createBattleButton.Size = UDim2.fromOffset(150, 30)
 	createBattleButton.Position = UDim2.fromOffset(392, 64)
 	createBattleButton.BackgroundColor3 = Color3.fromRGB(60, 105, 60)

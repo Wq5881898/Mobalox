@@ -1,6 +1,8 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local TutorialGuideBindings = {}
@@ -119,6 +121,7 @@ function TutorialGuideBindings.Create(config)
 	local tutorialConfig = config.tutorialConfig
 	local completeTutorialRemote = config.completeTutorialRemote
 	local guideButton = config.guideButton
+	local isMobileLayout = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 	local overlayFrame = Instance.new("Frame")
 	overlayFrame.Name = "TutorialGuideOverlay"
@@ -218,10 +221,18 @@ function TutorialGuideBindings.Create(config)
 	local currentTarget = nil
 	local currentTouchedConnection = nil
 	local currentUiActivatedConnection = nil
+	local currentUiLayoutConnections = {}
 	local tutorialRunning = false
 	local currentStepToken = 0
 	local autoStartConsumed = false
 	local completionSent = false
+	local inlineInstructionLabelBasePosition = nil
+	local inlineInstructionArrowBasePosition = nil
+
+	local function clearInlineInstructionAnimationState()
+		inlineInstructionLabelBasePosition = nil
+		inlineInstructionArrowBasePosition = nil
+	end
 
 	local function getOrCreateArrow(index)
 		local arrow = arrowPool[index]
@@ -258,9 +269,54 @@ function TutorialGuideBindings.Create(config)
 		return arrow
 	end
 
+	local function getArrowSizeForCurrentStep()
+		local baseSize = tutorialConfig.ArrowSize
+		local scale = tonumber(currentStep and (
+			(isMobileLayout and currentStep.MobileUiPointerArrowScale)
+			or currentStep.UiPointerArrowScale
+			or currentStep.ArrowScale
+		)) or 1
+		if scale == 1 then
+			return baseSize
+		end
+
+		return UDim2.fromOffset(
+			math.floor(baseSize.X.Offset * scale + 0.5),
+			math.floor(baseSize.Y.Offset * scale + 0.5)
+		)
+	end
+
+	local function applyArrowAppearance(arrow)
+		if not arrow then
+			return
+		end
+
+		arrow.Size = getArrowSizeForCurrentStep()
+		local arrowColor = currentStep and (currentStep.UiPointerColor or currentStep.ArrowColor) or tutorialConfig.ArrowColor
+		if arrow:IsA("ImageLabel") then
+			arrow.ImageColor3 = arrowColor
+			arrow.ImageTransparency = tutorialConfig.ArrowTransparency
+		else
+			arrow.TextColor3 = arrowColor
+			arrow.TextStrokeColor3 = tutorialConfig.ArrowOutlineColor
+		end
+	end
+
 	local function hideAllArrows()
 		for _, arrow in ipairs(arrowPool) do
 			arrow.Visible = false
+		end
+	end
+
+	local function restoreOverlayParents()
+		clearInlineInstructionAnimationState()
+		if instructionLabel.Parent ~= overlayFrame then
+			instructionLabel.Parent = overlayFrame
+		end
+		for _, arrow in ipairs(arrowPool) do
+			if arrow.Parent ~= arrowContainer then
+				arrow.Parent = arrowContainer
+			end
 		end
 	end
 
@@ -273,6 +329,10 @@ function TutorialGuideBindings.Create(config)
 			currentUiActivatedConnection:Disconnect()
 			currentUiActivatedConnection = nil
 		end
+		for _, connection in ipairs(currentUiLayoutConnections) do
+			connection:Disconnect()
+		end
+		table.clear(currentUiLayoutConnections)
 	end
 
 	local function updateGuideButton()
@@ -282,7 +342,146 @@ function TutorialGuideBindings.Create(config)
 
 		guideButton.AutoButtonColor = true
 		guideButton.Active = true
-		guideButton.Text = tutorialConfig.ButtonText
+		guideButton.Text = tutorialRunning and (tutorialConfig.HideButtonText or "Hide Guide") or tutorialConfig.ButtonText
+	end
+
+	local function layoutInlineInstructionForGuiTarget(target)
+		if not tutorialRunning or currentStep == nil or currentTarget ~= target then
+			return
+		end
+		if not target or not target:IsA("GuiObject") or target.Visible ~= true then
+			restoreOverlayParents()
+			instructionLabel.Visible = false
+			hideAllArrows()
+			return
+		end
+
+		local parentGui = target.Parent
+		if not parentGui or (not parentGui:IsA("GuiObject") and not parentGui:IsA("ScreenGui")) then
+			restoreOverlayParents()
+			instructionLabel.Visible = false
+			hideAllArrows()
+			return
+		end
+
+		local buttonAbsolutePosition = target.AbsolutePosition
+		local buttonAbsoluteSize = target.AbsoluteSize
+		if buttonAbsoluteSize.X <= 0 or buttonAbsoluteSize.Y <= 0 then
+			restoreOverlayParents()
+			instructionLabel.Visible = false
+			hideAllArrows()
+			return
+		end
+
+		local textBounds = TextService:GetTextSize(
+			currentStep.InstructionText or "",
+			instructionLabel.TextSize,
+			instructionLabel.Font,
+			Vector2.new(2000, 200)
+		)
+		local inlineWidth = math.max(textBounds.X + 6, 1)
+		local inlineHeight = math.max(textBounds.Y + 4, 1)
+		local parentAbsolutePosition = Vector2.zero
+		if parentGui:IsA("GuiObject") then
+			parentAbsolutePosition = parentGui.AbsolutePosition
+		end
+		local buttonLeft = buttonAbsolutePosition.X - parentAbsolutePosition.X
+		local buttonCenterY = tonumber(currentStep.InlineTargetCenterY)
+			or ((buttonAbsolutePosition.Y - parentAbsolutePosition.Y) + (buttonAbsoluteSize.Y * 0.5))
+		local arrow = getOrCreateArrow(1)
+		applyArrowAppearance(arrow)
+		local arrowGap = tonumber(currentStep.InstructionArrowGap) or 6
+		local buttonGap = tonumber(currentStep.InstructionButtonGap) or 6
+		local arrowHalfWidth = arrow.AbsoluteSize.X > 0 and (arrow.AbsoluteSize.X * 0.5) or (arrow.Size.X.Offset * 0.5)
+		local arrowCenterX = buttonLeft - buttonGap - arrowHalfWidth
+		local labelX = arrowCenterX - arrowHalfWidth - arrowGap - inlineWidth
+
+		if instructionLabel.Parent ~= parentGui then
+			instructionLabel.Parent = parentGui
+		end
+		if arrow.Parent ~= parentGui then
+			arrow.Parent = parentGui
+		end
+
+		instructionLabel.AnchorPoint = Vector2.new(0, 0.5)
+		instructionLabel.Position = UDim2.fromOffset(math.floor(labelX + 0.5), math.floor(buttonCenterY + 0.5))
+		instructionLabel.Size = UDim2.fromOffset(inlineWidth, inlineHeight)
+		instructionLabel.TextWrapped = false
+		instructionLabel.TextXAlignment = Enum.TextXAlignment.Left
+		instructionLabel.TextYAlignment = Enum.TextYAlignment.Center
+		instructionLabel.ZIndex = math.max(target.ZIndex + 3, 41)
+		instructionLabel.Visible = true
+		inlineInstructionLabelBasePosition = Vector2.new(
+			math.floor(labelX + 0.5),
+			math.floor(buttonCenterY + 0.5)
+		)
+		instructionLabel.Position = UDim2.fromOffset(
+			inlineInstructionLabelBasePosition.X,
+			inlineInstructionLabelBasePosition.Y
+		)
+
+		inlineInstructionArrowBasePosition = Vector2.new(
+			math.floor(arrowCenterX + 0.5),
+			math.floor(buttonCenterY + 0.5)
+		)
+		arrow.Position = UDim2.fromOffset(
+			inlineInstructionArrowBasePosition.X,
+			inlineInstructionArrowBasePosition.Y
+		)
+		arrow.Rotation = 0
+		arrow.ZIndex = math.max(target.ZIndex + 4, 42)
+		arrow.Visible = true
+		for index = 2, #arrowPool do
+			if arrowPool[index].Parent ~= arrowContainer then
+				arrowPool[index].Parent = arrowContainer
+			end
+			arrowPool[index].Visible = false
+		end
+	end
+
+	local function animateInlineInstruction()
+		if currentStep == nil or currentStep.InstructionMode ~= "inline_target" then
+			return
+		end
+		if instructionLabel.Visible ~= true or inlineInstructionLabelBasePosition == nil then
+			return
+		end
+
+		local swayAmplitude = tonumber(currentStep.InlineSwayAmplitude) or 0
+		if swayAmplitude == 0 then
+			return
+		end
+
+		local swaySpeed = tonumber(currentStep.InlineSwaySpeed) or 4
+		local swayOffset = math.sin(os.clock() * swaySpeed) * swayAmplitude
+		instructionLabel.Position = UDim2.fromOffset(
+			math.floor(inlineInstructionLabelBasePosition.X + swayOffset + 0.5),
+			inlineInstructionLabelBasePosition.Y
+		)
+
+		local arrow = arrowPool[1]
+		if arrow and arrow.Visible == true and inlineInstructionArrowBasePosition ~= nil then
+			arrow.Position = UDim2.fromOffset(
+				math.floor(inlineInstructionArrowBasePosition.X + swayOffset + 0.5),
+				inlineInstructionArrowBasePosition.Y
+			)
+		end
+	end
+
+	local function applyInstructionStyleForCurrentStep()
+		instructionLabel.Text = currentStep and (currentStep.InstructionText or "") or ""
+		instructionLabel.TextColor3 = currentStep and currentStep.InstructionTextColor or tutorialConfig.InstructionText.TextColor
+		instructionLabel.BackgroundColor3 = tutorialConfig.InstructionText.BackgroundColor
+		instructionLabel.BackgroundTransparency = currentStep and currentStep.InstructionBackgroundTransparency
+			or tutorialConfig.InstructionText.BackgroundTransparency
+		instructionLabel.TextStrokeTransparency = currentStep and currentStep.InstructionTextStrokeTransparency or 0.65
+		instructionLabel.TextSize = currentStep and currentStep.InstructionTextSize or 18
+		instructionLabel.Size = currentStep and currentStep.InstructionSize or tutorialConfig.InstructionText.Size
+		instructionLabel.Position = currentStep and currentStep.InstructionPosition or tutorialConfig.InstructionText.Position
+		instructionLabel.AnchorPoint = Vector2.new(0.5, 0)
+		instructionLabel.TextWrapped = true
+		instructionLabel.TextXAlignment = Enum.TextXAlignment.Center
+		instructionLabel.Visible = instructionLabel.Text ~= ""
 	end
 
 	local function setBubbleAdornee()
@@ -339,6 +538,7 @@ function TutorialGuideBindings.Create(config)
 		currentStep = nil
 		currentTarget = nil
 		currentStepToken += 1
+		restoreOverlayParents()
 		instructionLabel.Visible = false
 		instructionLabel.Text = ""
 		arrowContainer.Visible = false
@@ -397,6 +597,9 @@ function TutorialGuideBindings.Create(config)
 		hideAllArrows()
 		arrowContainer.Visible = false
 		tapCatcher.Visible = false
+		restoreOverlayParents()
+		instructionLabel.Visible = false
+		instructionLabel.Text = ""
 
 		if type(completedStep.OnCompleted) == "function" then
 			local ok, err = pcall(completedStep.OnCompleted)
@@ -406,9 +609,33 @@ function TutorialGuideBindings.Create(config)
 			end
 		end
 
-		showBubble(completedStep.CompletionBubbleText or "Good.", token)
+		if completedStep.SkipCompletionBubble ~= true then
+			showBubble(completedStep.CompletionBubbleText or "Good.", token)
+		else
+			bubbleGui.Enabled = false
+		end
 
-		task.delay(tutorialConfig.Bubble.Duration, function()
+		local advanceDelay = tonumber(completedStep.AdvanceDelay)
+		if advanceDelay == nil then
+			advanceDelay = tutorialConfig.Bubble.Duration
+		end
+
+		if completedStep.SkipCompletionBubble == true and advanceDelay <= 0.05 then
+			task.defer(function()
+				if token ~= currentStepToken then
+					return
+				end
+
+				if currentStepIndex >= #tutorialConfig.Steps then
+					finishCurrentTutorial()
+					return
+				end
+				beginStep(currentStepIndex + 1)
+			end)
+			return
+		end
+
+		task.delay(math.max(advanceDelay, 0), function()
 			if token ~= currentStepToken then
 				return
 			end
@@ -427,14 +654,14 @@ function TutorialGuideBindings.Create(config)
 		currentTarget = nil
 		disconnectStepConnections()
 		currentStepToken += 1
+		restoreOverlayParents()
 
 		if currentStep == nil then
 			finishCurrentTutorial()
 			return
 		end
 
-		instructionLabel.Text = currentStep.InstructionText or ""
-		instructionLabel.Visible = instructionLabel.Text ~= ""
+		applyInstructionStyleForCurrentStep()
 		tapCatcher.Visible = currentStep.CompletionType == "tap_anywhere"
 		arrowContainer.Visible = currentStep.CompletionType == "reach_target" or currentStep.CompletionType == "click_ui"
 
@@ -457,6 +684,24 @@ function TutorialGuideBindings.Create(config)
 			currentUiActivatedConnection = currentTarget.Activated:Connect(function()
 				completeCurrentStep()
 			end)
+
+			if currentStep.InstructionMode == "inline_target" then
+				table.insert(currentUiLayoutConnections, currentTarget:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+					layoutInlineInstructionForGuiTarget(currentTarget)
+				end))
+				table.insert(currentUiLayoutConnections, currentTarget:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+					layoutInlineInstructionForGuiTarget(currentTarget)
+				end))
+				table.insert(currentUiLayoutConnections, currentTarget:GetPropertyChangedSignal("Visible"):Connect(function()
+					layoutInlineInstructionForGuiTarget(currentTarget)
+				end))
+				task.defer(function()
+					layoutInlineInstructionForGuiTarget(currentTarget)
+					task.defer(function()
+						layoutInlineInstructionForGuiTarget(currentTarget)
+					end)
+				end)
+			end
 		end
 	end
 
@@ -481,6 +726,11 @@ function TutorialGuideBindings.Create(config)
 
 	if guideButton then
 		guideButton.Activated:Connect(function()
+			if tutorialRunning then
+				stopTutorial()
+				return
+			end
+
 			startTutorial("manual")
 		end)
 	end
@@ -523,6 +773,14 @@ function TutorialGuideBindings.Create(config)
 			return
 		end
 
+		if currentStep.CompleteWhenVisiblePath then
+			local visibilityTarget = resolvePath(currentStep.CompleteWhenVisiblePath)
+			if visibilityTarget and visibilityTarget:IsA("GuiObject") and visibilityTarget.Visible == true then
+				completeCurrentStep()
+				return
+			end
+		end
+
 		if currentStep.CompletionType == "tap_anywhere" then
 			hideAllArrows()
 			return
@@ -532,6 +790,13 @@ function TutorialGuideBindings.Create(config)
 		if not isValidTarget(currentTarget) then
 			hideAllArrows()
 			return
+		end
+
+		if currentStep.CompletionType == "click_ui" then
+			if currentStep.InstructionMode == "inline_target" and currentTarget:IsA("GuiObject") then
+				animateInlineInstruction()
+				return
+			end
 		end
 
 		local camera = Workspace.CurrentCamera
@@ -593,6 +858,7 @@ function TutorialGuideBindings.Create(config)
 			local arrowCount = math.clamp(math.floor(distance / tutorialConfig.ArrowSpacingPixels), 1, tutorialConfig.ArrowMaxCount)
 			for index = 1, arrowCount do
 				local arrow = getOrCreateArrow(index)
+				applyArrowAppearance(arrow)
 				local alpha = index / (arrowCount + 1)
 				local position = startPoint:Lerp(targetPoint, alpha)
 				arrow.Position = UDim2.fromOffset(position.X, position.Y)
@@ -630,6 +896,7 @@ function TutorialGuideBindings.Create(config)
 			local arrowCount = math.clamp(math.floor(distance / tutorialConfig.ArrowSpacingPixels), 1, tutorialConfig.ArrowMaxCount)
 			for index = 1, arrowCount do
 				local arrow = getOrCreateArrow(index)
+				applyArrowAppearance(arrow)
 				local alpha = index / (arrowCount + 1)
 				local position = startPoint:Lerp(targetPoint, alpha)
 				arrow.Position = UDim2.fromOffset(position.X, position.Y)

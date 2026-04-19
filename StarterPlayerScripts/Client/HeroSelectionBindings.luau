@@ -154,10 +154,11 @@ function HeroSelectionBindings.CreateHelpers(config)
 	end
 
 	local function escapeRichText(text)
-		return tostring(text)
+		local escaped = tostring(text)
 			:gsub("&", "&amp;")
 			:gsub("<", "&lt;")
 			:gsub(">", "&gt;")
+		return escaped
 	end
 
 	local function collectTeamScoreRoster(teamName)
@@ -237,6 +238,78 @@ function HeroSelectionBindings.CreateHelpers(config)
 		return roster
 	end
 
+	local function padRight(value, width)
+		local text = tostring(value or "")
+		if #text >= width then
+			return string.sub(text, 1, width)
+		end
+
+		return text .. string.rep(" ", width - #text)
+	end
+
+	local function padLeft(value, width)
+		local text = tostring(value or "")
+		if #text >= width then
+			return string.sub(text, 1, width)
+		end
+
+		return string.rep(" ", width - #text) .. text
+	end
+
+	local function buildScoreTable(teamName, titleColor, roster)
+		local columns = {
+			{ key = "name", label = "Player", width = 16, align = "left" },
+			{ key = "kills", label = "Kill", width = 4, align = "right" },
+			{ key = "deaths", label = "Death", width = 5, align = "right" },
+			{ key = "assists", label = "Assist", width = 6, align = "right" },
+			{ key = "destroy", label = "Distory", width = 7, align = "right" },
+			{ key = "healing", label = "Heal", width = 4, align = "right" },
+		}
+
+		local function formatCell(column, rawValue)
+			local value = rawValue
+			if column.key == "healing" and type(rawValue) == "number" then
+				value = math.floor((tonumber(rawValue) or 0) + 0.5)
+			end
+			if column.align == "right" then
+				return padLeft(value, column.width)
+			end
+			return padRight(value, column.width)
+		end
+
+		local borderParts = { "  +" }
+		local headerParts = { "  |" }
+		for _, column in columns do
+			table.insert(borderParts, string.rep("-", column.width + 2))
+			table.insert(borderParts, "+")
+			table.insert(headerParts, " " .. formatCell(column, column.label) .. " |")
+		end
+		local borderLine = table.concat(borderParts)
+		local headerLine = table.concat(headerParts)
+
+		local lines = {
+			("<font color=\"%s\"><b>%s Team</b></font>"):format(titleColor, teamName),
+			escapeRichText(borderLine),
+			("<font color=\"#C7C7C7\">%s</font>"):format(escapeRichText(headerLine)),
+			escapeRichText(borderLine),
+		}
+
+		for _, entry in roster do
+			local rowParts = { "  |" }
+			for _, column in columns do
+				table.insert(rowParts, " " .. formatCell(column, entry[column.key] or 0) .. " |")
+			end
+			local rowLine = escapeRichText(table.concat(rowParts))
+			if entry.isLocal then
+				rowLine = ("<font color=\"#FFD966\">%s</font>"):format(rowLine)
+			end
+			table.insert(lines, rowLine)
+		end
+
+		table.insert(lines, escapeRichText(borderLine))
+		return table.concat(lines, "\n")
+	end
+
 	function helpers.buildResultPanelTeamBlock(teamName)
 		local roster = collectTeamScoreRoster(teamName)
 
@@ -245,28 +318,7 @@ function HeroSelectionBindings.CreateHelpers(config)
 		end
 
 		local teamColor = teamName == constants.Teams.Red and "#FF9A9A" or "#92BBFF"
-		local lines = {
-			("<font color=\"%s\"><b>%s Team</b></font>"):format(teamColor, teamName),
-			"<font color=\"#C7C7C7\">  Player              K / D / A / Obj / Heal</font>",
-		}
-		for _, entry in roster do
-			local line = string.format(
-				"  %-18s %3d / %3d / %3d / %3d / %4d",
-				entry.name,
-				entry.kills,
-				entry.deaths,
-				entry.assists,
-				entry.destroy or 0,
-				math.floor((entry.healing or 0) + 0.5)
-			)
-			line = escapeRichText(line)
-			if entry.isLocal then
-				line = ("<b><font color=\"#FFD966\">%s</font></b>"):format(line)
-			end
-			table.insert(lines, line)
-		end
-
-		return table.concat(lines, "\n")
+		return buildScoreTable(teamName, teamColor, roster)
 	end
 
 	function helpers.buildInfoScoreboardTeamBlock(teamName)
@@ -277,12 +329,12 @@ function HeroSelectionBindings.CreateHelpers(config)
 
 		local lines = {
 			("<font color=\"#D9D4C7\"><b>%s Team</b></font>"):format(teamName),
-			"<font color=\"#BDBDBD\">  Player              K / D / A / Obj / Heal</font>",
+			"<font color=\"#BDBDBD\">  Player   Kill/Death/Assist/Destory/Heal</font>",
 		}
 
 		for _, entry in roster do
 			local line = string.format(
-				"  %-18s %3d / %3d / %3d / %3d / %4d",
+				"  %-14s %d  /  %d  /  %d  /  %d  /  %d",
 				entry.name,
 				entry.kills,
 				entry.deaths,
