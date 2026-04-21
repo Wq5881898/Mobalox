@@ -121,6 +121,24 @@ local TutorialGuideConfig = {
 			CompletionBubbleText = "Good. Start the match.",
 		},
 	},
+	BattleSteps = {
+		{
+			Id = "battle_lane_intro",
+			InstructionText = "The left, middle, and right lanes can all attack the enemy base.",
+			CompletionType = "timed_multi_target",
+			DynamicTargetSet = "battle_lanes_to_enemy_base",
+			Duration = 5,
+			InstructionTextColor = Color3.fromRGB(255, 232, 120),
+			InstructionBackgroundTransparency = 1,
+			InstructionTextStrokeTransparency = 0.55,
+			InstructionSize = UDim2.fromOffset(620, 42),
+			InstructionPosition = UDim2.new(0.5, 0, 0, 60),
+			InstructionTextSize = 22,
+			ArrowColor = Color3.fromRGB(255, 232, 120),
+			SkipCompletionBubble = true,
+			AdvanceDelay = 0.05,
+		},
+	},
 }
 
 return TutorialGuideConfig

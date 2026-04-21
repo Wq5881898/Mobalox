@@ -140,6 +140,16 @@ local function isAttributeCompletionSatisfied(step)
 	return target:GetAttribute(step.CompleteWhenAttributeName) == expectedValue
 end
 
+local function getLocalTeamName()
+	return localPlayer:GetAttribute("TeamSide") or localPlayer:GetAttribute("SelectedTeam")
+end
+
+local function isBattlePlace(constants)
+	return constants
+		and constants.Rooms
+		and tonumber(constants.Rooms.BattlePlaceId) == game.PlaceId
+end
+
 function TutorialGuideBindings.Create(config)
 	local constants = config.constants
 	local hudGui = config.hudGui
@@ -244,6 +254,7 @@ function TutorialGuideBindings.Create(config)
 	local arrowPool = {}
 	local currentStepIndex = 0
 	local currentStep = nil
+	local currentStepList = tutorialConfig.Steps or {}
 	local currentTarget = nil
 	local currentTouchedConnection = nil
 	local currentUiActivatedConnection = nil
@@ -251,13 +262,20 @@ function TutorialGuideBindings.Create(config)
 	local tutorialRunning = false
 	local currentStepToken = 0
 	local autoStartConsumed = false
+	local battleFallbackConsumed = false
 	local completionSent = false
+	local completeOnFinish = true
 	local inlineInstructionLabelBasePosition = nil
 	local inlineInstructionArrowBasePosition = nil
+	local timedMultiTargetStartedAt = nil
 
 	local function clearInlineInstructionAnimationState()
 		inlineInstructionLabelBasePosition = nil
 		inlineInstructionArrowBasePosition = nil
+	end
+
+	local function clearTimedStepState()
+		timedMultiTargetStartedAt = nil
 	end
 
 	local function getOrCreateArrow(index)
@@ -344,6 +362,51 @@ function TutorialGuideBindings.Create(config)
 				arrow.Parent = arrowContainer
 			end
 		end
+	end
+
+	local function resolveDynamicTargetsForCurrentStep(waitForTarget)
+		if currentStep == nil or type(currentStep.DynamicTargetSet) ~= "string" then
+			return {}
+		end
+
+		local resolveTimeout = nil
+		if waitForTarget == true then
+			resolveTimeout = currentStep.ResolveTimeout or tutorialConfig.TargetResolveTimeout
+		end
+
+		if currentStep.DynamicTargetSet == "battle_lanes_to_enemy_base" then
+			local teamName = getLocalTeamName()
+			if teamName ~= constants.Teams.Red and teamName ~= constants.Teams.Blue then
+				return {}
+			end
+
+			local topLaneConfig = constants.Minions and constants.Minions.Lanes and constants.Minions.Lanes.Top or nil
+			local bottomLaneConfig = constants.Minions and constants.Minions.Lanes and constants.Minions.Lanes.Bottom or nil
+			local topTurnName = teamName == constants.Teams.Red
+				and topLaneConfig and topLaneConfig.RedWaypointPartNames and topLaneConfig.RedWaypointPartNames[1]
+				or topLaneConfig and topLaneConfig.BlueWaypointPartNames and topLaneConfig.BlueWaypointPartNames[1]
+			local bottomTurnName = teamName == constants.Teams.Red
+				and bottomLaneConfig and bottomLaneConfig.RedWaypointPartNames and bottomLaneConfig.RedWaypointPartNames[1]
+				or bottomLaneConfig and bottomLaneConfig.BlueWaypointPartNames and bottomLaneConfig.BlueWaypointPartNames[1]
+			local enemyBaseName = teamName == constants.Teams.Red and constants.Bases.BlueBaseName or constants.Bases.RedBaseName
+
+			local targets = {}
+			local topTurn = topTurnName and resolvePath("Workspace.Spawns." .. tostring(topTurnName), resolveTimeout) or nil
+			local enemyBase = enemyBaseName and resolvePath("Workspace.Towers." .. tostring(enemyBaseName), resolveTimeout) or nil
+			local bottomTurn = bottomTurnName and resolvePath("Workspace.Spawns." .. tostring(bottomTurnName), resolveTimeout) or nil
+			if topTurn then
+				table.insert(targets, topTurn)
+			end
+			if enemyBase then
+				table.insert(targets, enemyBase)
+			end
+			if bottomTurn then
+				table.insert(targets, bottomTurn)
+			end
+			return targets
+		end
+
+		return {}
 	end
 
 	local function disconnectStepConnections()
@@ -559,6 +622,22 @@ function TutorialGuideBindings.Create(config)
 		return resolvePath(currentStep.TargetPath, resolveTimeout)
 	end
 
+	local function getCurrentStepTargets(waitForTarget)
+		if currentStep == nil then
+			return {}
+		end
+
+		if currentStep.CompletionType == "timed_multi_target" then
+			return resolveDynamicTargetsForCurrentStep(waitForTarget)
+		end
+
+		local target = getCurrentStepTarget(waitForTarget)
+		if target then
+			return { target }
+		end
+		return {}
+	end
+
 	local function stopTutorial()
 		tutorialRunning = false
 		currentStep = nil
@@ -572,6 +651,7 @@ function TutorialGuideBindings.Create(config)
 		tapCatcher.Visible = false
 		hideAllArrows()
 		disconnectStepConnections()
+		clearTimedStepState()
 		updateGuideButton()
 	end
 
@@ -605,10 +685,16 @@ function TutorialGuideBindings.Create(config)
 	end
 
 	local beginStep
+	local tryStartBattleFallbackGuide
 
 	local function finishCurrentTutorial()
 		stopTutorial()
-		completeTutorialIfNeeded()
+		if tryStartBattleFallbackGuide then
+			task.defer(tryStartBattleFallbackGuide)
+		end
+		if completeOnFinish == true then
+			completeTutorialIfNeeded()
+		end
 	end
 
 	local function completeCurrentStep()
@@ -652,7 +738,7 @@ function TutorialGuideBindings.Create(config)
 					return
 				end
 
-				if currentStepIndex >= #tutorialConfig.Steps then
+				if currentStepIndex >= #currentStepList then
 					finishCurrentTutorial()
 					return
 				end
@@ -666,7 +752,7 @@ function TutorialGuideBindings.Create(config)
 				return
 			end
 
-			if currentStepIndex >= #tutorialConfig.Steps then
+			if currentStepIndex >= #currentStepList then
 				finishCurrentTutorial()
 				return
 			end
@@ -676,11 +762,12 @@ function TutorialGuideBindings.Create(config)
 
 	beginStep = function(stepIndex)
 		currentStepIndex = stepIndex
-		currentStep = tutorialConfig.Steps[stepIndex]
+		currentStep = currentStepList[stepIndex]
 		currentTarget = nil
 		disconnectStepConnections()
 		currentStepToken += 1
 		restoreOverlayParents()
+		clearTimedStepState()
 
 		if currentStep == nil then
 			finishCurrentTutorial()
@@ -689,7 +776,9 @@ function TutorialGuideBindings.Create(config)
 
 		applyInstructionStyleForCurrentStep()
 		tapCatcher.Visible = currentStep.CompletionType == "tap_anywhere"
-		arrowContainer.Visible = currentStep.CompletionType == "reach_target" or currentStep.CompletionType == "click_ui"
+		arrowContainer.Visible = currentStep.CompletionType == "reach_target"
+			or currentStep.CompletionType == "click_ui"
+			or currentStep.CompletionType == "timed_multi_target"
 
 		currentTarget = getCurrentStepTarget(true)
 		if currentTarget == nil and (currentStep.CompletionType == "reach_target" or currentStep.CompletionType == "click_ui") then
@@ -733,8 +822,12 @@ function TutorialGuideBindings.Create(config)
 		end
 	end
 
-	local function startTutorial(_reason)
-		if #tutorialConfig.Steps == 0 then
+	local function startTutorial(_reason, forceBattleSteps)
+		local onBattlePlace = forceBattleSteps == true
+			or isBattlePlace(constants)
+		currentStepList = onBattlePlace and (tutorialConfig.BattleSteps or {}) or (tutorialConfig.Steps or {})
+		completeOnFinish = onBattlePlace
+		if #currentStepList == 0 then
 			warn("[TutorialGuide] Tutorial config has no steps.")
 			return
 		end
@@ -744,6 +837,31 @@ function TutorialGuideBindings.Create(config)
 		bubbleGui.Enabled = false
 		beginStep(1)
 		updateGuideButton()
+	end
+
+	tryStartBattleFallbackGuide = function()
+		if tutorialRunning or battleFallbackConsumed then
+			return
+		end
+
+		local attributes = constants.Tutorial.PlayerAttributes
+		local completed = localPlayer:GetAttribute(attributes.Completed) == true
+		local dataLoaded = localPlayer:GetAttribute(attributes.DataLoaded) == true
+		local isBattlePlace = constants.Rooms and tonumber(constants.Rooms.BattlePlaceId) == game.PlaceId
+		local teamSelectionLocked = localPlayer:GetAttribute("TeamSelectionLocked") == true
+		local heroSelectionLocked = localPlayer:GetAttribute("HeroSelectionLocked") == true
+		local teamName = getLocalTeamName()
+		if isBattlePlace or not dataLoaded or completed then
+			return
+		end
+		if (teamName ~= constants.Teams.Red and teamName ~= constants.Teams.Blue)
+			or (not teamSelectionLocked and not heroSelectionLocked)
+		then
+			return
+		end
+
+		battleFallbackConsumed = true
+		startTutorial("battle_fallback", true)
 	end
 
 	tapCatcher.Activated:Connect(function()
@@ -774,8 +892,16 @@ function TutorialGuideBindings.Create(config)
 
 		local attributes = constants.Tutorial.PlayerAttributes
 		local dataLoaded = localPlayer:GetAttribute(attributes.DataLoaded) == true
+		local completed = localPlayer:GetAttribute(attributes.Completed) == true
 		local shouldAutoStart = localPlayer:GetAttribute(attributes.ShouldAutoStart) == true
-		if not dataLoaded or not shouldAutoStart then
+		local onBattlePlace = isBattlePlace(constants)
+		if not dataLoaded then
+			return
+		end
+		if completed then
+			return
+		end
+		if not shouldAutoStart and not onBattlePlace then
 			return
 		end
 
@@ -791,9 +917,17 @@ function TutorialGuideBindings.Create(config)
 	localPlayer:GetAttributeChangedSignal(dataLoadedAttributeName):Connect(function()
 		updateGuideButton()
 		tryAutoStart()
+		tryStartBattleFallbackGuide()
 	end)
 	localPlayer:GetAttributeChangedSignal(shouldAutoStartAttributeName):Connect(tryAutoStart)
-	localPlayer.CharacterAdded:Connect(setBubbleAdornee)
+	localPlayer:GetAttributeChangedSignal("TeamSelectionLocked"):Connect(tryStartBattleFallbackGuide)
+	localPlayer:GetAttributeChangedSignal("HeroSelectionLocked"):Connect(tryStartBattleFallbackGuide)
+	localPlayer:GetAttributeChangedSignal("SelectedTeam"):Connect(tryStartBattleFallbackGuide)
+	localPlayer:GetAttributeChangedSignal("TeamSide"):Connect(tryStartBattleFallbackGuide)
+	localPlayer.CharacterAdded:Connect(function()
+		setBubbleAdornee()
+		task.defer(tryStartBattleFallbackGuide)
+	end)
 
 	local function updateArrows()
 		if not tutorialRunning or currentStep == nil then
@@ -816,6 +950,87 @@ function TutorialGuideBindings.Create(config)
 
 		if currentStep.CompletionType == "tap_anywhere" then
 			hideAllArrows()
+			return
+		end
+
+		if currentStep.CompletionType == "timed_message" then
+			hideAllArrows()
+			if timedMultiTargetStartedAt == nil then
+				timedMultiTargetStartedAt = os.clock()
+			end
+
+			local duration = tonumber(currentStep.Duration) or 5
+			if os.clock() - timedMultiTargetStartedAt >= duration then
+				completeCurrentStep()
+			end
+			return
+		end
+
+		if currentStep.CompletionType == "timed_multi_target" then
+			local camera = Workspace.CurrentCamera
+			local rootPart = getRootPart()
+			local targets = getCurrentStepTargets()
+			if not camera or not rootPart or #targets == 0 then
+				hideAllArrows()
+				return
+			end
+
+			if timedMultiTargetStartedAt == nil then
+				timedMultiTargetStartedAt = os.clock()
+			end
+
+			local duration = tonumber(currentStep.Duration) or 5
+			if os.clock() - timedMultiTargetStartedAt >= duration then
+				completeCurrentStep()
+				return
+			end
+
+			local viewportSize = camera.ViewportSize
+			local padding = 24
+			local nextArrowIndex = 1
+			local maxArrowsPerTarget = math.max(1, math.floor(tutorialConfig.ArrowMaxCount / math.max(#targets, 1)))
+			for _, target in ipairs(targets) do
+				if isValidTarget(target) then
+					local targetPosition = getAdorneeWorldPosition(target)
+					if typeof(targetPosition) == "Vector3" then
+						local startScreen = camera:WorldToViewportPoint(rootPart.Position + Vector3.new(0, 0.4, 0))
+						local targetScreen = camera:WorldToViewportPoint(targetPosition + Vector3.new(0, 1.5, 0))
+						if startScreen.Z > 0 and targetScreen.Z > 0 then
+							local startPoint = Vector2.new(
+								clampToViewportAxis(startScreen.X, viewportSize.X, padding),
+								clampToViewportAxis(startScreen.Y, viewportSize.Y, padding)
+							)
+							local targetPoint = Vector2.new(
+								clampToViewportAxis(targetScreen.X, viewportSize.X, padding),
+								clampToViewportAxis(targetScreen.Y, viewportSize.Y, padding)
+							)
+							local delta = targetPoint - startPoint
+							local distance = delta.Magnitude
+							if distance > 1 then
+								local angle = math.deg(math.atan2(delta.Y, delta.X))
+								local arrowCount = math.clamp(
+									math.floor(distance / tutorialConfig.ArrowSpacingPixels),
+									1,
+									maxArrowsPerTarget
+								)
+								for offset = 1, arrowCount do
+									local arrow = getOrCreateArrow(nextArrowIndex)
+									applyArrowAppearance(arrow)
+									local alpha = offset / (arrowCount + 1)
+									local position = startPoint:Lerp(targetPoint, alpha)
+									arrow.Position = UDim2.fromOffset(position.X, position.Y)
+									arrow.Rotation = angle
+									arrow.Visible = true
+									nextArrowIndex += 1
+								end
+							end
+						end
+					end
+				end
+			end
+			for index = nextArrowIndex, #arrowPool do
+				arrowPool[index].Visible = false
+			end
 			return
 		end
 
@@ -947,6 +1162,7 @@ function TutorialGuideBindings.Create(config)
 
 	updateGuideButton()
 	tryAutoStart()
+	tryStartBattleFallbackGuide()
 
 	RunService:BindToRenderStep(
 		constants.Tutorial.RenderStepName .. "_" .. tostring(localPlayer.UserId),

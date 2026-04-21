@@ -32,7 +32,7 @@ Constants.Remotes = {
 
 Constants.Tutorial = {
 	DataStoreName = "TutorialGuideState_v1",
-	StateVersion = 1,
+	StateVersion = 2,
 	AutoStartOnFirstJoin = true,
 	PlayerAttributes = {
 		Completed = "GuideCompleted",

@@ -5592,3 +5592,405 @@ What looked like a minor minion size cleanup turned into a useful systems baseli
 
 This is now a reasonable base version for further lane-system expansion.
 
+## 2026-04-19 Waiting room Select Hero flow and tutorial guide expansion
+
+### 1. Waiting room flow was restructured around team-first hero selection
+
+The waiting room no longer treats team and hero as one combined pick.
+
+The room flow was refactored to support:
+
+1. pick a team first,
+2. then pick a hero under that team context,
+3. then start the room only after joined players have locked a hero.
+
+This change was not only cosmetic. It was required so hero availability could be computed against the current team and room rule set instead of against a single flat picker state.
+
+### 2. Hero uniqueness rules were formalized as room-level state
+
+The waiting room now supports three rule modes:
+
+- `none`
+- `team_unique`
+- `global_unique`
+
+Two owner-only buttons expose the rule in the UI:
+
+- `Hero Unique`
+- `Team Unique`
+
+They behave as mutually exclusive toggles rather than independent booleans.
+
+Important rule behavior finalized in this pass:
+
+- only the owner may change the rule,
+- the server rejects non-owner mutation attempts,
+- the rule locks as soon as any player has selected a hero,
+- the rule unlocks again if the room no longer contains any selected player hero,
+- uniqueness checks only consider player selections during the waiting phase, not AI slots.
+
+### 3. Team switching now releases the old hero cleanly
+
+The team-first flow introduced a critical state transition:
+
+- if a player had already selected a hero on Red,
+- then switches to Blue,
+- the Red hero must be released immediately,
+- the player must reselect a hero under the Blue constraints.
+
+That release-and-repick behavior is now part of the room flow instead of being left as an implicit UI side effect.
+
+### 4. Start requirements were tightened to match the new model
+
+Once the room allowed a player to join a team before choosing a hero, the previous start behavior became invalid.
+
+This pass updated start validation so the room cannot start while a joined player is still in the intermediate state:
+
+- team selected,
+- hero not selected.
+
+That check now applies to both manual room start and auto-start countdown paths.
+
+### 5. The waiting room UI was reorganized around the new logic
+
+The waiting room header now changes from `Battle Rooms` to `Select Hero` only inside the waiting-room state.
+
+The layout was reworked so the page reads in the same order as the intended player flow:
+
+1. rule definition,
+2. team selection,
+3. team roster context,
+4. hero selection,
+5. start action.
+
+Key layout changes made in this pass:
+
+- `Select Hero` title repositioning,
+- owner-only rule toggles narrowed and aligned beside the title,
+- team buttons moved upward,
+- team roster columns pulled closer to the team buttons,
+- hero list moved into the lower selection band,
+- the full battle room popup was shifted slightly downward for overall balance.
+
+### 6. The hero picker grid was expanded and made scroll-safe
+
+The hero list was changed from a smaller grid to a wider, denser layout:
+
+- visible area now presents 4 rows by 5 columns,
+- button pool size was increased so more heroes can be displayed,
+- overflow now continues vertically inside the existing scrolling frame.
+
+The scroll behavior was also hardened:
+
+- horizontal scrolling was disabled,
+- elastic drift was disabled,
+- the hero list now behaves as a vertical-only picker.
+
+This made the selector stable on smaller screens and mobile simulation.
+
+### 7. Game Guide was extended from the entry flow into the waiting room flow
+
+The guide no longer stops after opening the room panel.
+
+The tutorial now continues through the full waiting-room onboarding sequence:
+
+1. move to the start point,
+2. tap `Create Battle`,
+3. select a team,
+4. select a hero,
+5. click `Start`.
+
+The second page steps were intentionally implemented as state-aware guidance rather than hard-coded button scripts.
+
+Examples:
+
+- `Select Team` completes when the local player has any selected team,
+- `Select Hero` completes when the local player has any selected hero,
+- `Click Start` remains a direct target on the start button.
+
+This makes the guide robust against either Red or Blue selection and against any valid hero choice.
+
+### 8. Guide rendering was generalized for non-button UI targets
+
+One real bug surfaced during this work:
+
+- `Select Hero` was targeting the hero scroll frame,
+- but inline guide layout was only initialized for `GuiButton`,
+- so the guide text did not position or animate correctly.
+
+That was corrected by separating two concerns:
+
+- `Activated` binding remains button-only,
+- inline target layout and motion now work for any `GuiObject`.
+
+This matters because future guide steps will not always point at clickable buttons. Some will point at containers, lists, or panels.
+
+### 9. Guide completion timing and guide stability were tuned
+
+Several tutorial flow issues were cleaned up in this pass:
+
+- the `Create Battle` step no longer waits for the full default bubble duration before advancing,
+- inline warning text is hidden immediately when the next step begins,
+- target lookup waits briefly for replicated objects,
+- viewport clamping was fixed so very small mobile viewports do not crash `math.clamp`.
+
+That last fix was important because a narrow viewport could produce `max < min` during screen-edge clamping and break the render step.
+
+### 10. Outcome
+
+This pass converted the waiting room from a basic room-management overlay into a real pre-match selection flow.
+
+The room now has:
+
+- explicit hero selection rules,
+- owner-controlled rule governance,
+- team-first hero selection,
+- cleaner waiting-room layout,
+- a hero grid that scales better,
+- and a tutorial path that teaches the actual room flow instead of only the entry point.
+
+This is now a stable base for the next iteration of the guide and for future unique-hero draft constraints.
+
+### 11. Battle guide continuation debugging: why it failed repeatedly, and what finally made it work
+
+This section documents the follow-up debugging work after the waiting-room guide itself was already correct.
+
+The key point is that the lobby guide and the battle guide are not the same failure domain.
+
+The lobby-side tutorial was functioning correctly. The repeated failures were concentrated around continuation into the battle phase.
+
+#### 11.1 The first incorrect assumption
+
+The first implementation assumed:
+
+1. the player clicks `Start`,
+2. the room teleports into the battle place,
+3. the client enters `BattlePlaceId`,
+4. the battle tutorial starts there.
+
+That assumption is only valid when the room is actually using cross-place teleport.
+
+In Studio and in any fallback flow where the room starts in the current server, that assumption is false. The player remains in the lobby place while the room transitions into combat state.
+
+This distinction matters because the original battle guide startup logic only checked whether:
+
+- `game.PlaceId == Constants.Rooms.BattlePlaceId`
+
+If the room was using in-server fallback, the battle guide could never start under that condition.
+
+#### 11.2 The second issue: tutorial handoff timing
+
+Even after adding a fallback startup path, the guide still failed once more because the handoff timing was wrong.
+
+The sequence looked like this:
+
+1. the player clicked `Start`,
+2. the room already entered combat,
+3. the current tutorial was still running on step `click_start`,
+4. the fallback starter saw `tutorialRunning == true` and did nothing,
+5. when the current tutorial finally stopped, the earlier room-state changes had already passed.
+
+This created a timing hole.
+
+The fix was not another condition change. The correct fix was:
+
+- when the lobby tutorial finishes on `click_start`,
+- stop the current tutorial first,
+- then immediately schedule one more fallback check on the next task tick.
+
+That closed the handoff gap between the lobby flow and the battle flow.
+
+#### 11.3 A real Lua bug also appeared during the fix
+
+One debugging branch introduced:
+
+- `task.defer(tryStartBattleFallbackGuide)`
+
+inside `finishCurrentTutorial()`.
+
+That later crashed with:
+
+- `invalid argument #1 to 'defer'`
+
+The cause was not tutorial logic. It was local function declaration order:
+
+- `finishCurrentTutorial()` referenced `tryStartBattleFallbackGuide`,
+- but `tryStartBattleFallbackGuide` had not yet been assigned as a function value in that scope.
+
+The fix was:
+
+1. forward-declare the local,
+2. assign the function later,
+3. keep a nil guard before passing it into `task.defer`.
+
+This is a good reminder that transition bugs are often mixed with unrelated but real implementation bugs.
+
+#### 11.4 Why arrow debugging was misleading at first
+
+At several points, the battle guide was tested together with:
+
+- multi-target arrows,
+- lane target resolution,
+- inline text layout,
+- and completion timing.
+
+That made failure diagnosis noisy because there were too many moving parts.
+
+The better debugging move was to reduce the battle guide to the smallest possible verification:
+
+- one plain text line,
+- no arrows,
+- no dynamic targets,
+- visible for 5 seconds.
+
+That reduced the question to one binary fact:
+
+- did the battle guide start or not?
+
+Only after that was confirmed did it make sense to restore:
+
+- multi-target arrows,
+- lane target resolution,
+- and the final instructional text.
+
+#### 11.5 One more UI-layer lesson: not every guide target is a button
+
+The waiting-room `Select Hero` step exposed another issue that is worth recording here because it is the same class of mistake.
+
+Originally, inline-target guide layout was only initialized for `GuiButton`.
+
+That failed for targets like:
+
+- scrolling frames,
+- lists,
+- generic panels,
+- or any `GuiObject` that is not directly clickable.
+
+The correct split is:
+
+- click completion handlers may stay button-only,
+- but inline target positioning and animation must support any `GuiObject`.
+
+Without this separation, the guide appears to "ignore" a target even though the target path itself is valid.
+
+#### 11.6 Studio fallback versus real battle place: how to tell immediately
+
+When battle-guide continuation fails, the first question should always be:
+
+- is this a real battle-place transition, or a same-server fallback start?
+
+Use these signals:
+
+1. Server log contains `studioFallback=true`
+   - then the room is using in-server fallback.
+2. Server log contains `start using in-server flow`
+   - then the player did not change place.
+3. Server log contains `placeRole=battle` and the battle place id
+   - then the player is in the real battle place.
+
+Do not guess from visuals alone.
+
+This distinction should be checked before debugging any tutorial continuation code.
+
+#### 11.7 Client versus server console matters
+
+Another debugging mistake worth recording:
+
+- tutorial logs were added in `StarterPlayerScripts/Client/TutorialGuideBindings.luau`,
+- but the first verification attempt looked only at the `Server` tab in the developer console.
+
+That produces a false negative.
+
+Rule:
+
+1. if the log originates from a LocalScript, inspect the `Client` tab,
+2. if the log originates from a server script, inspect the `Server` tab.
+
+This sounds obvious, but in multi-place tutorial debugging it is easy to lose time by reading the wrong side.
+
+#### 11.8 The final stable design
+
+The final working design is intentionally redundant in the right places.
+
+Battle tutorial startup is now supported by two paths:
+
+1. real battle place startup
+   - if the client is actually in `BattlePlaceId`, use `BattleSteps`
+2. same-server fallback startup
+   - if the room entered combat in the current place and the player is already in a locked combat state, force `BattleSteps`
+
+This redundancy is not accidental. It is what makes the guide resilient across:
+
+- Studio testing,
+- teleport fallback,
+- and real cross-place battle sessions.
+
+#### 11.9 Fast checklist for future tutorial continuation bugs
+
+If a future guide step fails after room start or teleport, debug in this order:
+
+1. Confirm which environment path is active.
+   - Real battle place?
+   - Or same-server fallback?
+2. Confirm which side you are inspecting.
+   - Client or Server console?
+3. Reduce the failing step to the simplest visible proof.
+   - Prefer one text line before debugging arrows or dynamic targets.
+4. Verify the guide startup condition before verifying the rendering.
+   - Did the step list start at all?
+5. Verify timing handoff around the previous step finishing.
+   - Did the previous tutorial stop before the next environment attempted to start?
+6. Verify target type assumptions.
+   - Is the guide pointing to a `GuiButton`, or merely a `GuiObject`?
+
+This order avoids wasting time on arrow math when the guide never started, and avoids wasting time on startup conditions when the actual bug is a UI target-type mismatch.
+
+### 12. How to reset tutorial state in production
+
+Tutorial completion is not tracked by generic play history. It is tracked by a dedicated DataStore entry:
+
+- DataStore name: `TutorialGuideState_v1`
+- key shape: `tutorial:<UserId>:v<StateVersion>`
+
+This means there are two reset scopes:
+
+#### 12.1 Reset one player only
+
+If only one tester should replay the tutorial:
+
+1. reset that player's tutorial key only, or
+2. add a temporary admin-only tutorial reset command.
+
+This is the safest approach for QA.
+
+#### 12.2 Force every player to replay the tutorial exactly once
+
+If all players should replay the tutorial after a major redesign:
+
+1. increase `Constants.Tutorial.StateVersion`
+
+Example:
+
+- old key: `tutorial:7340260391:v1`
+- new key after version bump: `tutorial:7340260391:v2`
+
+Because `v2` does not exist yet, the player is treated as unfinished for the new tutorial version.
+
+Important behavior:
+
+- each player will replay the tutorial once for the new version,
+- not on every join,
+- and once they complete `v2`, future joins will not replay it again unless the version changes again.
+
+This is the correct production-wide reset method when the tutorial has materially changed.
+
+#### 12.3 When to use a version bump
+
+Use a tutorial version bump only when:
+
+- the onboarding flow changed in a meaningful way,
+- the new tutorial should be seen by all returning players,
+- and replaying once is desired product behavior.
+
+Do not use a version bump for single-user testing unless global replay is intentional.
+
